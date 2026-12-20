@@ -1,0 +1,241 @@
+ROOT 组件 libPath=D:\digital-ref\Digital-v0.31\Digital\lib
+/逻辑	And	de.neemann.digital.core.basic.FanIn$FanInDescription	与门	And
+/逻辑	NAnd	de.neemann.digital.core.basic.FanIn$FanInDescription	与非门	NAnd
+/逻辑	Or	de.neemann.digital.core.basic.FanIn$FanInDescription	或门	Or
+/逻辑	NOr	de.neemann.digital.core.basic.FanIn$FanInDescription	或非门	NOr
+/逻辑	XOr	de.neemann.digital.core.basic.FanIn$FanInDescription	异或门	XOr
+/逻辑	XNOr	de.neemann.digital.core.basic.FanIn$FanInDescription	异或非门	XNOr
+/逻辑	Not	de.neemann.digital.core.element.ElementTypeDescription	非门	Not
+/逻辑	LookUpTable	de.neemann.digital.core.memory.LookUpTable$1	查找表	LookUpTable
+/输入输出	Out	de.neemann.digital.core.io.Out$1	输出	Out
+/输入输出	LED	de.neemann.digital.core.element.ElementTypeDescription	LED	LED
+/输入输出	In	de.neemann.digital.core.io.In$1	输入	In
+/输入输出	Clock	de.neemann.digital.core.element.ElementTypeDescription	时钟输入	Clock
+/输入输出	Button	de.neemann.digital.core.element.ElementTypeDescription	按钮	Button
+/输入输出	DipSwitch	de.neemann.digital.core.io.DipSwitch$1	DIP开关	DipSwitch
+/输入输出	Probe	de.neemann.digital.core.element.ElementTypeDescription	探测器	Probe
+/输入输出	Data	de.neemann.digital.core.element.ElementTypeDescription	数据图	Data
+/输入输出	ScopeTrigger	de.neemann.digital.core.element.ElementTypeDescription	示波器	ScopeTrigger
+/输入输出/显示	RGBLED	de.neemann.digital.core.element.ElementTypeDescription	RGB-LED	RGBLED
+/输入输出/显示	PolarityAwareLED	de.neemann.digital.core.element.ElementTypeDescription	发光二极管	PolarityAwareLED
+/输入输出/显示	ButtonLED	de.neemann.digital.core.element.ElementTypeDescription	带有LED的按钮	ButtonLED
+/输入输出/显示	Seven-Seg	de.neemann.digital.core.io.Out$SevenSegTypeDescription	7段数码管	Seven-Seg
+/输入输出/显示	Seven-Seg-Hex	de.neemann.digital.core.element.ElementTypeDescription	7段数码管(十六进制输入)	Seven-Seg-Hex
+/输入输出/显示	SixteenSeg	de.neemann.digital.core.element.ElementTypeDescription	16段数码管	SixteenSeg
+/输入输出/显示	LightBulb	de.neemann.digital.core.element.ElementTypeDescription	灯泡	LightBulb
+/输入输出/显示	LedMatrix	de.neemann.digital.core.element.ElementTypeDescription	LED矩阵	LedMatrix
+/输入输出/机械	RotEncoder	de.neemann.digital.core.element.ElementTypeDescription	旋转编码器	RotEncoder
+/输入输出/机械	StepperMotorUnipolar	de.neemann.digital.core.element.ElementTypeDescription	单极性步进电机	StepperMotorUnipolar
+/输入输出/机械	StepperMotorBipolar	de.neemann.digital.core.element.ElementTypeDescription	双极性步进电机	StepperMotorBipolar
+/输入输出/外设	Keyboard	de.neemann.digital.core.element.ElementTypeDescription	键盘	Keyboard
+/输入输出/外设	Terminal	de.neemann.digital.core.element.ElementTypeDescription	终端	Terminal
+/输入输出/外设	Telnet	de.neemann.digital.core.element.ElementTypeDescription	Telnet	Telnet
+/输入输出/外设	VGA	de.neemann.digital.core.element.ElementTypeDescription	VGA显示器	VGA
+/输入输出/外设	MIDI	de.neemann.digital.core.io.MIDI$1	MIDI	MIDI
+/导线	Ground	de.neemann.digital.core.element.ElementTypeDescription	地	Ground
+/导线	VDD	de.neemann.digital.core.element.ElementTypeDescription	电源	VDD
+/导线	Const	de.neemann.digital.core.element.ElementTypeDescription	常量	Const
+/导线	Tunnel	de.neemann.digital.core.element.ElementTypeDescription	隧道	Tunnel
+/导线	Splitter	de.neemann.digital.core.wiring.Splitter$SplitterTypeDescription	分裂器/合并器	Splitter
+/导线	Driver	de.neemann.digital.core.element.ElementTypeDescription	驱动器	Driver
+/导线	DriverInvSel	de.neemann.digital.core.element.ElementTypeDescription	驱动器(低电平有效)	DriverInvSel
+/导线	Delay	de.neemann.digital.core.element.ElementTypeDescription	延迟	Delay
+/导线	PullUp	de.neemann.digital.core.element.ElementTypeDescription	上拉电阻	PullUp
+/导线	PullDown	de.neemann.digital.core.element.ElementTypeDescription	下拉电阻	PullDown
+/导线	NotConnected	de.neemann.digital.core.element.ElementTypeDescription	无连接	NotConnected
+/复用器	Multiplexer	de.neemann.digital.core.wiring.Multiplexer$1	复用器	Multiplexer
+/复用器	Demultiplexer	de.neemann.digital.core.element.ElementTypeDescription	多路分配器	Demultiplexer
+/复用器	Decoder	de.neemann.digital.core.element.ElementTypeDescription	解码器	Decoder
+/复用器	BitSelector	de.neemann.digital.core.element.ElementTypeDescription	位选择器	BitSelector
+/复用器	PriorityEncoder	de.neemann.digital.core.wiring.PriorityEncoder$1	优先级编码器	PriorityEncoder
+/触发器	RS_FF_AS	de.neemann.digital.core.element.ElementTypeDescription	SR 触发器	RS_FF_AS
+/触发器	RS_FF	de.neemann.digital.core.element.ElementTypeDescription	SR 触发器(时钟控制)	RS_FF
+/触发器	JK_FF	de.neemann.digital.core.element.ElementTypeDescription	JK 触发器	JK_FF
+/触发器	D_FF	de.neemann.digital.core.element.ElementTypeDescription	D 触发器	D_FF
+/触发器	T_FF	de.neemann.digital.core.flipflops.FlipflopT$1	T 触发器	T_FF
+/触发器	JK_FF_AS	de.neemann.digital.core.element.ElementTypeDescription	JK 触发器(异步)	JK_FF_AS
+/触发器	D_FF_AS	de.neemann.digital.core.element.ElementTypeDescription	D 触发器(异步)	D_FF_AS
+/触发器	Monoflop	de.neemann.digital.core.element.ElementTypeDescription	单稳态触发器	Monoflop
+/存储器/RAM	RAMDualPort	de.neemann.digital.core.element.ElementTypeDescription	RAM(独立端口)	RAMDualPort
+/存储器/RAM	BlockRAMDualPort	de.neemann.digital.core.element.ElementTypeDescription	Block-RAM(独立端口)	BlockRAMDualPort
+/存储器/RAM	RAMSinglePort	de.neemann.digital.core.element.ElementTypeDescription	RAM(双向端口)	RAMSinglePort
+/存储器/RAM	RAMSinglePortSel	de.neemann.digital.core.element.ElementTypeDescription	RAM(片选)	RAMSinglePortSel
+/存储器/RAM	RegisterFile	de.neemann.digital.core.element.ElementTypeDescription	Register File	RegisterFile
+/存储器/RAM	RAMDualAccess	de.neemann.digital.core.element.ElementTypeDescription	RAM(多端口)	RAMDualAccess
+/存储器/RAM	RAMAsync	de.neemann.digital.core.element.ElementTypeDescription	异步 RAM	RAMAsync
+/存储器/RAM	GraphicCard	de.neemann.digital.core.element.ElementTypeDescription	显存	GraphicCard
+/存储器/EEPROM	EEPROM	de.neemann.digital.core.element.ElementTypeDescription	EEPROM	EEPROM
+/存储器/EEPROM	EEPROMDualPort	de.neemann.digital.core.element.ElementTypeDescription	EEPROM(独立端口)	EEPROMDualPort
+/存储器	Register	de.neemann.digital.core.element.ElementTypeDescription	寄存器	Register
+/存储器	ROM	de.neemann.digital.core.element.ElementTypeDescription	ROM	ROM
+/存储器	ROMDualPort	de.neemann.digital.core.element.ElementTypeDescription	多端口 ROM	ROMDualPort
+/存储器	Counter	de.neemann.digital.core.element.ElementTypeDescription	计数器	Counter
+/存储器	CounterPreset	de.neemann.digital.core.element.ElementTypeDescription	计数器(可预设)	CounterPreset
+/存储器	PRNG	de.neemann.digital.core.element.ElementTypeDescription	随机数生成器	PRNG
+/运算器	Add	de.neemann.digital.core.element.ElementTypeDescription	加法器	Add
+/运算器	Sub	de.neemann.digital.core.element.ElementTypeDescription	减法器	Sub
+/运算器	Mul	de.neemann.digital.core.element.ElementTypeDescription	乘法器	Mul
+/运算器	Div	de.neemann.digital.core.element.ElementTypeDescription	除法器	Div
+/运算器	BarrelShifter	de.neemann.digital.core.element.ElementTypeDescription	桶式移位器	BarrelShifter
+/运算器	Comparator	de.neemann.digital.core.element.ElementTypeDescription	比较器	Comparator
+/运算器	Neg	de.neemann.digital.core.element.ElementTypeDescription	补码器	Neg
+/运算器	BitExtender	de.neemann.digital.core.element.ElementTypeDescription	符号扩展器	BitExtender
+/运算器	BitCount	de.neemann.digital.core.element.ElementTypeDescription	位计数器	BitCount
+/开关	Switch	de.neemann.digital.core.element.ElementTypeDescription	开关	Switch
+/开关	SwitchDT	de.neemann.digital.core.element.ElementTypeDescription	双掷开关	SwitchDT
+/开关	Relay	de.neemann.digital.core.element.ElementTypeDescription	继电器	Relay
+/开关	RelayDT	de.neemann.digital.core.element.ElementTypeDescription	双掷继电器	RelayDT
+/开关	PFET	de.neemann.digital.core.element.ElementTypeDescription	P 沟道场效应晶体管	PFET
+/开关	NFET	de.neemann.digital.core.element.ElementTypeDescription	N 沟道场效应晶体管	NFET
+/开关	Fuse	de.neemann.digital.core.element.ElementTypeDescription	Fuse	Fuse
+/开关	DiodeForward	de.neemann.digital.core.element.ElementTypeDescription	二极管(上拉)	DiodeForward
+/开关	DiodeBackward	de.neemann.digital.core.element.ElementTypeDescription	二极管(下拉)	DiodeBackward
+/开关	FGPFET	de.neemann.digital.core.element.ElementTypeDescription	P 沟道浮动门场效应晶体管	FGPFET
+/开关	FGNFET	de.neemann.digital.core.element.ElementTypeDescription	N 沟道浮动门场效应晶体管	FGNFET
+/开关	TransGate	de.neemann.digital.core.element.ElementTypeDescription	传输门	TransGate
+/其他	Testcase	de.neemann.digital.core.element.ElementTypeDescription	测试用例	Testcase
+/其他/Decoration	Text	de.neemann.digital.core.element.ElementTypeDescription	Text	Text
+/其他/Decoration	Rectangle	de.neemann.digital.core.element.ElementTypeDescription	矩形	Rectangle
+/其他/Generic	GenericInitCode	de.neemann.digital.core.element.ElementTypeDescription	通用电路初始化	GenericInitCode
+/其他/Generic	GenericCode	de.neemann.digital.core.element.ElementTypeDescription	Code	GenericCode
+/其他/VHDL/Verilog	External	de.neemann.digital.core.extern.External$1	External	External
+/其他/VHDL/Verilog	ExternalFile	de.neemann.digital.core.extern.ExternalFile$1	外部文件	ExternalFile
+/其他/VHDL/Verilog	PinControl	de.neemann.digital.core.element.ElementTypeDescription	双向管脚	PinControl
+/其他	PowerSupply	de.neemann.digital.core.element.ElementTypeDescription	电源连接器	PowerSupply
+/其他	BusSplitter	de.neemann.digital.core.element.ElementTypeDescription	双向分裂器	BusSplitter
+/其他	Reset	de.neemann.digital.core.element.ElementTypeDescription	复位器	Reset
+/其他	Break	de.neemann.digital.core.element.ElementTypeDescription	Break	Break
+/其他	Stop	de.neemann.digital.core.element.ElementTypeDescription	停止	Stop
+/其他	AsyncSeq	de.neemann.digital.core.element.ElementTypeDescription	异步时序	AsyncSeq
+/库/DIL Chips/74xx/arithmetic	7480.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	7482.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	7483.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	7483Real.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	7485.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74147.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74148.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74181.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74182.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74198.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74280.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic	74283.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic/更多	74381.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic/更多	74382.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic/更多	74682.dig	<notloaded>
+/库/DIL Chips/74xx/arithmetic/更多	74688.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7400.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7401.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7402.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7403.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7404.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7405.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7408.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7409.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7410.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7411.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7412.dig	<notloaded>
+/库/DIL Chips/74xx/basic	7413.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7414.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7415.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7420.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7421.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7425.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7427.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7428.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7430.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7414 - 7432	7432.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7434.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7440.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7451.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7454.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7455.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7458.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	7486.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	74133.dig	<notloaded>
+/库/DIL Chips/74xx/basic/7434 - 74260	74260.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	74266.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	74804.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	74805.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	74808.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	74832.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	744002.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	744075.dig	<notloaded>
+/库/DIL Chips/74xx/basic/74266 - 747266	747266.dig	<notloaded>
+/库/DIL Chips/74xx/counter	7490.dig	<notloaded>
+/库/DIL Chips/74xx/counter	7493.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74160.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74161.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74162.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74162Real.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74163.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74190.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74191.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74193.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74590.dig	<notloaded>
+/库/DIL Chips/74xx/counter	74779-inc.dig	<notloaded>
+/库/DIL Chips/74xx/counter/更多	74779.dig	<notloaded>
+/库/DIL Chips/74xx/counter/更多	744017.dig	<notloaded>
+/库/DIL Chips/74xx/display	7447.dig	<notloaded>
+/库/DIL Chips/74xx/display	7448.dig	<notloaded>
+/库/DIL Chips/74xx/display	74247.dig	<notloaded>
+/库/DIL Chips/74xx/display	74248.dig	<notloaded>
+/库/DIL Chips/74xx/driver	7406.dig	<notloaded>
+/库/DIL Chips/74xx/driver	7407.dig	<notloaded>
+/库/DIL Chips/74xx/driver	7416.dig	<notloaded>
+/库/DIL Chips/74xx/driver	7417.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74125.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74126.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74244.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74245.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74540.dig	<notloaded>
+/库/DIL Chips/74xx/driver	74541.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	7474.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	7476.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74107.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74109.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74112.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74116.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74173.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74174.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74175.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74273.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74373-D-inc.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops	74373.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops/更多	74374.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops/更多	74377.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops/更多	74573.dig	<notloaded>
+/库/DIL Chips/74xx/flipflops/更多	74574.dig	<notloaded>
+/库/DIL Chips/74xx/memory	7489.dig	<notloaded>
+/库/DIL Chips/74xx/memory	74189.dig	<notloaded>
+/库/DIL Chips/74xx/memory	74670-D-inc.dig	<notloaded>
+/库/DIL Chips/74xx/memory	74670.dig	<notloaded>
+/库/DIL Chips/74xx/memory	7440105.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	7442.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74138.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74139.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74150.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74151.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74153.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74154.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74157.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74238.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74253.dig	<notloaded>
+/库/DIL Chips/74xx/plexers	74257.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74164.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74165.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74166.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74194.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74194real.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74299.dig	<notloaded>
+/库/DIL Chips/74xx/shift register	74595.dig	<notloaded>
+/库/DIL Chips/EPROMs	27c801.dig	<notloaded>
+/库/DIL Chips/EPROMs	28c010.dig	<notloaded>
+/库/DIL Chips/EPROMs	28c16.dig	<notloaded>
+/库/DIL Chips/EPROMs	28c64.dig	<notloaded>
+/库/DIL Chips/EPROMs	28c256.dig	<notloaded>
+/库/DIL Chips/EPROMs	28c512.dig	<notloaded>
+/库/DIL Chips/RAMs	A623308A.dig	<notloaded>
+/库/RAMs	outDataGen-inc.dig	<notloaded>
+/库/RAMs	RAM32Bit.dig	<notloaded>
+/库/RAMs	strDataGen-inc.dig	<notloaded>
+/库/RAMs	strGen-inc.dig	<notloaded>

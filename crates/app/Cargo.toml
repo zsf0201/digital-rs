@@ -1,0 +1,16 @@
+[package]
+name = "digital-rs"
+version.workspace = true
+edition.workspace = true
+description = "GPUI canvas spike for a modern Rust rewrite of the Digital logic simulator"
+
+[[bin]]
+name = "digital-rs"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+scene = { path = "../scene" }
+unicode-segmentation = "1"
+rfd = "0.18"

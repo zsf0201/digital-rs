@@ -1,0 +1,4 @@
+﻿Source: https://github.com/Leonxlnx/taste-skill
+Commit: bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+License: MIT (see LICENSE)
+Installed: selected design skill files only (SKILL.md, references/, subskills/, library/); assets/, scripts/, tools/ omitted to keep repo small.

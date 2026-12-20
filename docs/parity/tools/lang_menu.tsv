@@ -1,0 +1,233 @@
+menu_about	About	关于
+menu_actualToDefault	Set Input Defaults	设置默认输入信号
+menu_actualToDefault_tt	Use current input values as new default values.	将当前实际输入值设为默认输入值
+menu_addPowerSupply	Add power supply	添加电源
+menu_addPowerSupply_tt	Adds a power supply to the circuit.	为电路添加电源
+menu_addPrefix	Add IO-Prefix	添加输入输出信号前缀
+menu_addPrefix_tt	A prefix is added to all selected inputs and outputs.
+        Is used to simplify the doubling of circuits within a 74xx circuit.	为所有选中的输入和输出添加前缀，用于简化复制 74xx 电路。
+menu_analyse	Analysis	分析
+menu_analyse_tt	Analyses the current circuit	分析当前电路
+menu_calcMaxPathLen	Maximum Path Length	最长路径
+menu_calcMaxPathLen_tt	The maximum path length is the longest path between one of the inputs and one of the outputs.	输入端口和输出端口间的最长路径
+menu_colorSchemePreset	Preset	预设
+menu_copy	Copy	复制
+menu_copy_tt	Copy to clipboard	复制到剪贴板
+menu_createBehavioralFixture	Create Behavior Fixing Test Case	创建 Fixture 测试用例
+menu_createBehavioralFixture_tt	Creates a behavioral fixture from the circuit.
+        A behavioral fixture is a test case that fixes the current behavior.	创建 fixture 测试用例修复当前行为
+menu_custom	Custom	自定义
+menu_cut	Cut	剪切
+menu_delete	Delete components	删除组件
+menu_delete_tt	Delete selected single component or group of components.	删除选中的组件
+menu_edit	Edit	编辑
+menu_editAttributes	Circuit specific settings	设置当前电路
+menu_editAttributes_tt	The circuit specific settings affect the behavior of the
+        currently open circuit.
+        For example, the shape that represents the circuit when it is embedded in other circuits.
+        These settings are stored together with the circuit.	该电路设置影响当前打开电路的行为，例如当电路作为子电路被其他电路使用时的形状，
+      这些设置和电路文件保存在一起。
+menu_editSettings	Settings	设置
+menu_editSettings_tt	The global settings of the simulator specify, among other
+        things, the language, the symbol form to be used or the paths of external tools.	全局设置，包括仿真器、界面语言、符号、外部工具等。
+menu_element	Stop Simulation	停止仿真
+menu_element_tt	Stops the simulation and allows to edits the circuit.	停止仿真并允许编辑电路。
+menu_elements	Components	组件
+menu_export	Export	导出
+menu_exportAnimatedGIF	Export Animated GIF	导出 GIF 动画
+menu_exportPNGLarge	Export PNG large	导出 PNG(大)
+menu_exportPNGSmall	Export PNG small	导出 PNG(小)
+menu_exportSVG	Export SVG	导出 SVG
+menu_exportSVGSettings	SVG Export Settings	SVG 导出设置
+menu_exportVHDL	Export to VHDL	导出 VHDL
+menu_exportVHDL_tt	Exports the circuit to VHDL	导出电路为 VHDL
+menu_exportVerilog	Export to Verilog	导出 Verilog
+menu_exportVerilog_tt	Exports the circuit to Verilog	-导出电路为 Verilog
+menu_exportZIP	Export to ZIP file	导出为 ZIP 文件
+menu_exportZIP_tt	Exports the circuit as a ZIP file.
+        The ZIP file thus contains all the files that are necessary for the operation of the circuit.	导出电路为 ZIP 压缩文件，该压缩文件包含所有电路功能需要的必要文件
+menu_expression	Expression	表达式
+menu_expression_tt	Create a circuit from an expression.	从表达式创建电路
+menu_fast	Run to Break	运行至中断
+menu_fast_tt	Runs the circuit until a break is detected by a BRK component.	运行电路直至中断(BRK)组件检测到断点。
+menu_file	File	文件
+menu_find	Find	查找
+menu_find_tt	Finds labels, net names and pin numbers.	查找标签、网络名和管脚编号
+menu_fsm	Finite State Machine	有限状态机
+menu_fsm_Help_tt	Help for operating the FSM editor.	有限状态机编辑器使用帮助
+menu_fsm_create	Create	创建
+menu_fsm_create_counter	Create Counter	创建计数器
+menu_fsm_create_counter_N	{0} States	{0} 状态
+menu_fsm_create_table	State Transition Table	状态转换表
+menu_fsm_oneBitPerState	One bit per state	
+menu_fsm_oneBitPerState_tt	A state is represented by a single bit or flip-flop	
+menu_fsm_optimize_state_numbers	Optimize the State Numbers	优化状态数
+menu_fsm_optimize_state_numbers_err	Error during optimization!	优化时出错！
+menu_fsm_optimize_state_numbers_tt	Optimizes the state numbers so that an implementation has the
+        least possible effort. The runtime increases very quickly with the complexity of the machine. (O(n!))
+    	优化状态数，以使实现的工作量最少。
+menu_fsm_tt	Opens a Dialog to Edit a Finite State Machine.	打开有限状态机编辑对话框
+menu_help	Help	帮助
+menu_help_elements	Components	组件信息
+menu_help_elements_tt	Shows a list of all available components.	显示可用组件列表
+menu_insertAsNew	Paste in new window	在新窗口粘贴
+menu_insertAsNew_tt	The content of the clipboard is pasted in a new window.	在新窗口粘贴剪切板内容
+menu_karnaughMap	K-Map	卡诺图
+menu_karnaughMap_tt	Shows a K-map representation of the table!	以卡诺图表示当前表格
+menu_labelPins	Label Inputs and Outputs	标签化输入输出信号
+menu_labelPins_tt	Set a label to all inputs and outputs without a label.	为所有没有标签的输入输出信号自动添加标签
+menu_library	Library	库
+menu_maximize	Fit to window	适合窗口
+menu_micro	Single gate stepping	单门仿真
+menu_micro_tt	Runs the circuit in single gate step mode	使用单步模式运行电路
+menu_new	New	新建
+menu_newSub	New embedded Circuit	新建子电路
+menu_newSub_tt	Opens a new window to create a new embedded circuit, which can then be used in this
+        circuit.
+    	打开新窗口并创建一个子电路，然后可以在当前电路中使用该子电路
+menu_new_tt	Creates a new, empty circuit.	新建一个空电路
+menu_numbering	Pin Wizard	管脚向导
+menu_numbering_tt	Wizard to apply pin numbers to the inputs and outputs.	为输入和输出信号添加管脚编号向导
+menu_open	Open	打开
+menu_openPdfDocumentation	Open {0}	打开 {0}
+menu_openRecent	Open Recent	打开最近使用
+menu_openRecentNewWindow	Open Recent in New Window	在新窗口打开最近使用
+menu_openWin	Open in New Window	在新窗口中打开
+menu_openWin_tt	Opens a circuit in a new window	在新窗口中打开电路
+menu_orderInputs	Order Inputs	排序输入信号
+menu_orderInputs_tt	Order the inputs for the use as a embedded circuit	排序输入信号(作为子电路使用时)
+menu_orderMeasurements	Order measurement values	排序测量值信号
+menu_orderMeasurements_tt	Orders the measurement values in the graphical and table view	排序在图形和表格视图中的测量值信号
+menu_orderOutputs	Order Outputs	排序输出信号
+menu_orderOutputs_tt	Order the outputs for the use as a embedded circuit.	排序输出信号(作为子电路使用时)
+menu_paste	Paste	粘贴
+menu_pdfDocumentation	Documentation	使用文档
+menu_presentationMode	Presentation Mode	演示模式
+menu_presentationMode_tt	A simplified view that, for example, omits the test cases, which can be useful for presentations.	简单的视图用于演示
+menu_probe_memory	Memory	存储器
+menu_probe_memory_tt	Shows the content of memory components.	显示存储器内容
+menu_programDiode	Program diode	编程二极管(熔丝)
+menu_redo	Redo	重做
+menu_redo_tt	Apply last reverted modification again.	再次应用上一次还原的修改
+menu_removePinNumbers	Remove Pin Numbers	移除管脚编号
+menu_removePinNumbers_tt	Remove all pin numbers in the circuit	移除电路中所有管脚编号
+menu_removePrefix	Remove IO-Prefix	移除输入输出信号前缀
+menu_removePrefix_tt	The first character from the inputs and outputs labels are removed.
+        Is used to simplify the doubling of circuits within a 74xx circuit.	移除输入输出信号标签的第一个字符
+menu_restoreAllFuses	Reset all diodes and FGFETs	重置二级管和浮动栅场效应晶体管状态
+menu_restoreAllFuses_tt	Resets all diodes (fuses) and FGFETs to the "not programed" state. The
+        current fuse configuration is lost!
+    	将所有二极管(熔丝)和浮动栅场效应晶体管设为 "非编程" 状态，实际的配置将会丢失。
+menu_rotate	Rotate	旋转
+menu_run	Start of Simulation	启动仿真
+menu_runAllTests	Run all Tests	运行所有测试(当前目录)
+menu_runAllTests_tt	Executes all tests in the current folder.	对当前目录下的所有电路进行测试
+menu_runTests	Run Tests	运行测试用例(当前电路)
+menu_runTests_tt	Runs all test cases in the circuit	运行当前电路中的所有测试用例
+menu_runToBreakMicro	Run To Break in Single Gate Mode	运行至中断
+menu_runToBreakMicro_tt	Executes all single gate steps until a rising edge is detected on a break component.
+        If there is no break component, the remaining single gate steps are executed.	执行所有的单门步骤直至中断组件检测到上升沿。
+    如果没有中断组件，则执行剩余所有单门步骤。
+menu_run_tt	Starts the simulation of the circuit.	启动仿真电路
+menu_save	Save	保存
+menu_saveAs	Save As	另存为
+menu_saveData	Save Data	保存数据
+menu_saveData_tt	Save data as CSV file	保存数据为 CSV 文件
+menu_scale	Set Scaling	缩放设置
+menu_showDataAsGraph	Show graph	显示图
+menu_showDataAsGraph_tt	Show the data as a Graph.	以图方式显示数据
+menu_showDataAsTable	Show table	显示表格
+menu_showDataAsTable_tt	Shows values as a table.	以表格方式显示值数据
+menu_showDataGraph	Show measurement graph	显示测量图
+menu_showDataGraph_tt	Shows a graph with the measured values in a separate window.	在新窗口中显示测量图
+menu_showDataTable	Show measurement value table	显示测量值表格
+menu_showDataTable_tt	Show table with the measured values in a separate window.	在新窗口中显示带有测量值的表格
+menu_sim	Simulation	仿真
+menu_special	Special 74xx Functions	针对 74xx 电路的功能
+menu_speedTest	Speed Test	电路速度测试
+menu_speedTest_tt	Performs a speed test by calculating the max. clock frequency.	通过计算最大时钟频率进行运算速度测试
+menu_stats	Circuit Statistics	电路统计
+menu_stats_tt	Shows a list of used components.	显示所有已使用组件的列表
+menu_step	Gate Step	单门步进
+menu_step_tt	Calculates a single gate step	运行单个门
+menu_synthesise	Synthesis	综合
+menu_synthesise_tt	Generates the minimal bool expressions described by a truth table.	为真值表生成最简布尔表达式
+menu_table_JK	Create J/K Expressions	创建 J/K 表达式
+menu_table_N_variables	{0} variables	{0} 变量
+menu_table_columnsAdd	Add Output Column	添加输出列
+menu_table_columnsAddVariable	Add Input Variable	添加输入变量
+menu_table_columnsAddVariable_tt	Adds a new input variable to the table.	在表中添加新的输入变量
+menu_table_columnsAdd_tt	Adds a new result column to the table.	在表中添加新的结果列
+menu_table_create	Create	创建
+menu_table_createCUPL_tt	Creates a CUPL source file containing the define circuit.	根据电路创建 CUPL 源文件
+menu_table_createCircuit	Circuit	电路
+menu_table_createCircuitJK	Circuit with JK flip-flops	基于 JK 触发器的电路
+menu_table_createCircuitJK_tt	Creates a circuit which reproduces the truth table. Uses JK flip-flops.	使用 JK 触发器电路表示真值表
+menu_table_createCircuitLUT	Circuit with LUTs	基于查找表的电路
+menu_table_createCircuitLUT_tt	Creates a circuit which reproduces the truth table. Uses lookup tables to create the expressions.	使用查找表电路表示真值表
+menu_table_createCircuitMore	Circuit Variants	其它电路
+menu_table_createCircuit_tt	Creates a circuit which reproduces the truth table.	根据真值表创建对应电路
+menu_table_createFunctionFixture	Export Test Case	导出测试用例
+menu_table_createFunctionFixture_isSequential	The test case is only functional if the circuit is
+        purely combinatorial!
+    	测试用例仅在电路为纯组合电路时可用
+menu_table_createFunctionFixture_tt	Creates a test case description that can be used in a test
+        case.
+    	创建用于测试用例的描述
+menu_table_createNAnd	Circuit with NAnd gates	基于与非门的电路
+menu_table_createNAndTwo	Circuit with NAnd gates with two inputs	基于2输入与非门的电路
+menu_table_createNAndTwo_tt	Use only NAnd gates with two inputs.	仅使用2输入与非门创建电路
+menu_table_createNAnd_tt	Creates a circuit which reproduces the truth table only with NAnd gates.	仅使用与非门电路表示真值表
+menu_table_createNOr	Circuit with NOr gates	基于或非门的电路
+menu_table_createNOrTwo	Circuit with NOr gates with two inputs	基于2输入或非门的电路
+menu_table_createNOrTwo_tt	Use only NOr gates with two inputs.	仅使用2输入或非门创建电路
+menu_table_createNOr_tt	Creates a circuit which reproduces the truth table only with NOr gates.	仅使用或非门电路表示真值表
+menu_table_createTT2_tt	Creates a file containing the circuit similar to the Berkeley Logic Interchange Format (BLIF).
+        After that the Atmel fitter is started to create the JEDEC file. 	根据电路创建 BLIF 文件，然后启动 Atmel fitte 创建 JEDEC 文件。
+menu_table_create_hardware	Device	器件
+menu_table_create_jedec_tt	Creates a JEDEC file for the device	为器件创建 JEDEC 文件
+menu_table_exportCSV	CSV	CSV
+menu_table_exportCSVCondensed	CSV, prime implicants	紧凑 CSV
+menu_table_exportCSVCondensed_tt	A CSV file containing only the prime implicants.	只包含关键数据的 CSV 文件
+menu_table_exportCSV_tt	A CSV file containing the complete truth table.	包含完整真值表的 CSV 文件
+menu_table_exportHex	HEX	十六进制
+menu_table_exportHex_tt	You can load the HEX file to a ROM or a LUT.	可用将十六进制文件载入 ROM 或查找表
+menu_table_exportTableLaTeX	Export LaTeX	导出 LaTeX
+menu_table_exportTablePlainText	Export Plain Text	导出纯文本
+menu_table_invert	Invert all bits	翻转所有位
+menu_table_invert_tt	A "1" becomes a "0" and vice versa. Don't cares remain unchanged.	将 "1" 变为 "0"，"0" 变为 "1"，Don't cares保持不变。
+menu_table_maxInputs_N	Use gates with at most {0} inputs	最多允许 {0} 个输入
+menu_table_new	New	新建
+menu_table_new_combinatorial	Combinatorial	组合电路
+menu_table_new_sequential	Sequential	时序电路
+menu_table_new_sequential_bidir	Sequential bidirectional	双向时序电路
+menu_table_reorder_inputs	Reorder/Delete Input Variables	重新排序或删除输入变量
+menu_table_reorder_outputs	Reorder/Delete Output Columns	重新排序或删除输出列
+menu_table_setAllTo0	Set all to 0	将值全部设为 0
+menu_table_setAllTo0_tt	Set all values to zero.	将值全部设为 0
+menu_table_setAllTo1	Set all to 1	将值全部设为 1
+menu_table_setAllTo1_tt	Set all values to one.	将值全部设为 1
+menu_table_setAllToX	Set all to X	将值全部设为 X
+menu_table_setAllToX_tt	Set all values to "don't care".	将值全部设为 "don't care"
+menu_table_setXTo0	Set X to 0	将 X 设为 0
+menu_table_setXTo0_tt	Sets the Don't Cares to 0.	将 Don't Cares 设为 0
+menu_table_setXTo1	Set X to 1	将 X 设为 1
+menu_table_setXTo1_tt	Sets the Don't Cares to 1.	将 Don't Cares 设为 1
+menu_table_showAllSolutions	Show results dialog	显示结果对话框
+menu_table_showAllSolutions_tt	Shows the results dialog again if it was closed manually.	如果结果对话框被手动关闭，则重新显示。
+menu_terminalDelete	Delete	删除
+menu_terminalDelete_tt	Delete the terminals content.	删除终端内容
+menu_treeSelect	Component Tree View	组件树视图
+menu_treeSelect_tt	Shows a tree view of available components at the left side.	在左侧以树视图显示可用组件
+menu_tutorial	Start Tutorial	使用指南
+menu_tutorial_tt	Starts the beginner tutorial.	打开新手使用指南
+menu_undo	Undo	撤销
+menu_undo_tt	Revert last modification	还原上次修改
+menu_update	Update	更新
+menu_update_tt	Updates the components menu.	更新组件菜单。
+menu_view	View	视图
+menu_viewHelp	Help Dialog	帮助对话框
+menu_viewHelp_tt	Shows the help dialog describing the current circuit.	显示描述当前电路的帮助对话框
+menu_window	Windows	窗口
+menu_zoomIn	Zoom In	放大
+menu_zoomOut	Zoom Out	缩小

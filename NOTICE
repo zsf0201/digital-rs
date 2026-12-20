@@ -1,0 +1,39 @@
+Digital-RS
+Copyright (C) 2026 Digital-RS contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+-------------------------------------------------------------------------------
+Third-party notices
+-------------------------------------------------------------------------------
+
+Digital-RS is an independent Rust re-implementation of the Digital logic
+simulator (<https://github.com/hneemann/Digital>), originally written by
+Helmut Neemann and contributors. The original Digital source code (reference
+commit d4f2825) is licensed under GPL-3.0; this project is a derivative work
+and is distributed under the same license.
+
+File formats, library layouts, example circuits and documented behaviour are
+compatible with Digital; the original project's copyright and license apply to
+any code or assets derived from it.
+
+Bundled development tooling (not linked into the application binary):
+- Taste Skill (<https://github.com/Leonxlnx/taste-skill>), MIT License,
+  installed under .opencode/skills/. See the LICENSE files in those folders.
+- Microsoft.Windows.SDK.cpp NuGet package (fxc.exe, d3dcompiler_47.dll),
+  fetched locally for HLSL shader compilation and not redistributed by this
+  repository.
+
+Rust crate dependencies and their licenses are listed by `cargo metadata`
+and `cargo deny` output in CI.

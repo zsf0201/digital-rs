@@ -1,0 +1,178 @@
+[2] 
+    CLI, package-info
+[4] de.neemann.digital
+    FileLocator, StringList, XStreamValid, package-info
+[19] de.neemann.digital.analyse
+    AnalyseException, BoolTableExpanded, CSVImporter, CycleDetector, DependencyAnalyser, DetermineJKStateMachine, LabelNumbering, MinimizerInterface, MinimizerQuineMcCluskey, MinimizerQuineMcCluskeyExam, ModelAnalyser, ModelAnalyserInfo, PathLenAnalyser, SplitPinString, SubstituteLibrary, TruthTable, TruthTableConverter, TruthTableTableModel, package-info
+[17] de.neemann.digital.analyse.expression
+    BitSetter, ComplexityInclNotVisitor, ComplexityVisitor, Constant, Context, ContextFiller, ContextMap, Equals, Expression, ExpressionException, ExpressionVisitor, NamedExpression, Not, Operation, Variable, VariableVisitor, package-info
+[6] de.neemann.digital.analyse.expression.format
+    FormatToExpression, FormatToTable, FormatToTableLatex, Formatter, FormatterException, package-info
+[5] de.neemann.digital.analyse.expression.modify
+    ExpressionModifier, NAnd, NInputs, NOr, package-info
+[6] de.neemann.digital.analyse.format
+    TruthTableFormatter, TruthTableFormatterCSV, TruthTableFormatterHex, TruthTableFormatterLaTeX, TruthTableFormatterTestCase, package-info
+[4] de.neemann.digital.analyse.parser
+    ParseException, Parser, Tokenizer, package-info
+[12] de.neemann.digital.analyse.quinemc
+    BoolTable, BoolTableBoolArray, BoolTableByteArray, BoolTableExpression, IndependentChecker, QuineMcCluskey, QuineMcCluskeyExam, TableReducer, TableRow, TableRows, ThreeStateValue, package-info
+[6] de.neemann.digital.analyse.quinemc.primeselector
+    BruteForce, BruteForceGetAll, LargestFirst, PrimeSelector, PrimeSelectorDefault, package-info
+[9] de.neemann.digital.builder
+    BuilderCollector, BuilderException, BuilderInterface, CleanNameBuilder, ExpressionExporter, ExpressionToFileExporter, PinMap, PinMapException, package-info
+[6] de.neemann.digital.builder.ATF150x
+    ATF150xCuplExporter, ATFDevice, ATFDialog, CreateCHN, PL, package-info
+[4] de.neemann.digital.builder.Gal16v8
+    BuilderCollectorGAL, CuplExporter, Gal16v8JEDECExporter, package-info
+[3] de.neemann.digital.builder.Gal22v10
+    Gal22v10CuplExporter, Gal22v10JEDECExporter, package-info
+[9] de.neemann.digital.builder.circuit
+    Box, CircuitBuilder, Fragment, FragmentExpression, FragmentSameInValue, FragmentVariable, FragmentVisitor, FragmentVisualElement, package-info
+[5] de.neemann.digital.builder.jedec
+    FuseMap, FuseMapFiller, FuseMapFillerException, JedecWriter, package-info
+[5] de.neemann.digital.builder.tt2
+    OSExecute, RotationByteArrayOutputStream, StartATF150xFitter, TT2Exporter, package-info
+[8] de.neemann.digital.cli
+    CSVWriter, CircuitLoader, CommandLineTester, Main, Runner, SVGExport, StatsExport, package-info
+[9] de.neemann.digital.cli.cli
+    Argument, ArgumentBase, ArgumentKey, BasicCommand, CLICommand, CLIException, Muxer, NamedCommand, package-info
+[28] de.neemann.digital.core
+    BacktrackException, Bits, BitsException, BurnException, ErrorDetector, ExceptionWithOrigin, ExceptionWithOriginInterface, GlobalValues, IntFormat, Model, ModelEvent, ModelEventType, ModelStateObserver, ModelStateObserverTyped, Node, NodeException, NodeInterface, NodeWithoutDelay, Observable, ObservableValue, ObservableValues, Observer, Signal, SpeedTest, SyncAccess, Value, ValueFormatter, package-info
+[13] de.neemann.digital.core.arithmetic
+    Add, BarrelShifter, BarrelShifterMode, BitCount, BitExtender, Comparator, Div, LeftRightFormat, Mul, Neg, PRNG, Sub, package-info
+[10] de.neemann.digital.core.basic
+    And, FanIn, Function, NAnd, NOr, Not, Or, XNOr, XOr, package-info
+[13] de.neemann.digital.core.element
+    AttributeListener, Element, ElementAttributes, ElementFactory, ElementTypeDescription, ImmutableList, Key, Keys, PinDescription, PinDescriptions, PinInfo, Rotation, package-info
+[15] de.neemann.digital.core.extern
+    Application, ApplicationGHDL, ApplicationGeneric, ApplicationIVerilog, ApplicationVHDLStdIO, ApplicationVerilogStdIO, External, ExternalFile, Options, Port, PortDefinition, ProcessStarter, VHDLTokenizer, VerilogTokenizer, package-info
+[3] de.neemann.digital.core.extern.handler
+    ProcessInterface, StdIOInterface, package-info
+[10] de.neemann.digital.core.flipflops
+    FlipflopBit, FlipflopD, FlipflopDAsync, FlipflopJK, FlipflopJKAsync, FlipflopRS, FlipflopRSAsync, FlipflopT, Monoflop, package-info
+[23] de.neemann.digital.core.io
+    Button, ButtonLED, CommonConnectionType, Const, DipSwitch, Ground, In, InValue, LightBulb, MIDI, MIDIHelper, NotConnected, Out, PinControl, PowerSupply, Probe, ProbeMode, RGBLED, RotEncoder, StepperMotorBipolar, StepperMotorUnipolar, VDD, package-info
+[5] de.neemann.digital.core.io.telnet
+    ByteBuffer, Server, ServerHolder, Telnet, package-info
+[21] de.neemann.digital.core.memory
+    BlockRAMDualPort, Counter, CounterPreset, DataField, DataFieldConverter, EEPROM, EEPROMDualPort, LookUpTable, ProgramCounter, ProgramMemory, RAMAsync, RAMDualAccess, RAMDualPort, RAMInterface, RAMSinglePort, RAMSinglePortSel, ROM, ROMDualPort, Register, RegisterFile, package-info
+[12] de.neemann.digital.core.memory.importer
+    BinReader, ByteArray, ByteArrayFromValueArray, ByteArrayReader, DataFieldValueArray, Importer, IntelHexReader, LogisimReader, MultiValueArray, ValueArray, ValueArrayReader, package-info
+[5] de.neemann.digital.core.memory.rom
+    ROMInterface, ROMManager, ROMManagerFile, ROMMangerBase, package-info
+[6] de.neemann.digital.core.pld
+    Diode, DiodeBackward, DiodeForward, PullDown, PullUp, package-info
+[3] de.neemann.digital.core.stats
+    Countable, Statistics, package-info
+[13] de.neemann.digital.core.switching
+    FGNFET, FGPFET, Fuse, NFET, PFET, PlainSwitch, PlainSwitchDT, Relay, RelayDT, Switch, SwitchDT, TransGate, package-info
+[16] de.neemann.digital.core.wiring
+    AsyncSeq, BitSelector, Break, BusSplitter, Clock, Decoder, Delay, Demultiplexer, Driver, DriverInvSel, Multiplexer, PriorityEncoder, Reset, Splitter, Stop, package-info
+[7] de.neemann.digital.core.wiring.bus
+    AbstractBusHandler, BusModelStateObserver, CommonBusValue, ConnectedBusHandler, DataBus, SingleBusHandler, package-info
+[5] de.neemann.digital.data
+    DataPlotter, Value, ValueTable, ValueTableModel, package-info
+[1] de.neemann.digital.draw
+    package-info
+[14] de.neemann.digital.draw.elements
+    Circuit, DotCreator, ElementOrder, IOState, Movable, Pin, PinException, Pins, Tunnel, VisualElement, Wire, WireConsistencyChecker, WireMerger, package-info
+[3] de.neemann.digital.draw.gif
+    GifExporter, GifSequenceWriter, package-info
+[30] de.neemann.digital.draw.graphics
+    ColorKey, ColorScheme, ColorStyleHighContrast, ColorStyleMonochrome, Export, ExportFactory, Graphic, GraphicMinMax, GraphicRestyle, GraphicSVG, GraphicSwing, GraphicTransform, GraphicsImage, Orientation, Polygon, PolygonConverter, PolygonParser, SVGSettings, SVGTokenizer, Style, TextFormatLaTeX, TextFormatSVG, Transform, TransformMatrix, TransformRotate, TransformTranslate, Vector, VectorFloat, VectorInterface, package-info
+[3] de.neemann.digital.draw.graphics.linemerger
+    GraphicLineCollector, GraphicSkipLines, package-info
+[3] de.neemann.digital.draw.graphics.text
+    ParseException, Parser, package-info
+[5] de.neemann.digital.draw.graphics.text.formatter
+    GraphicsFormatter, LaTeXFormatter, PlainTextFormatter, SVGFormatter, package-info
+[9] de.neemann.digital.draw.graphics.text.text
+    Blank, Character, Decorate, ExpressionToText, Index, Sentence, Simple, Text, package-info
+[19] de.neemann.digital.draw.library
+    ComponentManager, ComponentSource, CustomElement, ElementLibrary, ElementLibraryFolder, ElementNotFoundException, ElementNotFoundNotification, ElementTypeDescriptionCustom, GenericCode, GenericInitCode, InvalidNodeException, JarComponentManager, LibraryInterface, LibraryListener, LibraryNode, NumStringComparator, ResolveGenerics, Visitor, package-info
+[8] de.neemann.digital.draw.model
+    AsyncSequentialClock, InverterConfig, ModelCreator, ModelEntry, Net, NetList, RealTimeClock, package-info
+[71] de.neemann.digital.draw.shapes
+    AsyncClockShape, BitSelShape, BreakShape, BusSplitterShape, ButtonLEDShape, ButtonShape, ClockShape, ConstShape, CustomCircuitShapeType, DILShape, DataShape, DelayShape, DemuxerShape, DiodeBackwardShape, DiodeForewardShape, DiodeShape, DipSwitchShape, Drawable, DriverShape, FETShape, FETShapeN, FETShapeP, FGFETShapeN, FGFETShapeP, FuseShape, GenericCodeShape, GenericInitCodeShape, GenericShape, GroundShape, InputShape, Interactor, InteractorInterface, LEDShape, LayoutShape, LightBulbShape, MinimizedShape, MissingShape, MuxerShape, NotConnectedShape, ObservableValueReader, OutputShape, PinControlShape, PolarityAwareLEDShape, ProbeShape, PullDownShape, PullUpShape, RAMShape, RGBLEDShape, RectShape, RelayDTShape, RelayShape, ResetShape, RotEncoderShape, ScopeShape, SevenSegHexShape, SevenSegShape, SevenShape, Shape, ShapeFactory, ShapeSpecificMatch, SixteenShape, SplitterShape, StepperMotorShape, SwitchDTShape, SwitchShape, TestCaseShape, TextShape, TransGateShape, TunnelShape, VDDShape, package-info
+[3] de.neemann.digital.draw.shapes.custom
+    CustomShape, CustomShapeDescription, package-info
+[6] de.neemann.digital.draw.shapes.custom.svg
+    Context, SvgException, SvgImporter, SvgTemplate, TransformParser, package-info
+[6] de.neemann.digital.draw.shapes.ieee
+    IEEEAndShape, IEEEGenericShape, IEEENotShape, IEEEOrShape, IEEEXOrShape, package-info
+[14] de.neemann.digital.fsm
+    CircuitRepresentation, FSM, FSMDemos, FiniteStateMachineException, MouseMovable, Movable, Optimizer, Permute, State, Transition, TransitionTableCreator, ValueParser, WaitGroup, package-info
+[4] de.neemann.digital.fsm.gui
+    FSMComponent, FSMFrame, OptimizerDialog, package-info
+[21] de.neemann.digital.gui
+    DigitalRemoteInterface, DigitalUncaughtExceptionHandler, DocumentationLocator, ExportZipAction, FileHistory, InsertAction, InsertHistory, LibrarySelector, Main, ModelModifier, NumberingWizard, ProgramMemoryLoader, SaveAsHelper, SearchTextField, Settings, SettingsBase, StatsDialog, StatusInterface, TextSearchFilter, WindowManager, package-info
+[27] de.neemann.digital.gui.components
+    AttributeDialog, BehavioralFixtureCreator, CircuitComponent, CircuitModifier, CircuitModifierPostClosed, CircuitScrollPanel, CircuitTransferable, ColorSchemeEditor, ConstraintsBuilder, CopiedElementLabelRenamer, CustomShapeEditor, DataEditor, Editor, EditorFactory, EditorPanel, ElementHelpDialog, ElementOrderer, ItemPicker, LabelGenerator, OrderMerger, ProbeDialog, ROMEditorDialog, SingleValueDialog, TextLineNumber, TransformHolder, WindowPosManager, package-info
+[6] de.neemann.digital.gui.components.data
+    DummyElement, GraphComponent, GraphDialog, ScopeTrigger, ValueTableObserver, package-info
+[2] de.neemann.digital.gui.components.expression
+    ExpressionDialog, package-info
+[10] de.neemann.digital.gui.components.graphics
+    GraphicCard, GraphicComponent, GraphicDialog, LedMatrix, LedMatrixComponent, LedMatrixDialog, MoveFocusTo, VGA, VGADialog, package-info
+[7] de.neemann.digital.gui.components.karnaugh
+    KarnaughException, KarnaughMap, KarnaughMapComponent, KarnaughMapDialog, MapLayout, VarRectList, package-info
+[16] de.neemann.digital.gui.components.modification
+    ModificationOfVisualElement, ModificationOfWire, ModifyAttribute, ModifyAttributes, ModifyCircuitAttributes, ModifyDeleteElement, ModifyDeleteRect, ModifyDeleteWire, ModifyInsertElement, ModifyInsertWire, ModifyInsertWires, ModifyMeasurementOrdering, ModifyMoveAndRotElement, ModifyMoveSelected, ModifyMoveWire, package-info
+[19] de.neemann.digital.gui.components.table
+    AllSolutionsDialog, BuilderExpressionCreator, CheckResultListener, ExpressionComponent, ExpressionCreator, ExpressionListener, ExpressionListenerCSVCondensed, ExpressionListenerJK, ExpressionListenerOptimizeJK, ExpressionListenerStore, LaTeXExpressionListener, PlainTextExpressionListener, ProgressDialog, ReorderInputs, ReorderOutputs, ShowStringDialog, TableDialog, TableReorderManager, package-info
+[4] de.neemann.digital.gui.components.table.hardware
+    GenerateCUPL, GenerateFile, HardwareDescriptionGenerator, package-info
+[8] de.neemann.digital.gui.components.terminal
+    CharDeleter, ConsoleTerminal, Keyboard, KeyboardDialog, Terminal, TerminalDialog, TerminalInterface, package-info
+[5] de.neemann.digital.gui.components.testing
+    TestAllDialog, TestCaseDescriptionDialog, TestCaseDescriptionEditor, ValueTableDialog, package-info
+[3] de.neemann.digital.gui.components.tree
+    LibraryTreeModel, SelectTree, package-info
+[3] de.neemann.digital.gui.release
+    CheckForNewRelease, ReleaseInfo, package-info
+[5] de.neemann.digital.gui.remote
+    DigitalHandler, HandlerInterface, RemoteException, RemoteSever, package-info
+[4] de.neemann.digital.gui.state
+    State, StateInterface, StateManager, package-info
+[2] de.neemann.digital.gui.tutorial
+    InitialTutorial, package-info
+[12] de.neemann.digital.hdl.hgs
+    Context, Expression, HGSArray, HGSEvalException, HGSMap, Parser, ParserException, Statement, Statements, Tokenizer, Value, package-info
+[7] de.neemann.digital.hdl.hgs.function
+    FirstClassFunction, FirstClassFunctionCall, Func, Function, InnerFunction, JavaClass, package-info
+[6] de.neemann.digital.hdl.hgs.refs
+    Reference, ReferenceToArray, ReferenceToFunc, ReferenceToStruct, ReferenceToVar, package-info
+[14] de.neemann.digital.hdl.model2
+    HDLCircuit, HDLException, HDLModel, HDLNet, HDLNode, HDLNodeAssignment, HDLNodeBuildIn, HDLNodeCustom, HDLNodeSplitterManyToOne, HDLNodeSplitterOneToMany, HDLPort, HasName, Printable, package-info
+[4] de.neemann.digital.hdl.model2.clock
+    ClockInfo, ClockIntegratorGeneric, HDLClockIntegrator, package-info
+[10] de.neemann.digital.hdl.model2.expression
+    ExprConstant, ExprNot, ExprOperate, ExprUsingNet, ExprVar, ExprVarRange, Expression, ExpressionOptimizer, Visitor, package-info
+[10] de.neemann.digital.hdl.model2.optimizations
+    InlineManyToOne, MergeAssignments, MergeConstants, NameConstantSignals, NodeSorterExpressionBased, Optimization, OptimizeExpressions, RemoveConstantSignals, ReplaceOneToMany, package-info
+[3] de.neemann.digital.hdl.printer
+    CodePrinter, CodePrinterStr, package-info
+[6] de.neemann.digital.hdl.verilog2
+    VerilogCreator, VerilogGenerator, VerilogLibrary, VerilogRenaming, VerilogTestBenchCreator, package-info
+[3] de.neemann.digital.hdl.verilog2.lib
+    VerilogElement, VerilogTemplate, package-info
+[7] de.neemann.digital.hdl.vhdl2
+    Separator, VHDLCreator, VHDLGenerator, VHDLLibrary, VHDLRenaming, VHDLTestBenchCreator, package-info
+[4] de.neemann.digital.hdl.vhdl2.entities
+    VHDLEntity, VHDLTemplate, VHDLTemplateFunctions, package-info
+[2] de.neemann.digital.lang
+    Lang, package-info
+[12] de.neemann.digital.testing
+    FolderTestRunner, LineListenerResolveDontCare, MatchedValue, TestCaseDescription, TestCaseElement, TestExecutor, TestResult, TestResultListener, TestingDataException, Transitions, UnitTester, package-info
+[18] de.neemann.digital.testing.parser
+    Context, Expression, LineEmitter, LineEmitterList, LineEmitterRepeat, LineEmitterSimple, LineEmitterWhile, LineListener, ModelInitializer, OperatorPrecedence, Parser, ParserException, TestRow, Tokenizer, ValueAppender, ValueAppenderBits, VirtualSignal, package-info
+[5] de.neemann.digital.testing.parser.functions
+    Function, IfThenElse, Random, SignExtend, package-info
+[5] de.neemann.digital.toolchain
+    Command, ConfigCache, Configuration, FileToCreate, package-info
+[7] de.neemann.digital.undo
+    ChangedListener, Copyable, Modification, Modifications, ModifyException, UndoManager, package-info
+[13] de.neemann.gui
+    ClosingWindowListener, ConfirmDialogBuilder, ErrorMessage, IconCreator, InfoDialog, LineBreaker, Mouse, MyFileChooser, Screen, ToolTipAction, ToolTipProvider, WindowSizeStorage, package-info
+[4] de.neemann.gui.language
+    Bundle, Language, Resources, package-info

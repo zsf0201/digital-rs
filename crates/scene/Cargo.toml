@@ -1,0 +1,7 @@
+[package]
+name = "scene"
+version.workspace = true
+edition.workspace = true
+description = "Platform-independent 2D schematic scene, camera and draw-list builder for Digital-RS"
+
+[dependencies]

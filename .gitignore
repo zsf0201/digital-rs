@@ -1,0 +1,26 @@
+# Build output
+/target/
+**/target/
+
+# Local toolchain helpers (fxc.exe is fetched by scripts/fetch-fxc.ps1)
+/.tools/
+
+# Logs & scratch
+*.log
+/run.*
+/build/
+/dist/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Python cache from audit helper scripts
+__pycache__/
+*.pyc
+
+# Local Rust build cache in temp
+*.pdb.tmp

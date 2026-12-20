@@ -1,0 +1,48 @@
+de/neemann/digital/builder/ATF150x/ATFDialog.java	ATFDialog	extends JDialog	Dialog used to show the result of the external fitter.
+de/neemann/digital/cli/Runner.java	Runner	extends BasicCommand	Is used to run a circuit headless
+de/neemann/digital/cli/SVGExport.java	SVGExport	extends BasicCommand	CLI svg exporter
+de/neemann/digital/cli/StatsExport.java	StatsExport	extends BasicCommand	CLI stats exporter
+de/neemann/digital/core/extern/ApplicationGHDL.java	ApplicationGHDL	extends ApplicationVHDLStdIO	Abstraction of the ghdl Application. See https://github.com/ghdl/ghdl
+de/neemann/digital/core/extern/ApplicationIVerilog.java	ApplicationIVerilog	extends ApplicationVerilogStdIO	Abstraction of the iverilog Application. See http://iverilog.icarus.com/
+de/neemann/digital/draw/gif/GifExporter.java	GifExporter	extends JDialog	Exporter which creates an animated GIF file. You can attach it to a model and then every modification of the running circuit is reordered as a new frame in the 
+de/neemann/digital/fsm/gui/FSMComponent.java	FSMComponent	extends JComponent	The component to show the fsm
+de/neemann/digital/fsm/gui/FSMFrame.java	FSMFrame	extends JFrame	The dialog to show the FSM
+de/neemann/digital/fsm/gui/OptimizerDialog.java	OptimizerDialog	extends JDialog	Dialog to show and control the fsm optimizer
+de/neemann/digital/gui/ExportZipAction.java	ExportZipAction	extends ToolTipAction	Used to export zip files
+de/neemann/digital/gui/InsertAction.java	InsertAction	extends ToolTipAction	Action to insert the given node to the given circuit
+de/neemann/digital/gui/Main.java	Main	extends JFrame	The main frame of the Digital Simulator Set log level: -Dorg.slf4j.simpleLogger.defaultLogLevel=debug
+de/neemann/digital/gui/NumberingWizard.java	NumberingWizard	extends JDialog	Wizard for pin numbering
+de/neemann/digital/gui/StatsDialog.java	StatsDialog	extends JDialog	Dialog used to show the circuits stats
+de/neemann/digital/gui/components/AttributeDialog.java	AttributeDialog	extends JDialog	Dialog used to edit Attributes. The Dialog is configured by a list of {@link Key} instances, which are defined in the {@link de.neemann.digital.core.element.Key
+de/neemann/digital/gui/components/BehavioralFixtureCreator.java	BehavioralFixtureCreator	extends JDialog	Dialog used to create a test case
+de/neemann/digital/gui/components/CircuitComponent.java	CircuitComponent	extends JComponent	Component which shows the circuit. ToDo: refactoring of repaint logic. Its to complex now. ToDo: class is to large, move the MouseController classes to their ow
+de/neemann/digital/gui/components/CircuitScrollPanel.java	CircuitScrollPanel	extends JPanel	A scroll panel used by the circuit component
+de/neemann/digital/gui/components/ColorSchemeEditor.java	ColorSchemeEditor	extends EditorFactory.LabelEditor<ColorScheme>	Editor for color schemes
+de/neemann/digital/gui/components/DataEditor.java	DataEditor	extends JDialog	Used to edit ROM data fields. Looks like a HEX editor.
+de/neemann/digital/gui/components/ElementHelpDialog.java	ElementHelpDialog	extends JDialog	Simple Dialog to show an elements help text. <p/>
+de/neemann/digital/gui/components/ProbeDialog.java	ProbeDialog	extends JDialog	
+de/neemann/digital/gui/components/ROMEditorDialog.java	ROMEditorDialog	extends JDialog	The editor to edit the roms
+de/neemann/digital/gui/components/SingleValueDialog.java	SingleValueDialog	extends JDialog	Dialog to edit a single value. Used to enter a multi bit input value.
+de/neemann/digital/gui/components/TextLineNumber.java	TextLineNumber	extends JPanel	This class will display line numbers for a related text component. The text component must use the same line height for each line. TextLineNumber supports wrapp
+de/neemann/digital/gui/components/data/GraphComponent.java	GraphComponent	extends JComponent	The component to show the trace window. It shows the data in the given dataSet.
+de/neemann/digital/gui/components/data/GraphDialog.java	GraphDialog	extends JDialog	The Dialog which shows the data to plot.
+de/neemann/digital/gui/components/expression/ExpressionDialog.java	ExpressionDialog	extends JDialog	Dialog to enter an expression. Creates a new frame with a circuit generated from the entered expression.
+de/neemann/digital/gui/components/graphics/GraphicComponent.java	GraphicComponent	extends JComponent	The component to show the graphics.
+de/neemann/digital/gui/components/graphics/GraphicDialog.java	GraphicDialog	extends JDialog	The dialog used to show the graphics
+de/neemann/digital/gui/components/graphics/LedMatrixComponent.java	LedMatrixComponent	extends JComponent	Component to visualize a LED matrix
+de/neemann/digital/gui/components/graphics/LedMatrixDialog.java	LedMatrixDialog	extends JDialog	The LED matrix dialog
+de/neemann/digital/gui/components/graphics/VGADialog.java	VGADialog	extends JDialog	The dialog used to show the VGA screen
+de/neemann/digital/gui/components/karnaugh/KarnaughMapComponent.java	KarnaughMapComponent	extends JComponent	JComponent to show a kv map.
+de/neemann/digital/gui/components/karnaugh/KarnaughMapDialog.java	KarnaughMapDialog	extends JDialog	Dialog to show a KV map
+de/neemann/digital/gui/components/table/AllSolutionsDialog.java	AllSolutionsDialog	extends JDialog	Simple Dialog to show all possible functions of a truth table.
+de/neemann/digital/gui/components/table/ExpressionComponent.java	ExpressionComponent	extends JComponent	Component to show an expression
+de/neemann/digital/gui/components/table/ProgressDialog.java	ProgressDialog	extends JDialog	A simple progress dialog which is used by the {@link ExpressionCreator}
+de/neemann/digital/gui/components/table/ShowStringDialog.java	ShowStringDialog	extends JDialog	Shows a simple string
+de/neemann/digital/gui/components/table/TableDialog.java	TableDialog	extends JDialog	The dialog used to show the truth table.
+de/neemann/digital/gui/components/terminal/KeyboardDialog.java	KeyboardDialog	extends JDialog	A simple keyboard implementation
+de/neemann/digital/gui/components/terminal/TerminalDialog.java	TerminalDialog	extends JDialog	The dialog which shows the terminal
+de/neemann/digital/gui/components/testing/TestAllDialog.java	TestAllDialog	extends JDialog	Tests all the files in a given folder
+de/neemann/digital/gui/components/testing/TestCaseDescriptionDialog.java	TestCaseDescriptionDialog	extends JDialog	Dialog to show and edit the testing data source.
+de/neemann/digital/gui/components/testing/ValueTableDialog.java	ValueTableDialog	extends JDialog	Dialog to show the testing results. ToDo: Sync of data access is missing!
+de/neemann/digital/gui/tutorial/InitialTutorial.java	InitialTutorial	extends JDialog	The tutorial dialog.
+de/neemann/gui/ToolTipAction.java	ToolTipAction	extends AbstractAction	Action to handle tool tips.

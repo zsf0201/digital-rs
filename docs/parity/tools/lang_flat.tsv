@@ -1,0 +1,2521 @@
+addr	Address	地址
+attr_createConcreteCircuit	Create	新建
+attr_createConcreteCircuitErr	Error while creating the concrete circuit!	新建具体电路时出错！
+attr_createConcreteCircuitLabel	Create Concrete Circuit	新建具体电路
+attr_createConcreteCircuit_tt	Creates a concrete circuit from this generic circuit using the
+        parameters specified in this element.
+    	根据输入的参数，从当前通用电路创建一个具体电路。
+attr_dialogTitle	Attributes	属性
+attr_help	Help	帮助
+attr_help_tt	Shows a short description of this element.	显示该组件的简介
+attr_openCircuit	Open Circuit	打开电路
+attr_openCircuitLabel	Included circuit:	包含电路：
+attr_openCircuit_tt	Opens the circuit in a new window.	在新窗口中打开电路
+attr_panel_Options	Options	选项
+attr_panel_primary	Basic	基础设置
+attr_panel_secondary	Advanced	高级设置
+btn_BehavioralFixtureComplete	Complete	完成
+btn_BehavioralFixtureComplete_tt	Creates the test case component	创建测试用例组件
+btn_addTransitions	Transitions	转换
+btn_addTransitions_tt	All possible transitions are added as test cases. Is used to create test cases to test the simulator itself.	所有可能的转换被添加为测试用例。
+btn_apply	Apply	应用
+btn_checkCode	Check	测试
+btn_checkCode_tt	Starts the application to check if the entered code is correct.
+        If this is not the case, the error message of the external application is displayed.
+        If possible, the input and output definitions are also adapted to the current code.	启动应用以测试输入代码是否正确。
+btn_clearData	Clear	清空
+btn_clearData_tt	All values are set to zero!	所有值将被置为0！
+btn_clearRom_tt	Removes the stored data for the selected ROM. The content which is stored in the ROM directly is used instead.	移除所选 ROM 中存储的数据。
+btn_copyToClipboard	Clipboard	剪贴板
+btn_copyToClipboard_tt	Copies the text to the clipboard.	复制文本到剪贴板。
+btn_create	Create	创建
+btn_createTestLine	Create Fixture	创建 Fixture
+btn_createTestLine_tt	Creates a new fixture in the test case.	在测试用例中创建新的 Fixture
+btn_create_tt	Create a circuit in a separate window	在新窗口中创建电路
+btn_discard	Discard Changes	忽略修改
+btn_edit	Edit	编辑
+btn_editDetached	Edit detached	分离编辑
+btn_editDetached_tt	Opens the dialog as a non modal dialog	以非模态方式打开对话框
+btn_editFurther	Continue editing	继续编辑
+btn_editRom_tt	Edits the content of the selected ROM/EEPROM	编辑所选 ROM/EEPROM 中的内容
+btn_gifComplete	Ready	完成
+btn_gifComplete_tt	The GIF file is finalized and closed.	GIF 文件结束并关闭
+btn_help	Help	帮助
+btn_load	Load	载入
+btn_loadSvg	Import	导入
+btn_loadSvg_tt	Import an SVG file. To create a suitable SVG file, it is easiest to first create
+        a SVG template and then edit it.	导入 SVG 文件。如果需要创建 SVG 文件，最好的方式时首先创建 SVG 模板，然后进行编辑。
+btn_newName	New Name	新名称
+btn_openInBrowser	Browser	浏览器打开
+btn_openInBrowser_tt	Opens help text in the browser. Allows to print the text.	在浏览器中打开帮助文本
+btn_overwrite	Overwrite	覆盖
+btn_save	Save	保存
+btn_saveAnyway	Save anyway	始终保存
+btn_saveTemplate	Template	创建模板
+btn_saveTemplate_tt	Creates an SVG template which can then be edited with Inkscape.	创建SVG模板，之后可以使用 Inkscape 编辑
+btn_startATMISP	Start ATMISP	启动 ATMISP
+btn_startATMISP_tt	Starts the external program ATMISP. This must have been previously installed.	启动外部程序 ATMISP。
+cancel	Cancel	取消
+cli_cli	Command Line Interface	命令行界面
+cli_command_N_hasNoSubCommand_N	The command {0} has no sub-command {1}.	{0} 没有子命令 {1}
+cli_errorCreatingSVG	Error while creating the SVG file!	创建 SVG 文件遇到错误！
+cli_errorCreatingStats	Error while creating the stats file!	创建统计文件时遇到错误！
+cli_errorExecutingTests	An error has occurred during the execution of the tests.	执行测试时发生错误
+cli_errorRunningCircuit	Error running the circuit!	
+cli_help_run	Runs a circuit headless.	
+cli_help_run_dig	File name of the circuit.	
+cli_help_stats	Creates a CSV file which contains the circuit statistics.
+        All components used are listed in the CSV file.
+    	创建包含电路统计信息的 CSV 文件。
+cli_help_stats_csv	Name of the CSV file to be created.
+        If this option is missing, the table is written to stdout.
+    	CSV 文件名，如果为空，将写入到标准输出。
+cli_help_stats_dig	File name of the circuit.	电路文件名
+cli_help_svg	Can be used to create an SVG file from a circuit.	根据电路创建 SVG 文件
+cli_help_svg_dig	The file name of the circuit.	电路文件名
+cli_help_svg_ieee	Use the IEEE symbols.	使用 IEEE 符号
+cli_help_svg_svg	The name of the SVG file to be written.	SVG 文件名
+cli_help_test	The first file name specifies the circuit to be tested.
+        If a second file name is specified, the test cases are executed from this file.
+        If no second file name is specified, the tests are executed from the first file.
+    	第一个文件名指定将要被测的电路。如果指定第二个文件名，则执行该文件中的测试用例。
+cli_help_test_allowMissingInputs	Allows the lack of inputs in the circuit which are
+        defined in the test case. This can be useful if there are several possible solutions which may
+        depend on different inputs.
+    	允许电路中缺少测试用例中定义的输入。 如果有几种可能的解决方案可能取决于不同的输入，这将很有用。
+cli_help_test_circ	Name of the file to be tested.	待测文件的文件名
+cli_help_test_tests	Name of a file with test cases.	测试用例文件的文件名
+cli_help_test_verbose	If set, the value table is output in case of an error.	如果设置，当发生错误时，输出相关值的表格。
+cli_invalidType_N	Invalid type.	无效类型
+cli_noArgument_N_available	The argument {0} is not defined.	参数 {0} 未定义
+cli_nonOptionalArgumentMissing_N	The non-optional argument {0} is missing.	缺少非可选参数 {0}
+cli_notABool_N	The value {0} is not a boolean.	{0} 不是布尔类型
+cli_notANumber_N	The value {0} is not a number.	{0} 不是数字
+cli_notEnoughArgumentsGiven	There are not enough arguments.	缺少参数
+cli_options	Options:	选项
+cli_run_noClock	No running clock found in circuit!	
+cli_thereAreTestFailures	Tests have failed.	测试失败
+cli_toMuchArguments	There are too many arguments.	太多参数
+colorName_ASYNC	Asynchronous	异步
+colorName_BACKGROUND	Background	背景色
+colorName_DISABLED	Disabled	禁用
+colorName_ERROR	Error	错误
+colorName_GRID	Grid	栅格
+colorName_HIGHLIGHT	Highlighted	高亮
+colorName_MAIN	Foreground	前景色
+colorName_PASSED	OK	正常
+colorName_PINS	Pins	管教
+colorName_TESTCASE	Test case	测试用例
+colorName_WIRE	Wire	导线
+colorName_WIRE_HIGH	Wire HIGH	高电平
+colorName_WIRE_LOW	Wire LOW	低电平
+colorName_WIRE_OUT	Output	输出
+colorName_WIRE_VALUE	Value at the wire	导线值
+colorName_WIRE_Z	Wire HIGH-Z	高阻
+date	Date	日期
+digital	Digital	Digital
+elem_Add	Adder	加法器
+elem_Add_pin_a	First input to add.	第一个输入
+elem_Add_pin_b	Second input to add.	第二个输入
+elem_Add_pin_c_i	Carry input, if set the result is incremented by one.	进位输入，如果为高电平，则结果加 1。
+elem_Add_pin_c_o	Carry output. If set there was an overflow.	输出进位
+elem_Add_pin_s	The result of the addition	加法运算结果
+elem_Add_short	Add	Add
+elem_Add_tt	A component for simple add calculations.
+        Adds the two integer values from input a and input b (a+b).
+        The result will be incremented by one if the carry input is set.	计算输入 a 和输入 b 的和，如果设置进位，则结果加 1。
+elem_And	And	与门
+elem_And_tt	Binary AND gate. Returns high only if all inputs are also set high.
+        It is also possible to use buses with several bits as inputs and output. In this case, a bitwise AND is executed.
+        This means that the lowest bits of all inputs are connected with AND and is output as the lowest bit at the output.
+        The same happens with bit 1, bit 2 and so on.
+    	二进制与门，仅当所有输入为 1 时输出为 1。
+      其输入和输出也可以使用多位总线，此时将执行按位与运算。
+elem_AsyncSeq	Asynchronous Timing	异步时序
+elem_AsyncSeq_tt	Allows configuration of the timing of an asynchronous sequential circuit such as a
+        Muller-pipeline. The circuit must be started in single gate step mode and must be able to reach a stable state
+        at startup. The sequential circuit can then be started interactively or with a reset gate.
+        It is not allowed to use a regular clock component in this mode.
+    	允许设置异步时序电路如Muller流水线的时序。
+elem_BarrelShifter	Barrel shifter	桶式移位器
+elem_BarrelShifter_pin_in	Input with bits to be shifted.	输入数据
+elem_BarrelShifter_pin_out	Output with shifted value.	移位后的输出
+elem_BarrelShifter_pin_shift	Input with shift width.	移位宽度
+elem_BarrelShifter_short	Shift	shift
+elem_BarrelShifter_tt	A component for bit shifting.
+        Shifts the input value by the number of bits given by the shift input.	根据移位输入将数据移位
+elem_Basic_In	The {0}. input value for the logic operation.	逻辑运算输入 {0}
+elem_Basic_Out	Returns the result of the logic operation.	逻辑运算结果
+elem_BitCount	Bit counter	位计数器
+elem_BitCount_pin_in	The input which 1-bits are counted.	输入
+elem_BitCount_pin_out	Outputs the number of 1-bits.	包含 1 的位数
+elem_BitCount_short	Bit count	位计数器
+elem_BitCount_tt	Returns the number of 1-bits in the input value.	返回输入值中位为 1 的位数
+elem_BitExtender	Sign extender	符号扩展器
+elem_BitExtender_pin_in	Input value.
+        The input bit width must be smaller than the output bit width!	输入值，位宽必须小于输出
+elem_BitExtender_pin_out	Extended input value.
+        The input bit width must be smaller than the output bit width!	扩展后的输入
+elem_BitExtender_short	SignEx	SignEx
+elem_BitExtender_tt	Increases the bit width of a signed value keeping the values sign.
+        If the input is a single bit, this bit will be output on all output bits.
+    	增加符号数的位宽同时保持值不变
+elem_BitSelector	Bit Selector	位选择器
+elem_BitSelector_pin_in	The input bus	输入总线
+elem_BitSelector_pin_out	The selected bit.	输出端口
+elem_BitSelector_pin_sel	This input selects the bit	选择端口
+elem_BitSelector_tt	Selects a single bit from a data bus.	在数据总线中选择某一位
+elem_BlockRAMDualPort	Block-RAM, separated ports	Block-RAM(独立端口)
+elem_BlockRAMDualPort_pin_A	The address to read from or write to.	输入和输出共用地址位
+elem_BlockRAMDualPort_pin_C	Clock input	时钟输入
+elem_BlockRAMDualPort_pin_D	The data output pin	输出数据
+elem_BlockRAMDualPort_pin_Din	The data to be stored in the RAM.	输入数据
+elem_BlockRAMDualPort_pin_str	If this input is high and when the clock becomes high, the data is
+        stored.
+    	输入使能，高电平有效
+elem_BlockRAMDualPort_short	RAM	RAM
+elem_BlockRAMDualPort_tt	A RAM module with separate inputs for storing and output for reading the
+        stored data. This RAM only updates its output on a rising edge of the clock input.
+        This allows the usage of Block RAM on an FPGA.
+    	该 RAM 输出仅在时钟上升沿更新，用于 FPGA 的块内存。
+elem_Break	Break	Break
+elem_Break_pin_brk	Stops the fast simulation clocking if a rising edge is detected.	如果检测到上升沿则停止仿真
+elem_Break_tt	If this component is used in the circuit, the "Run To Break" button between "Start"
+        and "Stop" is enabled. This button clocks the circuit until a rising edge on the input of this component is
+        detected. This element can be used for debugging by clocking the circuit to any breakpoint.
+        Also an assembler command BRK can be implemented. This allows to execute a program up to the next BRK command.
+        This function can only be used if the real-time clock is deactivated!
+    	如果电路中使用到该组件，则 运行至中断 按钮可用。仅在禁用实时时钟时才能使用此功能！
+elem_BusSplitter	Bidirectional Splitter	双向分裂器
+elem_BusSplitter_pin_D	The common data connection.	集合连接
+elem_BusSplitter_pin_D_N	The data bit {0} of the bus splitter.	数据位 {0}
+elem_BusSplitter_pin_OE	When set, the value at the common data terminal D is output to the bit
+        outputs D[i], if not, the bits D[i] are output to the common output D.	如果置位，位于管脚 D 的值分别输出到 D[i]，否则，D[i] 汇聚输出到 D
+elem_BusSplitter_tt	Can be used for data buses and simplifies especially the construction of
+        memory modules in a DIL package, as the implementation of the data bus is simplified.	可用于数据总线特别是存储器模块的构建
+elem_Button	Button	按钮
+elem_ButtonLED	Button with LED	带有LED的按钮
+elem_ButtonLED_pin_in	Input for controlling the LED.	控制LED的输入信号
+elem_ButtonLED_pin_out	The output signal of the button.	按键输出信号
+elem_ButtonLED_tt	A simple push button which goes back to its original state when it is released.
+        The push button has an LED which can be switched via an input signal.	一个简单按键，当释放时回到其初始的状态。
+      按键有一个LED，可以通过输入信号进行开关。
+elem_Button_pin_out	The output signal of the button.	按键输出信号
+elem_Button_tt	A simple push button which goes back to its original state when it is released.	一个简单按键，当释放时回到其初始的状态
+elem_Clock	Clock Input	时钟输入
+elem_Clock_pin_C	Switches between 0 and 1 with the selected clock frequency.	根据设置的时钟频率在0和1间切换
+elem_Clock_tt	A clock signal. It's possible to control it by a real-time clock.
+        Depending on the complexity of the circuit, the clock frequency achieved may be less than the selected value.
+        If the frequency is greater than 50Hz, the graphic representation of the circuit will no longer be updated at
+        every clock cycle so that the wire colors will no longer be updated.
+        If the real-time clock is not activated, the clock can be controlled by mouse clicks.
+        Is also used to assign an pin number, if code for a CPLD or FPGA is generated.	时钟信号，可以通过实时时钟进行控制。
+      如果频率大于50赫兹，导线的颜色将不会更新。如果没有使用实时时钟，可以通过鼠标单击控制时钟信号。
+      当生成 CPLD 或 FPGA 代码时，用于为其赋值管脚编号。
+elem_Comparator	Comparator	比较器
+elem_Comparator_pin_<	Output is 1 if input a is less than input b	如果 a 小于 b，输出 1
+elem_Comparator_pin_=	Output is 1 if input a equals input b	如果 a 等于 b，输出 1
+elem_Comparator_pin_>	Output is 1 if input a is greater than input b	如果 a 大于 b，输出 1
+elem_Comparator_pin_a	Input a to compare.	输入 a
+elem_Comparator_pin_b	Input b to compare.	输入 b
+elem_Comparator_tt	A component for comparing bit values.
+        Compares the binary numbers on input pin a and input pin b and sets the corresponding outputs.	比较二进制输入 a 和 b
+elem_Const	Constant value	常量
+elem_Const_pin_out	Returns the given value as a constant.	返回常量设置值
+elem_Const_tt	A component which returns a given value as a simple constant value. The value can be set in the attribute dialog.	常量，值在属性对话框设置
+elem_Counter	Counter	计数器
+elem_CounterPreset	Counter with preset	计数器(可预设)
+elem_CounterPreset_pin_C	The clock input. A rising edge increases or decreases the counter.	时钟输入
+elem_CounterPreset_pin_clr	Synchronous reset of the counter if set to 1.	同步复位
+elem_CounterPreset_pin_dir	Specifies the counting direction. A 0 means upwards.	计数方向，0 表示递增
+elem_CounterPreset_pin_en	If set to 1 the counter is enabled!	使能位，高电平有效
+elem_CounterPreset_pin_in	This data word is stored in the counter when ld is set.	数据输入
+elem_CounterPreset_pin_ld	If set, the value at input 'in' is stored in the counter at the next clock
+        signal.
+    	输入使能，当为 1时 ，输入数据在下一个时钟信号存入计数器
+elem_CounterPreset_pin_out	Returns the counted value.	计数输出
+elem_CounterPreset_pin_ovf	Overflow output. It is set to 1 if the 'en' input is set to 1 and if the
+        counter reaches its maximum value when counting up, or has reached 0 when counting down.
+    	溢出位，当使能时，如果计数到达最大或递减到 0，则输出 1。
+elem_CounterPreset_short	Counter	Counter
+elem_CounterPreset_tt	A counter whose value can be set. In addition, a maximum value and a counting
+        direction can be specified.
+    	可预置位的计数器，可以指定最大值和计数方向。
+elem_Counter_pin_C	The clock input. A rising edge increases the counter.	时钟输入
+elem_Counter_pin_clr	Synchronous reset of the counter if set to 1.	同步复位，高电平有效
+elem_Counter_pin_en	If set to 1 the counter is enabled!	使能位，高电平有效
+elem_Counter_pin_out	Returns the counted value.	计数输出
+elem_Counter_pin_ovf	Overflow output. This pin is set to 1 if the counter is on its maximal value
+        and the en input is set to 1.
+    	溢出位
+elem_Counter_short	Counter	计数器
+elem_Counter_tt	A simple counter component. The clock input increases the counter.
+        Can be reset back to 0 with the clr input.
+        The number of bits can be set in the attribute dialog.	简单的计数器。时钟上升沿增加计数，通过 clr 输入重置为 0。可通过属性对话框设置计数器位数。
+elem_D_FF	D-Flip-flop	D 触发器
+elem_D_FF_AS	D-Flip-flop, asynchronous	D 触发器(异步)
+elem_D_FF_AS_pin_C	Control pin to store a bit. The bit on input D is stored on a rising edge of this pin.	时钟，上升沿触发
+elem_D_FF_AS_pin_Clr	asynchronous clear. If set to one, all stored bits are set to zero.	异步复位，输入高电平将复位触发器
+elem_D_FF_AS_pin_D	Input of the bit to be stored.	输入
+elem_D_FF_AS_pin_Q	Returns the stored value.	输出
+elem_D_FF_AS_pin_Set	asynchronous set. If set to one, all stored bits are set to one.	异步置位，输入高电平将置位触发器
+elem_D_FF_AS_pin_~Q	Returns the inverted stored value.	翻转后的输出
+elem_D_FF_AS_short	D-AS	D-AS
+elem_D_FF_AS_tt	A component used to store a value.
+        The value on pin D is stored on a rising edge of the clock pin C.
+        There are two additional inputs which set or reset the state immediately without a clock signal.
+        The bit width can be selected, which allows to store multiple bits.
+    	管脚 D 的值在时钟上升沿被存储。可以设置位宽以允许存储多位数据。
+      另有两个额外的输入可以立即改变状态而不需要时钟信号。
+elem_D_FF_pin_C	Clock pin to store a value.
+        The value on input D is stored on a rising edge of this pin.	时钟
+elem_D_FF_pin_D	Input of the bit to be stored.	输入
+elem_D_FF_pin_Q	Returns the stored value.	返回存储的值
+elem_D_FF_pin_~Q	Returns the inverted stored value.	返回翻转后的存储值
+elem_D_FF_short	D	D
+elem_D_FF_tt	A component used to store a value.
+        The value on pin D is stored on a rising edge of the clock pin C.
+        The bit width can be selected, which allows to store multiple bits.
+    	管脚 D 的值在时钟上升沿被存储。可以设置位宽以允许存储多位数据。
+elem_Data	Data Graph	数据图
+elem_Data_tt	Shows a data plot inside of the circuit panel.
+        You can plot complete clock cycles or single gate changes.
+        Does not affect the simulation.
+    	在电路面板显示数据绘图，可以绘制完整的时钟周期或单个门改变，该组件不影响仿真。
+elem_Decoder	Decoder	解码器
+elem_Decoder_output	Output {0}. This output is 1 if selected by the sel input.	输出端口 {0}
+elem_Decoder_pin_sel	This input selects the enabled output.
+        The selected output is set to 1. All other outputs are set to 0.	选择端口
+elem_Decoder_tt	One selectable output pin is 1, all other outputs are set to 0.	仅有一个选中的输出端口为高电平，其它输出为低电平.
+elem_Delay	Delay	延迟
+elem_Delay_pin_in	Input of the signal to be delayed.	将要延迟的输入信号
+elem_Delay_pin_out	The input signal delayed by one gate delay time.	经过延迟的输入信号(默认一个延迟单位)
+elem_Delay_tt	Delays the signal by one propagation delay time.
+        Delays a signal for an adjustable number of gate delays.
+        All other components in Digital have a gate delay of one propagation delay time.
+        This component can be used to realize any necessary propagation delay.
+    	延迟信号传输。Digital 中的所有组件具有相同的传输延迟单位，该组件用于实现必要的传输延迟。
+elem_Demultiplexer	Demultiplexer	多路分配器
+elem_Demultiplexer_output	Data output {0}.	输出端口 {0}
+elem_Demultiplexer_pin_in	The value of this input is given to the selected data output.	输入端口
+elem_Demultiplexer_pin_sel	This pin selects the output to use.	选择端口
+elem_Demultiplexer_tt	A component that can output the input value to one of the outputs.
+        The other outputs are set to the default value.	根据 sel 将输入值给到某个输出端口
+elem_Diode	Diode	二极管
+elem_DiodeBackward	Diode to Ground	二极管(下拉)
+elem_DiodeBackward_pin_in	If the input is low also the output is low. In all other cases the output is in high z state.	如果输入为低电平，输出则为低电平，其它情况输出为高阻。
+elem_DiodeBackward_pin_out	If the input is low also the output is low. In all other cases the output is in high z state.	如果输入为低电平，输出则为低电平，其它情况输出为高阻。
+elem_DiodeBackward_tt	A simplified unidirectional diode, used to pull a wire to ground. It is used to
+        implement a wired AND.
+        So it is necessary to connect a pull up resistor to the diodes output.
+        If the input low, the output is also low. In the other cases (input is high or high z) the output is in high z
+        state.
+        So two anti parallel connected diodes can keep each other in low state, which is not possible with real diodes.
+        So this is a ideal diode: There is no voltage drop across a forward-biased diode.	用于将导线下拉至地，必须将上拉电阻连接到二极管输出。
+elem_DiodeForward	Diode to VDD	二极管(上拉)
+elem_DiodeForward_pin_in	If the input is high also the output is high. In all other cases the output is in high z state.	如果输入为高电平，输出则为高电平，其它情况输出为高阻。
+elem_DiodeForward_pin_out	If the input is high also the output is high. In all other cases the output is in high z state.	如果输入为高电平，输出则为高电平，其它情况输出为高阻。
+elem_DiodeForward_tt	A simplified unidirectional diode, used to pull a wire to VDD.
+        It is used to implement a wired OR.
+        So it is necessary to connect a pull down resistor to the diodes output.
+        In the simulation the diode behaves like an active gate with a trivalent truth table:
+        If the input high, the output is also high. In all other cases (input is low or high z) the output is in high z
+        state.
+        So two anti parallel connected diodes can keep each other in high state, which is not possible with real diodes.
+        This is an ideal diode: There is no voltage drop across a forward-biased diode.	用于将导线上拉至VDD，必须将下拉电阻连接到二极管输出。
+elem_Diode_tt	Simplified bidirectional diode. It is used to implement a wired AND or a wired OR.
+        This is a ideal diode: There is no voltage drop across a forward-biased diode.
+    	一个理想的二极管：正向偏置二极管两端没有压降。
+elem_DipSwitch	DIP Switch	DIP开关
+elem_DipSwitch_pin_out	The output value of the switch.	开关的输出值
+elem_DipSwitch_tt	Simple DIP switch that can output either high or low.	简单的DIP开关，可以输出高或低电平
+elem_Div	Division	除法器
+elem_Div_pin_a	dividend	被除数
+elem_Div_pin_b	divisor	除数
+elem_Div_pin_q	quotient	商
+elem_Div_pin_r	remainder	余数
+elem_Div_short	Div	Div
+elem_Div_tt	A component for division.
+        Divides the integer applied to input a by the integer applied to input b.
+        If the divisor is zero, it is divided by one instead.
+        In signed division, the remainder is always positive.
+    	将整数 a 除以 整数 b。 如果除数为零，则除以1。 在有符号除法中，余数始终为正。
+elem_Driver	Driver	驱动器
+elem_DriverInvSel	Driver, inverted select	驱动器(低电平有效)
+elem_DriverInvSel_pin_in	The input value of the driver.	输入
+elem_DriverInvSel_pin_out	If the sel input is 0 the input is given to this output.
+        If the sel input is 1, this output is in high z state.
+    	输出
+elem_DriverInvSel_pin_sel	Pin to control the driver.
+        If its value is 0 the input is given to the output.
+        If the value is 1, the output is in high z state.
+    	控制位
+elem_DriverInvSel_tt	A driver can be used to connect a data word to another line.
+        The driver is controlled by the sel input.
+        If the sel input is high, the output is in high z state.
+        If the sel input is low, the output is set to the input value.
+    	用于将信号连接到其它导线。
+      如果 sel 输入为高电平，输出为高阻状态，如果 sel 为低电平，输出等于输入。
+elem_Driver_pin_in	The input value of the driver.	输入
+elem_Driver_pin_out	If the sel input is 1 the input is given to this output.
+        If the sel input is 0, this output is in high z state.
+    	输出
+elem_Driver_pin_sel	Pin to control the driver.
+        If its value is 1 the input is set to the output.
+        If the value is 0, the output is in high z state.
+    	控制位
+elem_Driver_tt	A driver can be used to connect a signal value to another wire.
+        The driver is controlled by the sel input.
+        If the sel input is low, the output is in high z state.
+        If the sel input is high, the output is set to the input value.
+    	用于将信号连接到其它导线。
+      如果 sel 输入为低电平，输出为高阻状态，如果 sel 为高电平，输出等于输入。
+elem_EEPROM	EEPROM	EEPROM
+elem_EEPROMDualPort	EEPROM, separated Ports	EEPROM(独立端口)
+elem_EEPROMDualPort_pin_A	The address to read from or write to.	输入和输出共用地址位
+elem_EEPROMDualPort_pin_C	Clock input	时钟输入
+elem_EEPROMDualPort_pin_D	The data output pin	输出数据
+elem_EEPROMDualPort_pin_Din	The data to be stored in the EEPROM.	输入数据
+elem_EEPROMDualPort_pin_ld	If this input is high the output is activated and the data is visible at the output.	输出使能，高电平有效
+elem_EEPROMDualPort_pin_str	If this input is high and when the clock becomes high, the data is
+        stored.
+    	输入使能，高电平有效
+elem_EEPROMDualPort_short	EEPROM	EEPROM
+elem_EEPROMDualPort_tt	A EEPROM module with separate inputs for storing and output for reading the stored data.	拥有独立的数据输入存储端口和数据输出读取端口的EEPROM。
+elem_EEPROM_pin_A	The address to read and write.	输入和输出共用地址位
+elem_EEPROM_pin_CS	If this input is high, this EEPROM is enabled. Otherwise the output is always in high Z state.	片选使能，输入为高电平时，EEPROM可用，否则输出为高阻态。
+elem_EEPROM_pin_D	The bidirectional data connection.	双向数据端口
+elem_EEPROM_pin_OE	If this input is high, the stored value is output.	输出使能，高电平有效
+elem_EEPROM_pin_WE	If set to high the data is written to the EEPROM.	输入使能，高电平有效
+elem_EEPROM_tt	A EEPROM module with a bidirectional connection for reading and writing the data.
+        If the CS input is low, the component is disabled.
+        The data content is stored like in a ROM. It is thus preserved when the simulation is terminated and restarted.
+        The write cycle works as follows: By setting CS to high, the component is selected.
+        A rising edge at WE latches the address, and the following falling edge at WE stores the data.
+    	拥有一个既可用作数据输入，又可用作数据输出端口的EEPROM。
+      如果片选输入(CS)为低电平，组件被禁止。
+elem_External	External	External
+elem_ExternalFile	External File	外部文件
+elem_ExternalFile_tt	Component to execute an external process to calculate the logic function.
+        Is used to specify the behaviour of a component by VHDL or Verilog.
+        The actual simulation of the behavior must be done with an external simulator.
+        At present only the VHDL simulator ghdl and the verilog simulator Icarus Verilog are supported.
+        The label of the component must match the name of the entity or module!
+    	通过执行外部程序计算逻辑值。用于通过 VHDL 或 Verilog 定义组件行为。
+      实际的仿真行为由外部仿真器完成。目前支持 VHDL 仿真器 ghdl 和 verilog 仿真器 Icarus Verilog。
+      组件的名称必须和模块名称一致！
+elem_External_tt	Component to execute an external process to calculate the logic function.
+        Is used to specify the behaviour of a component by VHDL or Verilog.
+        The actual simulation of the behavior must be done with an external simulator.
+        At present only the VHDL simulator ghdl and the verilog simulator Icarus Verilog are supported.
+        The label of the component must match the name of the entity or module!
+    	通过执行外部程序计算逻辑值。用于通过 VHDL 或 Verilog 定义组件行为。
+      实际的仿真行为由外部仿真器完成。目前支持 VHDL 仿真器 ghdl 和 verilog 仿真器 Icarus Verilog。
+      组件的名称必须和模块名称一致！
+elem_FGNFET	N-Channel floating gate FET	N 沟道浮动门场效应晶体管
+elem_FGNFET_pin_D	Drain	漏极
+elem_FGNFET_pin_G	Gate	栅极
+elem_FGNFET_pin_S	Source	源极
+elem_FGNFET_tt	N-Channel Floating Gate Field Effect Transistor.
+        The bulk is connected to ground and the transistor is simulated without a body diode.
+        If there is a charge stored in the floating gate, the fet isn't conducting even if the gate is high.	N 沟道浮动门场效应晶体管，如果浮栅中存储有电荷，即使栅极为高电平时晶体管也不导通
+elem_FGPFET	P-Channel floating gate FET	P 沟道浮动门场效应晶体管
+elem_FGPFET_pin_D	Drain	漏极
+elem_FGPFET_pin_G	Gate	栅极
+elem_FGPFET_pin_S	Source	源极
+elem_FGPFET_tt	P-Channel Floating Gate Field Effect Transistor.
+        The bulk is connected to ground and the transistor is simulated without a body diode.
+        If there is a charge stored in the floating gate, the fet isn't conducting even if the gate is low.
+    	P 沟道浮动门场效应，如果浮栅中存储有电荷，即使栅极为低电平时晶体管也不导通
+elem_Fuse	Fuse	Fuse
+elem_Fuse_pin_out1	One of the connections of the fuse.	连接点
+elem_Fuse_pin_out2	One of the connections of the fuse.	连接点
+elem_Fuse_tt	A fuse used to build a one time programmable memory.	用于构建一次性可编程存储器
+elem_GenericCode	Code	Code
+elem_GenericCode_tt	Code that is executed when a generic circuit is made concrete.
+        Can be used, for example, to add components or wires to a circuit.
+    	创建具体电路时执行的代码，例如向电路添加导线或组件。
+elem_GenericInitCode	Generic Initialization	通用电路初始化
+elem_GenericInitCode_tt	Code that is executed to start a generic circuit directly.
+        If a generic circuit is to be started directly, such a component must be present.
+    	用于启动通用电路时执行的代码。如果直接启动通用电路，必须设置。
+elem_GraphicCard	Graphic RAM	显存
+elem_GraphicCard_pin_A	The address to read and write.	输入和输出共用地址位
+elem_GraphicCard_pin_B	Selects the screen buffer to show.	选择需要显示的屏幕缓冲区
+elem_GraphicCard_pin_C	Clock	时钟输入
+elem_GraphicCard_pin_D	The bidirectional data connection.	双向数据端口
+elem_GraphicCard_pin_ld	If this input is high the output is activated and the data is visible at the output.	输出使能，高电平有效
+elem_GraphicCard_pin_str	If this input is high when the clock becomes high, the data is stored.
+    	输入使能，高电平有效
+elem_GraphicCard_short	Gr-RAM	Gr-RAM
+elem_GraphicCard_tt	Used to show a bitmap graphic. This element behaves like a RAM. In addition it
+        shows its content on a graphic screen. Every pixel is represented by a memory address. The value stored defines
+        the color of the pixel, using a fixed color palette. There are two screen buffers implemented to support page
+        flipping. The input B selects which buffer is shown. Thus, the total memory size is dx * dy * 2 words.
+        The palette used is structured as follows: The indices 0-9 correspond to the colors white, black, red, green,
+        blue, yellow, cyan, magenta, orange and pink. The indices 32-63 map gray values and the indices 64-127
+        represent 64 color values each with two bits per color channel.
+        This results in a simple palette that can be addressed with only 7-bit.
+        If the architecture supports a 16-bit index, from Index 0x8000, a high-color mode with 5 bits per color channel
+        can be used, which enables 32768 colors.
+    	用于显示位图图形。
+      每个像素都由一个存储器地址表示。存储的值使用固定的调色板定义像素的颜色。实现了两个屏幕缓冲区以支持页翻转。
+      输入B选择显示哪个缓冲区。总存储器大小为 dx * dy * 2。
+      所使用的调色板的结构如下：索引0-9对应于白色，黑色，红色，绿色，蓝色，黄色，青色，品红色，橙色和粉红色。
+      索引32-63映射灰度值，索引64-127表示64个颜色值，其中每个颜色通道有两位。这样产生了一个简单的调色板，该调色板只能用7位寻址。
+      如果支持16位索引，从0x8000开始，则可以使用每个颜色通道5位的高色模式，从而启用32768种颜色。
+elem_Ground	Ground	地
+elem_Ground_pin_out	Output always returns 0.	输出始终为 0
+elem_Ground_tt	A connection to ground. Output is always zero.	用于接地，输出始终为 0
+elem_Help_attributes	Attributes	属性
+elem_Help_inputs	Inputs	输入
+elem_Help_outputs	Outputs	输出
+elem_In	Input	输入
+elem_In_pin_out	Gives the value which is connected to this input.	给出连接到该输入的值
+elem_In_tt	Can be used to interactively manipulate an input signal in a circuit with the
+        mouse. This element is also used to connect a circuit to an embedding circuit.
+        In this case the connection is bidirectional.
+        Is also used to assign an pin number, if code for a CPLD or FPGA is generated.
+    	可以通过鼠标交互操作输入信号。也用于连接子电路。
+      当用于生成 CPLD 或 FPGA 代码时，用于为其赋值管脚编号。
+elem_JK_FF	JK-Flip-flop	JK 触发器
+elem_JK_FF_AS	JK-Flip-flop, asynchronous	JK 触发器(异步)
+elem_JK_FF_AS_pin_C	The Clock input. A rising edge initiates a state change.	时钟输入
+elem_JK_FF_AS_pin_Clr	asynchronous clear. A high value at this input clears the flip-flop.	异步复位，输入高电平将复位触发器
+elem_JK_FF_AS_pin_J	The set input of the flip-flop.	置位
+elem_JK_FF_AS_pin_K	The reset input of the flip-flop.	复位
+elem_JK_FF_AS_pin_Q	Returns the stored value.	返回存储的值
+elem_JK_FF_AS_pin_Set	asynchronous set. A high value at this input sets the flip-flop.	异步置位，输入高电平将置位触发器
+elem_JK_FF_AS_pin_~Q	Returns the inverted stored value.	翻转后的存储值
+elem_JK_FF_AS_short	JK-AS	JK-AS
+elem_JK_FF_AS_tt	Has the possibility to store (J=K=0), set (J=1, K=0), reset (J=0, K=1) or toggle (J=K=1) the stored value.
+        A change of state takes place only at a rising edge at the clock input C.
+        There are two additional inputs which set or reset the state immediately without a clock signal.
+    	能够存储(J=K=0), 置位(J=1, K=0), 复位(J=0, K=1)或翻转(J=K=1)存储的内容。
+      状态仅能够在时钟上升沿发生改变。另有两个额外的输入可以立即改变状态而不需要时钟信号。
+elem_JK_FF_pin_C	The clock input. A rising edge initiates a state change.	时钟输入，在上升沿状态转换
+elem_JK_FF_pin_J	The set input of the flip-flop.	置位
+elem_JK_FF_pin_K	The reset input of the flip-flop.	复位
+elem_JK_FF_pin_Q	Returns the stored value.	返回存储的值
+elem_JK_FF_pin_~Q	Returns the inverted stored value.	返回翻转后的存储值
+elem_JK_FF_short	JK	JK
+elem_JK_FF_tt	Has the possibility to store (J=K=0), set (J=1, K=0), reset (J=0, K=1) or toggle (J=K=1) the stored value.
+        A change of state takes place only at a rising edge at the clock input C.	可以存储(J=K=0), 置位(J=1, K=0), 复位(J=0, K=1)或翻转(J=K=1)存储的内容。
+      状态转换仅在时钟上升沿发生。
+elem_Keyboard	Keyboard	键盘
+elem_Keyboard_pin_C	Clock. A rising edge removes the oldest character from the buffer.	时钟，上升沿时从缓冲中移除旧的字符
+elem_Keyboard_pin_D	The last typed character, or zero if no character is available.
+        Output is the 16 bit Java char value.
+    	最后输入的字符或0(如果没有有效字符)，输出为16位Java字符值
+elem_Keyboard_pin_av	This output indicates that characters are available.
+        It can be used to trigger an interrupt.
+    	该输出信号表示字符有效，用于触发中断。
+elem_Keyboard_pin_en	If high, the output D is active and one character is output.
+        It also enables the clock input.	如果为高电平，则输出 D 有效，输出一个字符。同时使能时钟输入。
+elem_Keyboard_tt	A keyboard that can be used to enter text.
+        This component buffers the input, which can then be read out.
+        A separate window is opened for the text input.
+    	可以用于输入文本的键盘。
+      该组件缓存输入，然后读取输入作为输出。
+elem_LED	LED	LED
+elem_LED_pin_in	LED Input. LED lights up if the input is set to 1.	LED 输入，仅接受 1 位值，当输入为 1时灯被点亮。
+elem_LED_tt	A LED can be used to visualize an output value. Accepts a single bit.
+        Lights up if the input is set to 1.	用于可视化输出信号，仅接受 1 位值，当输入为 1时灯被点亮。
+elem_LedMatrix	LED-Matrix	LED矩阵
+elem_LedMatrix_pin_c-addr	The number of the current column whose state is currently visible at the other input.	当前列地址
+elem_LedMatrix_pin_r-data	The row state of the LEDs of a column.
+        Each bit in this data word represents the state of a row of the current column.	当前列对应的数据位字，自底向上
+elem_LedMatrix_tt	A matrix of LEDs. The LEDs are shown in a separate window.
+        The LEDs of a column of the display are controlled by a data word. At another input, the current column is
+        selected. So a multiplexed display is realized.
+        The LEDs are able to light up indefinitely in the simulation to prevent the display from flickering.
+    	LED矩阵，在独立窗口中显示。
+      通过一个数据字段控制一列LED的开关，另外一个输入为当前列的地址。
+elem_LightBulb	Light Bulb	灯泡
+elem_LightBulb_pin_A	Connection	连接点
+elem_LightBulb_pin_B	Connection	连接点
+elem_LightBulb_tt	Light bulb with two connections. If a current flows, the bulb lights up!
+        The direction of the current does not matter. The lamp lights when the inputs have different values.
+        The bulb behaves similar to an XOr gate.
+    	灯泡具有两个连接点，当电流经过时灯泡变亮。
+      不关心电流的方向。当输入为不同的值时点亮，行为类似异或门。
+elem_LookUpTable	Lookup Table	查找表
+elem_LookUpTable_pin_in	Input {0}. This input in combination with all other inputs defines the
+        address of the stored value to be returned.	输入 {0}，和其他输入共同定义将要返回的所存储内容地址。
+elem_LookUpTable_pin_out	Returns the stored value at the address set via the inputs.	根据指定的输入组合，返回对应的存储值。
+elem_LookUpTable_short	LUT	LUT
+elem_LookUpTable_tt	Gets the output value from a stored table.
+        So this gate can emulate every combinatorial gate.
+    	从一张存储表中获取输出，该组件可以模拟任何组合电路。
+elem_MIDI	MIDI	MIDI
+elem_MIDI_pin_C	Clock	时钟
+elem_MIDI_pin_N	Note	记录
+elem_MIDI_pin_OnOff	If set, this translates to pressing a keyboard key (key down event),
+        if not set, this translates to releasing the key (key up event).
+    	为1相当于按下按键，为0相当于释放按键。
+elem_MIDI_pin_PC	If high, the value at N is used to change the program (instrument).	如果为高电平，使用 N 值改变程序(仪器)
+elem_MIDI_pin_V	Volume	音量
+elem_MIDI_pin_en	Enables the component	使能
+elem_MIDI_tt	Uses the MIDI system to play notes.	使用 MIDI 系统播放记录
+elem_Monoflop	Monoflop	单稳态触发器
+elem_Monoflop_pin_C	The Clock input. A rising edge sets the monoflop.	时钟输入
+elem_Monoflop_pin_Q	output	输出
+elem_Monoflop_pin_R	Reset Input. A high value clears the monoflop.	复位输入，高电平有效
+elem_Monoflop_pin_~Q	inverted output	翻转后的输出
+elem_Monoflop_short	Mono	Mono
+elem_Monoflop_tt	The monoflop is set at a rising edge at the clock input.
+        After a configurable delay time, the monoflop will be cleared automatically.
+        The monoflop is retriggerable. It can only be used if there is exactly one clock component present in the circuit.
+        This clock component is used as time base to measure the time delay.
+    	单稳态触发器(monoflop)，在时钟上升沿置位。
+      在经过一个可配置的延迟后，自动复位。该单稳态触发器可重复触发。电路中必须存在唯一的一个时钟组件，
+      时钟组件作为测量时间延迟的基准。
+elem_Mul	Multiply	乘法器
+elem_Mul_pin_a	Input a for multiplication.	输入 a
+elem_Mul_pin_b	Input b for multiplication.	输入 b
+elem_Mul_pin_mul	Output for the result of the multiplication.	乘法运算结果
+elem_Mul_short	Mul	Mul
+elem_Mul_tt	A component for multiplication.
+        Multiplies the integer numbers on input pin a and input pin b.
+    	将整数输入 a 和 b 相乘
+elem_Multiplexer	Multiplexer	复用器
+elem_Multiplexer_input	The {0}. data input of the multiplexer.	输入端口 {0}
+elem_Multiplexer_output	The value of the selected input.	输出
+elem_Multiplexer_pin_sel	This input is used to select the data input which is output.	选择端口
+elem_Multiplexer_tt	A component which uses the value of the sel pin to decide which input value is
+        set to the output.
+    	根据 sel 端口选择哪个输入可以通过
+elem_NAnd	NAnd	与非门
+elem_NAnd_tt	A combination of AND and NOT.
+        Returns 0 only if all inputs are set to 1. If one of the inputs is set to 0 the output is set to 1.
+        It is also possible to use buses with several bits per input. In this case, the operation is applied to each
+        bit of the inputs.
+    	与和非的组合。仅当所有输入为 1 时，输出为 0。其输入也可以使用多位总线，此时将先执行按位与运算，然后执行逻辑非运算。
+elem_NFET	N-Channel FET	N 沟道场效应晶体管
+elem_NFET_pin_D	Drain	漏极
+elem_NFET_pin_G	Gate	栅极
+elem_NFET_pin_S	Source	源极
+elem_NFET_tt	N-Channel Field Effect Transistor.
+        The bulk is connected to ground and the transistor is simulated without a body diode.
+    	N 沟道场效应晶体管
+elem_NOr	NOr	或非门
+elem_NOr_tt	A combination of OR and NOT.
+        Returns a 0 if one of the inputs is set to 1. If all inputs are set to 0 the output is also set to 1.
+        It is also possible to use buses with several bits per input. In this case, the operation is applied to each
+        bit of the inputs.
+    	或门和非门的组合。
+    如果其中一个输入为 1 则输出为 0，如果所有输入为 0，输出为 1。
+      其输入也可以使用多位总线，此时将先执行按位或运算，然后执行逻辑非运算。
+elem_Neg	Negation	补码器
+elem_Neg_pin_in	Input of the data word to be negated in 2th complement	输入
+elem_Neg_pin_out	Returns the result of the negation in 2th complement.	补码输出
+elem_Neg_short	Neg	Neg
+elem_Neg_tt	Negation in the 2th complement	补码运算
+elem_Not	Not	非门
+elem_NotConnected	Not Connected	无连接
+elem_NotConnected_pin_out	This output always outputs High-Z.	输出高阻
+elem_NotConnected_tt	This component can be used to set a wire to High-Z.
+        If an input of a logical gate is set to high-Z, the read value is undefined.
+        Note that in reality in many cases excessive current consumption and even damage can
+        occur if a digital input is not set to high or low but remains unconnected.	该组件可用于设置导线为高阻态。如果逻辑门的输入被设置为高阻态，则输出随机。
+      请注意，实际中，如果数字输入未设置为高电平或低电平，而是保持未连接状态，则可能会产生过多的电流消耗甚至损坏。
+elem_Not_pin_in	The input of the NOT gate.	非门的输入
+elem_Not_pin_out	The inverted input value.	翻转后的输入值
+elem_Not_tt	Inverts the input value. A 1 becomes a 0 and a 0 becomes 1.
+        It is also possible to use a bus with several bits per input. In this case, the operation is applied to each
+        bit of the inputs.
+    	翻转输入，1 变为 0,0变为 1。
+      其输入和输出也可以使用多位总线，此时将执行按位非运算。
+elem_Or	Or	或门
+elem_Or_tt	Binary OR gate. Returns a 1 if one of the inputs is set to 1.
+        If all inputs are set to 0 the output is also set to 0.
+        It is also possible to use buses with several bits as inputs and output. In this case, a bitwise OR is executed.
+        This means that the lowest bits of all inputs are connected with OR and is output as the lowest bit at the output.
+        The same happens with bit 1, bit 2 and so on.
+    	二进制或门，如果其中一个输入为 1 则输出 1。
+      其输入和输出也可以使用多位总线，此时将执行按位或运算。
+elem_Out	Output	输出
+elem_Out_pin_in	This value is used for the output connection.	用于连接输出
+elem_Out_tt	Can be used to display an output signal in a circuit.
+        This element is also used to connect a circuit to an embedding circuit.
+        In this case the connection is bidirectional.
+        Is also used to assign a pin number, if the code for a CPLD or FPGA is generated.	用于在电路中显示输出信号。也用于连接子电路。
+      当用于生成 CPLD 或 FPGA 代码时，用于为其赋值管脚编号。
+elem_PFET	P-Channel FET	P 沟道场效应晶体管
+elem_PFET_pin_D	Drain	漏极
+elem_PFET_pin_G	Gate	栅极
+elem_PFET_pin_S	Source	源极
+elem_PFET_tt	P-Channel Field Effect Transistor.
+        The bulk is connected to the pos. voltage rail and the transistor is simulated without a body diode.
+    	P 沟道场效应晶体管
+elem_PRNG	Random Number Generator	随机数生成器
+elem_PRNG_pin_C	The clock input.	时钟输入
+elem_PRNG_pin_R	Output of the pseudorandom number.	随机数输出
+elem_PRNG_pin_S	New seed value of the generator.	随机数种子
+elem_PRNG_pin_ne	If set, a new random number is output at the next rising clock edge.	如果为高电平，下次时钟上升沿输出一个新的随机数。
+elem_PRNG_pin_se	If set, the random number generator is reinitialized with the new seed value at the next rising clock edge.	如果为高电平，生成器在下次时钟上升沿初始化。
+elem_PRNG_short	PRNG	PRNG
+elem_PRNG_tt	Can be used to generate random numbers.
+        When the simulation is started, the generator is reinitialized so that a new pseudo-random number
+        sequence is generated at each start.
+        The generator can be initialized in the running simulation with a defined seed value to generate
+        a defined pseudo-random number sequence.
+    	用于生成随机数。
+elem_PinControl	Pin Control	双向管脚
+elem_PinControl_pin_oe	Activates the output.	使能输出
+elem_PinControl_pin_pin	The connector for the actual pin. Only a single output should be connected
+        here.
+    	实际管脚连接点，只有一个输出可以连接到该端口
+elem_PinControl_pin_rd	The data to be read.	待读取数据
+elem_PinControl_pin_wr	The data to be output.	待输出数据
+elem_PinControl_tt	Control logic for a bidirectional pin.
+        This component is necessary only in the context of VHDL or Verilog generation, in order to create a
+        bidirectional HDL port!
+        If you don't want to use a bidirectional IO-port on an FPGA, don't use this component!
+        The PinControl component cannot be used in an embedded circuit! It is only allowed at the top level circuit!
+    	该组件仅在生成 VHDL 或 Verilog 时有效，用于创建双向端口。该组件只能在顶级电路使用。
+elem_PolarityAwareLED	LED with two connections.	发光二极管
+elem_PolarityAwareLED_pin_A	The anode connection of the LED.	阳极
+elem_PolarityAwareLED_pin_C	The cathode connection of the LED.	阴极
+elem_PolarityAwareLED_tt	LED with connections for the cathode and the anode. The LED lights up
+        if the anode is connected to high and the cathode is connected to low.
+        This LED cannot be used as a pull-down resistor. It acts solely as a display element.
+        The shown resistor is only meant to symbolize the required series resistor to limit the current.	当阳极连接到高电平且阴极连接到低电平时，LED点亮。
+      该LED不能用作下拉电阻。它仅充当显示元素。图中所示电阻仅表示需要串联一个电阻来限流。
+elem_PowerSupply	Power	电源连接器
+elem_PowerSupply_pin_GND	Must be connected to GND!	必须连接到地
+elem_PowerSupply_pin_VDD	Must be connected to VDD!	必须连接到电源
+elem_PowerSupply_tt	Has no function. Makes sure that VDD and GND are connected.
+        Can be used in 74xx circuits to generate the pins for the voltage supply, which are tested for correct wiring.
+    	用于确保电源和地被连接
+elem_PriorityEncoder	Priority Encoder	优先级编码器
+elem_PriorityEncoder_input	The {0}. input of the priority encoder.	输入信号 {0}
+elem_PriorityEncoder_pin_any	If this output is set, at least one of the inputs is set.	如果该端口为高电平，则至少有一个输入为高电平
+elem_PriorityEncoder_pin_num	Number of the set input.	输入信号对应的值
+elem_PriorityEncoder_short	Priority	Priority
+elem_PriorityEncoder_tt	If one of the inputs is set, its number is output.
+        If several inputs are set at the same time, the highest number is output.	当输入只有一个为高电平时，其对应的值被输出。
+      当多个输入为高电平时，输出对应最大的值。
+elem_Probe	Probe	探测器
+elem_Probe_pin_in	The measurement value.	需要测量的值
+elem_Probe_tt	A measurement value which can be shown in the data graph or measurement table.
+        This component can be used to easily observe values from embedded circuits.
+        Does not affect the simulation.
+    	测量值可以通过数据图或测量表显示，该组件可用于观察子电路中的值。
+elem_PullDown	Pull-Down Resistor	下拉电阻
+elem_PullDown_pin_out	A "weak low".	弱低电平
+elem_PullDown_tt	If the net is in a HighZ state, this resistor pulls the net to ground.
+        In any other case this component has no effect.
+    	如果一个网络为高阻态，该电阻将网络下拉到低电平，其它时候该组件无效。
+elem_PullUp	Pull-Up Resistor	上拉电阻
+elem_PullUp_pin_out	A "weak high".	弱高电平
+elem_PullUp_tt	If a net is in a HighZ state, this resistor pulls the net to high.
+        In any other case this component has no effect.
+    	如果一个网络为高阻态，该电阻将网络上拉到高电平，其它时候该组件无效。
+elem_RAMAsync	RAM, async.	异步 RAM
+elem_RAMAsync_pin_A	The address at which reading or writing takes place.	读写地址
+elem_RAMAsync_pin_D	The data to be stored.	待存储数据
+elem_RAMAsync_pin_Q	Output of the stored data.	输出地址 A 存储的数据
+elem_RAMAsync_pin_we	Write enable. As long as this input is set to 1, the value applied to D is
+        stored at the address applied to A whenever A or D is changed.	写使能
+elem_RAMAsync_tt	As long as we is set, it is stored. Corresponds to a very simple RAM, where the
+        address and data lines are directly connected to the decoders of the memory cells.	当 we 为高电平时，每当地址或数据改变时，都会存储数据 D 到地址 A
+elem_RAMDualAccess	RAM, Dual Port	RAM(多端口)
+elem_RAMDualAccess_pin_1A	The address at which port 1 is read or written.	用于端口 1 读取和写入数据的地址位
+elem_RAMDualAccess_pin_1D	Output Port 1	输出端口 1
+elem_RAMDualAccess_pin_1Din	The data to be stored in the RAM.	输入数据
+elem_RAMDualAccess_pin_2A	The address used to read via port 2.	用于端口 2 读取和写入数据的地址位
+elem_RAMDualAccess_pin_2D	Output Port 2	输出端口 2
+elem_RAMDualAccess_pin_C	Clock	时钟输入
+elem_RAMDualAccess_pin_ld	If this input is high the output is activated and the data is visible at the output 1D.	输出使能，高电平有效，用于输出端口 1
+elem_RAMDualAccess_pin_str	If this input is high and when the clock becomes high, the data is
+        stored.
+    	输入使能，高电平有效
+elem_RAMDualAccess_short	RAM	RAM
+elem_RAMDualAccess_tt	RAM with one port that allows to write to and read from the RAM, and a second
+        read only port.
+        This second port can be used to give some graphic logic access to the memory contents. In this way, a processor
+        can write to the RAM, and a graphics logic can simultaneously read from the RAM.	一个端口可以读写，另一个端口只读的RAM。
+      第二个端口可用于图形逻辑访问。此时，处理器写数据到RAM，图形逻辑同时读取数据。
+elem_RAMDualPort	RAM, separated Ports	RAM(独立端口)
+elem_RAMDualPort_pin_A	The address to read from or write to.	输入和输出共用地址位
+elem_RAMDualPort_pin_C	Clock input	时钟输入
+elem_RAMDualPort_pin_D	The data output pin	输出数据
+elem_RAMDualPort_pin_Din	The data to be stored in the RAM.	输入数据
+elem_RAMDualPort_pin_ld	If this input is high the output is activated and the data is visible at the output.	输出使能，高电平有效，当为低电平时，输出呈高阻态
+elem_RAMDualPort_pin_str	If this input is high and when the clock becomes high, the data is stored.
+    	输入使能，高电平有效
+elem_RAMDualPort_short	RAM	RAM
+elem_RAMDualPort_tt	A RAM module with separate inputs for storing and output for reading the stored data.	拥有独立的数据输入存储端口和数据输出读取端口的RAM。
+elem_RAMSinglePort	RAM, bidirectional Port	RAM(双向端口)
+elem_RAMSinglePortSel	RAM, Chip Select	RAM(片选)
+elem_RAMSinglePortSel_pin_A	The address to read and write.	输入和输出共用地址位
+elem_RAMSinglePortSel_pin_CS	If this input is high, this RAM is enabled. Otherwise the output is always in high Z state.	片选使能，输入为高电平时，RAM可用，否则输出为高阻态。
+elem_RAMSinglePortSel_pin_D	The bidirectional data connection.	双向数据端口
+elem_RAMSinglePortSel_pin_OE	If this input is high, the stored value is output.	输出使能，高电平有效
+elem_RAMSinglePortSel_pin_WE	If set to high the data is written to the RAM.	输入使能，高电平有效
+elem_RAMSinglePortSel_short	RAM	RAM
+elem_RAMSinglePortSel_tt	A RAM module with a bidirectional connection for reading and writing the data.
+        If the CS input is low, the component is disabled.
+        This allows to build a larger RAM from some smaller RAMs and a address decoder.
+        The write cycle works as follows: By setting CS to high, the component is selected.
+        A rising edge at WE latches the address, and the following falling edge at WE stores the data.
+    	拥有一个既可用作数据输入，又可用作数据输出端口的RAM。
+      如果片选输入(CS)为低电平，组件被禁止。用于通过使用较小容量的RAM和地址解码器构造较大容量的RAM。
+elem_RAMSinglePort_pin_A	The address to read and write.	输入和输出共用地址位
+elem_RAMSinglePort_pin_C	Clock	时钟输入
+elem_RAMSinglePort_pin_D	The bidirectional data connection.	双向数据端口
+elem_RAMSinglePort_pin_ld	If this input is high the output is activated and the data is visible at the output.	输出使能，高电平有效
+elem_RAMSinglePort_pin_str	If this input is high when the clock becomes high, the data is stored.
+    	输入使能，高电平有效
+elem_RAMSinglePort_short	RAM	RAM
+elem_RAMSinglePort_tt	A RAM module with a bidirectional pin for reading and writing the data.	拥有一个既可用作数据输入，又可用作数据输出端口的RAM。
+elem_RGBLED	RGB-LED	RGB-LED
+elem_RGBLED_pin_B	The blue color channel.	蓝色通道
+elem_RGBLED_pin_G	The green color channel.	绿色通道
+elem_RGBLED_pin_R	The red color channel.	红色通道
+elem_RGBLED_tt	An RGB LED whose color can be controlled via three inputs.
+        At each of the three inputs, a color channel is connected.	RGB LED，其颜色通过3个输入信号控制，每个输入表示一个颜色通道。
+elem_ROM	ROM	ROM
+elem_ROMDualPort	ROM dual port	多端口 ROM
+elem_ROMDualPort_pin_A1	This pin defines the address of data word to be output on D1.	D1输出端口的地址
+elem_ROMDualPort_pin_A2	This pin defines the address of data word to be output on D2.	D2输出端口的地址
+elem_ROMDualPort_pin_D1	The selected data word if the s1 input is high.	当 s1 为高电平时，输出 A1 地址的数据
+elem_ROMDualPort_pin_D2	The selected data word if the s2 input is high.	当 s2 为高电平时，输出 A2 地址的数据
+elem_ROMDualPort_pin_s1	If the input is high, the output D1 is activated. If it is low, the data output is in high Z state.	如果输入为高电平，D1 输出使能，如果输入为低电平，D1 输出高阻。
+elem_ROMDualPort_pin_s2	If the input is high, the output D2 is activated. If it is low, the data output is in high Z state.	如果输入为高电平，D2 输出使能，如果输入为低电平，D2 输出高阻。
+elem_ROMDualPort_short	ROM	ROM
+elem_ROMDualPort_tt	A non-volatile memory component.
+        The stored data can be edited in the attributes dialog.
+    	非易失性存储器，可以在属性对话框编辑存储数据。
+elem_ROM_pin_A	This pin defines the address of data word to be output.	地址位
+elem_ROM_pin_D	The selected data word if the sel input is high.	输出
+elem_ROM_pin_sel	If the input is high, the output is activated. If it is low, the data output is in high Z state.	如果 sel 信号为高电平，输出为地址A所存储的数据，如果 sel 信号为低电平，输出为高阻态。
+elem_ROM_tt	A non-volatile memory component.
+        The stored data can be edited in the attributes dialog.
+    	非易失存储器。可以通过属性对话框编辑存储内容。
+elem_RS_FF	RS-Flip-flop, clocked	SR 触发器(时钟控制)
+elem_RS_FF_AS	RS-Flip-flop	SR 触发器
+elem_RS_FF_AS_pin_Q	Returns the stored value.	返回存储的值
+elem_RS_FF_AS_pin_R	The reset input.	复位
+elem_RS_FF_AS_pin_S	The set input.	置位
+elem_RS_FF_AS_pin_~Q	Returns the inverted stored value.	返回翻转后的存储值
+elem_RS_FF_AS_short	RS	SR
+elem_RS_FF_AS_tt	A component to store a single bit.
+        Provides the functions "set" and "reset" to set or reset the stored bit.
+        If both inputs are switched to one, both outputs also output a zero.
+        If both inputs switch back to zero at the same time, the final state is random.
+    	用于存储 1 位数据。通过置位和复位来设置存储的数据。
+      如果输入同时为高电平，输出全为低电平。如果输入同时为低电平，输出状态随机。
+elem_RS_FF_pin_C	The clock input. A rising edge initiates a state transition.	时钟输入，在上升沿状态转换
+elem_RS_FF_pin_Q	Returns the stored value.	返回存储的值
+elem_RS_FF_pin_R	The reset input.	复位
+elem_RS_FF_pin_S	The set input.	置位
+elem_RS_FF_pin_~Q	Returns the inverted stored value.	返回翻转后的存储值
+elem_RS_FF_short	RS	SR
+elem_RS_FF_tt	A component to store a single bit.
+        Provides the functions "set" and "reset" to set or reset the stored bit.
+        If both inputs (S, R) are set at the rising edge of the clock, the final state is random.
+    	用于存储 1 位数据。通过置位和复位来设置存储的数据。
+      如果输入在时钟上升沿同时为低电平，输出状态随机。
+elem_Rectangle	Rectangle	矩形
+elem_Rectangle_tt	Shows a rectangle in the circuit.
+        Does not affect the simulation. If a minus sign is used as the heading, the heading is omitted.
+    	显示一个矩形，其对电路仿真没有影响。
+      如果使用 - 作为标题，将不会显示标题。
+elem_Register	Register	寄存器
+elem_RegisterFile	Register File	
+elem_RegisterFile_pin_C	Clock	时钟
+elem_RegisterFile_pin_Da	Output Port a	输出端口 a
+elem_RegisterFile_pin_Db	Output Port b	输出端口 b
+elem_RegisterFile_pin_Din	The data to be stored in the register Rw.	输入数据
+elem_RegisterFile_pin_Ra	The register which is visible at port a.	输出到端口 a 的寄存器
+elem_RegisterFile_pin_Rb	The register which is visible at port b.	输出到端口 b 的寄存器
+elem_RegisterFile_pin_Rw	The register into which the data is written.	写寄存器
+elem_RegisterFile_pin_we	If this input is high and when the clock becomes high, the data is stored.
+    	写使能，高电平有效
+elem_RegisterFile_short	Register	Register
+elem_RegisterFile_tt	Memory with one port that allows to write and two ports that allow to read from
+        the memory simultaneously. Can be used to implement processor registers.
+        Two registers can be read simultaneously and a third can be written.	1个写端口，两个读端口的存储器，用于实现处理器寄存器。
+elem_Register_pin_C	Clock input. A rising edge stores the value at the D pin.	时钟输入，上升沿触发
+elem_Register_pin_D	Input pin of the data word to be stored.	输入
+elem_Register_pin_Q	Returns the stored value.	返回存储内容
+elem_Register_pin_en	Enable pin. Storing a value works only if this pin is set high.	使能输入，高电平有效
+elem_Register_short	Reg	Reg
+elem_Register_tt	A component to store values. The bit width of the data word can be selected.
+        Unlike a D flip-flop, the register provides an input which enables the clock.	可以设置数据位宽度，和D触发器不同，该寄存器具有使能输入。
+elem_Relay	Relay	继电器
+elem_RelayDT	Double Throw Relay	双掷继电器
+elem_RelayDT_pin_in1	One of the inputs to control the relay.	控制输入
+elem_RelayDT_pin_in2	One of the inputs to control the relay.	控制输入
+elem_RelayDT_tt	A relay is a switch which can be controlled by a coil.
+        If a current flows through the coil, the switch is closed or opened.
+        There is no flyback diode so the current direction does not matter.
+        The switch is actuated if the inputs have different values.
+        The relay behaves similar to an XOr gate.
+    	继电器是一种可以通过线圈控制的开关，如果电流流过线圈，则开关会闭合或断开。不关心电流方向。
+elem_Relay_pin_in1	One of the inputs to control the relay.	控制输入
+elem_Relay_pin_in2	One of the inputs to control the relay.	控制输入
+elem_Relay_tt	A relay is a switch which can be controlled by a coil.
+        If a current flows through the coil, the switch is closed or opened.
+        There is no flyback diode so the current direction does not matter.
+        The switch is actuated if the inputs have different values.
+        The relay behaves similar to an XOr gate.
+    	继电器是一种可以通过线圈控制的开关，如果电流流过线圈，则开关会闭合或断开。不关心电流方向。
+elem_Reset	Reset	复位器
+elem_Reset_pin_Reset	Reset Output.	复位输出
+elem_Reset_tt	The output of this component is held high during the initialisation of the circuit.
+        After the circuit has stabilized the output goes to low.
+        If the output is inverted it behaves the opposite way.
+    	在电路初始化期间，该组件的输出保持高电平。电路稳定后，输出变为低电平。 如果输出反相，则其行为相反。
+elem_RotEncoder	Rotary Encoder	旋转编码器
+elem_RotEncoder_pin_A	encoder signal A	信号A
+elem_RotEncoder_pin_B	encoder signal B	信号B
+elem_RotEncoder_tt	Rotary knob with rotary encoder. Used to detect rotational movements.	带旋转编码器的旋钮，用于检测旋转运动。
+elem_ScopeTrigger	Triggered Data Graph	示波器
+elem_ScopeTrigger_pin_T	A change at this input causes measured values to be stored.	当输入的信号发生变化时对测量数据采样
+elem_ScopeTrigger_short	Scope	Scope
+elem_ScopeTrigger_tt	Shows a graph of measured values, whereby measured values are only stored if
+        the input signal changes. Storing takes place when the circuit has stabilized.
+        The trigger does not start the measurement like in a real scope, but each trigger event stores a single
+        measurement value for each of the shown signals.
+        As direct input there is only the trigger. The inputs and outputs of the circuit, flip-flops and registers and the
+        probe component can be used as signals. This can be activated in the respective components.
+    	显示可测量值的变化图，仅当电路稳定且该组件的输入信号变化时才会对测量数据采样。
+elem_Seven-Seg	Seven-Segment Display	7段数码管
+elem_Seven-Seg-Hex	Seven-Segment Hex Display	7段数码管(十六进制输入)
+elem_Seven-Seg-Hex_pin_d	The value at this input is visualized at the display.	将被显示的输入值
+elem_Seven-Seg-Hex_pin_dp	This input controls the decimal point.	该输入控制小数点
+elem_Seven-Seg-Hex_tt	Seven Segment Display with a 4 bit hex input	4位十六进制输入7段数码管
+elem_Seven-Seg_pin_a	This input controls the upper, horizontal line.	该输入控制顶部，水平线
+elem_Seven-Seg_pin_b	This input controls the upper, right, vertical line.	该输入控制顶部，右侧，垂直线
+elem_Seven-Seg_pin_c	This input controls the lower, right, vertical line.	该输入控制底部，右侧，垂直线
+elem_Seven-Seg_pin_ca	Common anode. To turn on the LEDs, this input needs to be high.	共阳极，如果要点亮 LED，该输入需为高电平
+elem_Seven-Seg_pin_cc	Common cathode. To turn on the LEDs, this input needs to be low.	共阴极，如果要点亮 LED，该输入需为低电平
+elem_Seven-Seg_pin_d	This input controls the lower horizontal line.	该输入控制底部，水平线
+elem_Seven-Seg_pin_dp	This input controls the decimal point.	该输入控制小数点
+elem_Seven-Seg_pin_e	This input controls the lower, left, vertical line.	该输入控制底部，左侧，垂直线
+elem_Seven-Seg_pin_f	This input controls the upper, left, vertical line.	该输入控制顶部，左侧，垂直线
+elem_Seven-Seg_pin_g	This input controls the middle, horizontal line.	该输入控制中间，水平线
+elem_Seven-Seg_tt	Seven Segment Display, every segment has its own control input.	每段都有自己的控制输入
+elem_SixteenSeg	16-Segment Display	16段数码管
+elem_SixteenSeg_pin_dp	This input controls the decimal point.	该输入控制小数点
+elem_SixteenSeg_pin_led	16-bit bus for driving the LEDs.	16位驱动总线
+elem_SixteenSeg_tt	The LED input has 16 bits which control the segments. The second input controls the decimal point.	通过16位输入控制各段，第二个输入控制小数点
+elem_Splitter	Splitter/Merger	分裂器/合并器
+elem_Splitter_pin_in	The input bits {0}.	输入位 {0}
+elem_Splitter_pin_in_one	The input bit {0}.	输入位 {0}
+elem_Splitter_pin_out	The output bits {0}.	输出位 {0}
+elem_Splitter_pin_out_one	The output bit {0}.	输出位 {0}
+elem_Splitter_tt	Splits or creates a wire bundle or a data bus with more than one bit.
+        With a bus it is e.g. possible to generate 16-bit connections without having to route 16 individual wires.
+        All 16 connections can be merged into one wire.
+        The splitter has a direction, meaning it can only transmit signals in one direction.
+    	分裂信号或创建总线。
+elem_StepperMotorBipolar	Stepper Motor, bipolar	双极性步进电机
+elem_StepperMotorBipolar_pin_A+	Coil A, positive	线圈 A，正极
+elem_StepperMotorBipolar_pin_A-	Coil A, negative	线圈 A，负极
+elem_StepperMotorBipolar_pin_B+	Coil B, positive	线圈 B，正极
+elem_StepperMotorBipolar_pin_B-	Coil B, negative	线圈 B，负极
+elem_StepperMotorBipolar_pin_S0	Limit position switch 0, becomes 1 when the motor angle is 0°.
+    	限位开关0，当电机角度为 0° 时变为高电平
+elem_StepperMotorBipolar_pin_S1	Limit position switch 1, becomes 1 when the motor angle is 180°.
+    	限位开关1，当电机角度为 180° 时变为高电平
+elem_StepperMotorBipolar_tt	Bipolar stepper motor with two limit position switches.
+        Full step drive, half step drive and wave drive are supported.
+    	具有两个限位开关的双极步进电机。支持全步驱动，半步驱动和细分(微步)驱动。
+elem_StepperMotorUnipolar	Stepper Motor, unipolar	单极性步进电机
+elem_StepperMotorUnipolar_pin_P0	Phase 0	相数 0
+elem_StepperMotorUnipolar_pin_P1	Phase 1	相数 1
+elem_StepperMotorUnipolar_pin_P2	Phase 2	相数 2
+elem_StepperMotorUnipolar_pin_P3	Phase 3	相数 3
+elem_StepperMotorUnipolar_pin_S0	Limit position switch 0, becomes 1 when the motor angle is 0°.
+    	限位开关0，当电机角度为 0° 时变为高电平
+elem_StepperMotorUnipolar_pin_S1	Limit position switch 1, becomes 1 when the motor angle is 180°.
+    	限位开关1，当电机角度为 180° 时变为高电平
+elem_StepperMotorUnipolar_pin_com	Common center coil connection	共中心连接
+elem_StepperMotorUnipolar_tt	Unipolar stepper motor with two limit position switches.
+        Full step drive, half step drive and wave drive are supported.
+    	具有两个限位开关的单极步进电机。支持全步驱动，半步驱动和细分(微步)驱动。
+elem_Stop	Stop	停止
+elem_Stop_pin_stop	A rising edge stops the simulation.	升沿时停止仿真
+elem_Stop_tt	A rising edge at the input stops the simulation.
+        Has the same effect as pressing the Stop button in the toolbar.
+    	上升沿时停止仿真，效果同工具栏中的停止按钮
+elem_Sub	Subtract	减法器
+elem_Sub_pin_a	Input a for subtraction.	输入 a
+elem_Sub_pin_b	Input b for subtraction.	输入 b
+elem_Sub_pin_c_i	Carry input, if set the result is decremented by one.	进位输入，如果为高电平，则结果减 1。
+elem_Sub_pin_c_o	Output returns 1 if an overflow occurred.	如果出现溢出，则输出为 1。
+elem_Sub_pin_s	Output returns the result of the subtraction.	减法运算结果
+elem_Sub_short	Sub	Sub
+elem_Sub_tt	A component for simple subtractions.
+        Subtracts binary numbers on input a and input b (a-b).
+        If the carry input is set to 1 the result is decremented by 1.	将二进制输入 a 和输入 b相减，如果进位输入为高电平，则结果减 1。
+elem_Switch	Switch	开关
+elem_SwitchDT	Double Throw Switch	双掷开关
+elem_SwitchDT_tt	Double Throw Switch.
+        There is no gate delay: A signal change is propagated immediately.	双掷开关，没有门延迟
+elem_Switch_pin	One of the connections of the switch.	连接点
+elem_Switch_tt	Simple switch.
+        There is no gate delay: A signal change is propagated immediately.	简单的开关，没有门延迟
+elem_T_FF	T-Flip-Flop	T 触发器
+elem_T_FF_pin_C	Clock input. A rising edge toggles the output, if input T is set to 1.	时钟输入
+elem_T_FF_pin_Q	Returns the stored value.	返回存储的值
+elem_T_FF_pin_T	Enables the toggle function.	使能状态切换
+elem_T_FF_pin_~Q	Returns the inverted stored value.	返回翻转后的存储值
+elem_T_FF_short	T	T
+elem_T_FF_tt	Stores a single bit. Toggles the state on a rising edge at input C.	存储一位，在时钟上升沿切换状态。
+elem_Telnet	Telnet	Telnet
+elem_Telnet_pin_C	Clock input	时钟输入
+elem_Telnet_pin_av	Outputs a one if data is present.	如果数据存在则输出 1
+elem_Telnet_pin_in	The data to be sent.	待发送数据
+elem_Telnet_pin_out	Data output	数据输出
+elem_Telnet_pin_rd	If set, a received byte is output.	如果置位，输出接收到的字节数据。
+elem_Telnet_pin_wr	If set, the input data byte is sent.	如果置位，发送输入字节数据。
+elem_Telnet_tt	Allows a Telnet connection to the circuit.
+        It is possible to receive and send characters via Telnet.	允许通过 Telnet 协议连接到电路，可以通过 Telnet 发送或接收字符。
+elem_Terminal	Terminal	终端
+elem_Terminal_pin_C	Clock. A rising edge writes the value at the input to the terminal window.
+    	时钟，在上升沿将输入信号的值写入终端
+elem_Terminal_pin_D	The data to write to the terminal	将要写入终端的数据
+elem_Terminal_pin_en	A high at this input enables the clock input.	高电平使能
+elem_Terminal_tt	You can write ASCII characters to this terminal.
+        The terminal opens its own window to visualize the output.
+    	可以想向终端写入ASCII字符，该终端打开新的窗口并显示输出。
+elem_Testcase	Test case	测试用例
+elem_Testcase_tt	Describes a test case.
+        In a test case you can describe how a circuit should behave. It can then be automatically checked whether the
+        behavior of the circuit actually corresponds to this description. If this is not the case, an
+        error message is shown.
+        The help text of the test case editor describes in detail how such a test case can be created.
+    	用于定义测试用例，可用于自动检测电路的行为是否符合定义。
+elem_Text	Text	Text
+elem_Text_tt	Shows a text in the circuit.
+        Does not affect the simulation.
+        The text can be changed in the attribute dialog.
+    	显示一段文本，其对电路仿真没有影响，可以通过其属性对话框修改文本内容。
+elem_TransGate	Transmission-Gate	传输门
+elem_TransGate_pin_A	input A	输入 A
+elem_TransGate_pin_B	input B	输入 B
+elem_TransGate_pin_S	control input.	控制输入
+elem_TransGate_pin_~S	inverted control input	翻转的控制输入
+elem_TransGate_tt	A real transmission-gate is build from only two transistors.
+        Therefore, it is often used to save transistors during implementation on silicon.	由两个晶体管构建的传输门
+elem_Tunnel	Tunnel	隧道
+elem_Tunnel_pin_in	The connection to the tunnel.	连接点
+elem_Tunnel_tt	Connects components without a wire. All tunnel elements, which have the same net name,
+        are connected together. Works only locally, so it is not possible to connect different circuits.
+        Unnamed tunnels are ignored silently.	不使用导线实现组件连接。所有具有相同名称的隧道网络被认为连接一起。
+      仅在当前电路有效，不能用于不同电路。没有名称的隧道组件被忽略。
+elem_VDD	Supply voltage	电源
+elem_VDD_pin_out	This output always returns 1.	输出始终为 1
+elem_VDD_tt	A connection to the supply voltage. Output is always one.	用于连接电源，输出始终为 1
+elem_VGA	VGA Monitor	VGA显示器
+elem_VGA_pin_B	The blue color component	蓝色组件
+elem_VGA_pin_C	The pixel clock	像素时钟
+elem_VGA_pin_G	The green color component	绿色组件
+elem_VGA_pin_H	The horizontal synchronization signal	水平同步信号
+elem_VGA_pin_R	The red color component	红色组件
+elem_VGA_pin_V	The vertical synchronization signal	垂直同步信号
+elem_VGA_short	VGA	VGA
+elem_VGA_tt	Analyzes the incoming video signals and displays the corresponding graphic.
+        Since the simulation cannot run in real time, the pixel clock is required in addition to the video signals.	分析输入视频信号并显示对应图形。
+      因为仿真不能实时运行，除了视频信号，还需要像素时钟。
+elem_XNOr	XNOr	异或非门
+elem_XNOr_tt	A combination of XOR and NOT. The inputs are combined with the XOR operation.
+        The result of this operation is then inverted.
+        It is also possible to use buses with several bits per input. In this case, the operation is applied to each
+        bit of the inputs.	异或门和非门的组合。
+elem_XOr	XOr	异或门
+elem_XOr_tt	If two inputs are used, the output is 0 if both input bits are equal.
+        Otherwise the output in set to 1.
+        If more than two inputs are used, it behaves like cascaded XOR gates ( A XOR B XOR C = (A XOR B) XOR C ).
+        It is also possible to use buses with several bits per input. In this case, the operation is applied to each
+        bit of the inputs.
+    	如果两个输入被使用，当两个输入相等时输出为 0，否则为 1。
+      如果多于两个输入，其行为类似于级联的异或门(A 异或 B 异或 C = (A 异或 B) 异或 C)。
+      其输入也可以使用多位总线，此时将执行按位异或运算。
+err_MultiBitFlipFlopFound	Flip-flops with more than one bit are not allowed!	禁止多于 1 位的触发器！
+err_N_isNotInputOrOutput	Pin {0} in component {1} is not a input or output	组件 {1} 的管脚 {0} 不是输入或输出
+err_NameOfIOIsInvalidOrNotUnique_N	The signal name "{0}" is invalid or used multiple times!	信号名称 "{0}" 无效或多次使用！
+err_Node_N_isAComponent	The name {0} is not a path element.	{0} 不是一个路径元素
+err_ProgMemLabelsNotDifferent	If programs are to be loaded into several RAMs, all RAMs must have
+        different names. The lexical order then determines the order of the RAMs.	如果要将程序加载到多个RAM中，则所有RAM必须具有不同的名称。
+err_ROM_noFileGivenToLoad	There is no file name available for the automatic reload!	自动重新载入的文件名无效
+err_aSingleClockNecessary	A single clock component is necessary. All flip-flops must use this clock signal.	需要唯一的时钟组件，所有的触发器必须使用该唯一时钟信号。
+err_allMemoriesNeedToHaveTheSameByteWidth	All memories into which data are to be loaded require the same bit width.	所有待加载数据必须具有相同的位宽
+err_analyseNoInputs	The circuit has no labeled inputs	电路包含没有标签的输入端口
+err_analyseNoOutputs	The circuit has no labeled outputs	电路包含没有标签的输出端口
+err_backtrackOf_N_isImpossible	The model component {0} can not be analysed.	不能分析组件 {0} 的模型。
+err_breakTimeOut	No break detected after {0} cycles at break point ''{1}''.
+        Possibly the number of timeout cycles in the break component should be increased.
+    	经过 {0} 个周期未在断点 ''{1}'' 处检测到中断，或许需要在中断组件中增加超时的周期数。
+err_builder_couldNotFillLUT	Error creating the lookup table.	创建查找表时遇到错误
+err_builder_exprNotSupported	Expression {0} not supported	不支持表达式 {0}
+err_builder_operationNotSupported	Operation {0} not supported	不支持操作 {0}
+err_burnError	More than one output is active on a wire, causing a short circuit.	在一条导线上存在多于一个输出信号导致短路。
+err_canOnlyExportExternalVHDL	External code can only be exported if it is VHDL!	仅 VHDL 代码可导出！
+err_canOnlyExportExternalVerilog	External code can only be exported if it is Verilog!	仅 Verilog 代码可导出！
+err_cannotAnalyse_N	Cannot analyse Node {0}	不能分析结点 {0}
+err_centralDefinedRomsAreNotSupported	ROMs defined in the settings are not supported!	不支持设置中定义的 ROMS！
+err_circuitContainsNoComponents	The circuit contains no components!	电路没有任何组件！
+err_circuitHasCycles	The circuit contains cycles. It's not possible to analyze such a circuit.
+        Cycles arise if an output of a gate is fed back to one of the inputs of the same gate.
+        The use of switches, FETs or relays also causes cycles.	电路包含环，无法分析当前电路。
+err_clockIsNotUsed	The clock component is not used!	时钟组件未使用！
+err_clockWithoutName	Found a clock without a label. If a clock is embedded the clock also needs a
+        label.
+    	需要为时钟信号定义标签。
+err_clocksNotAllowedInAsyncMode	Clock elements can not be used in asynchronous mode.	禁止在异步模式使用时钟组件。
+err_constantsNotAllowed	It is not possible to set physical pins to constant values!	禁止设置物理管脚为常量！
+err_containsVarAndNotVar	Contains [var] and [not var]	包含 [var] 和 [not var]
+err_couldNotCreateElement_N	Could not create a component of type {0}!	不能创建组件类型 {0}！
+err_couldNotCreateFolder_N0	Could not create folder "{0}"!	无法创建文件夹 "{0}"
+err_couldNotCreateServer	Could not start the server!	未能启动服务器！
+err_couldNotFindIncludedFile_N0	Could not find the file {0}.	找不到文件 {0}
+err_couldNotInitializeMainClass_N	Could not create an instance of the class {0}!	不能创建类 {0} 的实例！
+err_couldNotStartProcess_N	Could not start process: {0}	无法启动进程：{0}
+err_couldNotTerminateProcess	Could not terminate the process!	无法结束进程！
+err_could_not_load_rom	Could not load ROM data!	未能载入 ROM 数据
+err_counterNeedsMoreBits	The counter needs at least two bits.	计数器至少需要两位。
+err_csvNoHeaderFound	No header found!	没有表头
+err_csvNoOutputValuesFound	No output values found!	没有输出值！
+err_csvNotEnoughValues	Not enough values in one line!	一行中缺少值
+err_csvToManyValues	Too many values in one line!	一行中包含太多的值
+err_customShapeHasNoPin_N	The custom shape does not define a pin {0}	自定义形状未定义管脚 {0}
+err_diodeNeedsPullDownResistorAtOutput	Diode needs a pull down resistor at its output!	二极管输出需要下拉电阻！
+err_diodeNeedsPullUpResistorAtOutput	Diode needs a pull up resistor at its output!	二极管输出需要上拉电阻！
+err_duplicatePinLabel	Pin ''{0}'' in component ''{1}'' exists twice.	管脚 ''{0}'' 在组件 ''{1}'' 中重复
+err_element_N_notFound	Component {0} not found	未发现组件 {0}
+err_emptyLabelIsNotAllowed	A empty label is not allowed!	名称不能为空！
+err_errorAnalysingCircuit_N	Error analysing the circuit: {0}	分析电路 {0} 时遇到错误
+err_errorCreatingProcess	Could not create the external process!	无法创建外部进程！
+err_errorExportingZip	Error writing the ZIP file.	创建压缩 zip 时遇到错误。
+err_errorInPowerSupply	Error in wiring of power supply at {0}.	电源布线错误 {0}
+err_errorLoadingHDLFile_N	Error loading the HDL file {0}	载入 HDL 文件 {0} 时遇到错误！
+err_errorLoadingRomData	Error loading the program memory.	加载编程数据时出错。
+err_errorParsingTestdata	Error parsing the test data.	解析测试数据遇到错误。
+err_errorReadingDataFromProcess	Could not read values from the external process!	无法从外部进程读取值！
+err_errorRunningFitter	Error starting the external fitter!	启动外部 fitter 时遇到错误！
+err_errorWritingDataToProcess	Could not write values to the external process!	无法向外部进程写入值！
+err_errorWritingFile_N	Error writing file {0}.	写文件 {0} 时发生错误。
+err_evaluatingGenericsCode_N_N	Error in the evaluation of the generic code of the circuit. Code
+        {1}
+        at Component: {0}
+    	运行通用代码时遇到错误，组件 {0} 代码 {1}
+err_exact_N0_valuesNecessaryNot_N1	Exact {0} values necessary, not {1}	需要 {0} 个值，而不是 {1}
+err_exitValueNotNull_N_O	Application exit status was not 0 but {0}:
+        {1}	应用退出状态非零 {0}：{1}
+err_ffNeedsToBeConnectedToClock	Flip-flop needs to be connected to the clock.	触发器必须连接到时钟信号
+err_fileNeedsToBeSaved	The file needs to be saved!	文件需要保存！
+err_file_N0_ExistsTwiceBelow_N1	The file {0} exists multiple times under {1}.	{1} 中，文件 {0} 出现多次
+err_fsmErrorInCondition_N	Error in condition ''{0}''!	条件 ''{0}'' 错误
+err_fsmInvalidOutputAssignment_N	Wrong assignment to output (''{0}'')!	输出 ''{0}'' 分配错误
+err_fsmNoInitialState	There is no initial state (state number zero).	找不到初始状态
+err_fsmNumberUsedTwice_N	State Number {0} used twice.	状态码 {0} 重复
+err_fsmState_N_notFound	State ''{0}'' not found!	找不到状态 ''{0}''
+err_function_N0_notFoundInLine_N1	Function {0} not found in line {1}!	行 {1} 处未发现函数 {0}！
+err_ghdlNotInstalled	
+        The VHDL simulator ghdl does not seem to be installed. Install ghdl (http://ghdl.free.fr/) and try again.
+        If there are still problems, check the path to the ghdl executable in the Digital settings.
+    	VHDL 仿真器 ghdl 未安装，安装 ghdl (http://ghdl.free.fr/) 并重新尝试。
+err_hdlMultipleOutputsConnectedToNet_N_N_N	Several outputs are connected to each other.
+        This type of interconnection is not supported for HDL export. ({0}, {1}, {2}).	多个输出连接在一起。({0}, {1}, {2})
+err_hdlNotKnown_N	HDL not known: {0}	未知 HDL：{0}
+err_hdlTestCaseHasGenericCode	Test cases with generic parameterization are not supported in HDL
+        export!
+    	导出 HDL 时不支持通用参数。
+err_ifExternalComponentIsUsedTwiceCodeMustBeIdentical_N	If an external component is used multiple times, the code must be identical! Effects: {0}	如果一个外部组件被使用多次，代码必须相同！影响: {0}
+err_inGenericInitCode	Error in the analysis of the generic initialization code.	分析初始化代码时遇到错误。
+err_invalidCharacterReceived_N_O	The received text contains an invalid character: {0}!
+        {1}	接收到的文本包含无效字符：{0}! {1}
+err_invalidExpression	Invalid expression!	无效表达式！
+err_invalidFileFormat	Invalid file format	文件格式无效
+err_invalidNumberFormat_N_N	The string {0} is not a valid number (pos {1})!	字符串 {0} 不是有效数字 (pos {1})！
+err_invalidPinName_N	The name "{0}" is not allowed!	不允许名称 "{0}"
+err_invalidTransmissionGateState	The two control inputs of a transmission gate must be inverted!	传输门的两个控制输入必须反相！
+err_invalidValue_N0_inFunction_N1	Invalid value {0} in function {1}!	函数 {1} 中发现无效的值 {0}！
+err_isAlreadyInitialized	Logic is already initialized	逻辑值已经初始化
+err_iverilogNotInstalled	
+        The Verilog simulator Icarus does not seem to be installed. Install IVerilog (http://iverilog.icarus.com/) and
+        try again.
+        If there are still problems, check the path to the IVerilog executable in the Digital settings.
+    	Verilog 仿真器 Icarus 未安装，安装 iverilog (http://iverilog.icarus.com/) 并重新尝试。
+err_labelNotConnectedToNet_N	A tunnel {0} is not connected!	隧道组件 {0} 未连接！
+err_loadingLibrary	Error during loading of a library.	载入库时遇到错误
+err_lutNeedsALabelToBeExported	Every LUT needs a unique label to be exported!	每个 LUT 必须有唯一的标签才能导出！
+err_mainClass_N_NotFound	Could not find the class {0}!	找不到类 {0}！
+err_midiChannel_N_NotAvailable	The MIDI channel {0} is not available.	MIDI 通道 {0} 不可用。
+err_midiInstrument_N_NotAvailable	The MIDI instrument {0} is not available.	MIDI 设备 {0} 不可用。
+err_midiInstrumentsNotAvailable	The MIDI instruments are not available.	MIDI 设备不可用
+err_midiSystemNotAvailable	The MIDI-System is not available.	MIDI 系统不可用。
+err_minimizationFailed	The result of the minimization is not correct!
+        The names of the variables may not be unique.	化简结果不正确，变量的名称或不唯一！
+err_monoflopRequiresOneClock	If a monoflop is used, there must be exactly one clock component!	如果使用单稳态触发器，必须有且也只有一个时钟组件！
+err_morePinsDefinedInSVGAsNeeded	The SVG file contains pins that do not exist in the circuit.	SVG 文件包含电路中不存在的管脚。
+err_moreThanOneClockFound	There is more than one clock	多于一个时钟信号
+err_moreThanOneFastClock	Only one clock component with high frequency is allowed.	仅允许存在一个高频时钟组件。
+err_multipleGenericInitCodes	Multiple initialization codes for the generic elements.	多个初始化代码！
+err_multipleMemoriesFound	Multiple memories "{0}" found in the model!	存在多个可编程存储器 "{0}"
+err_multipleRomsFound	Multiple program memories found! Only one program memory is allowed.	存在多个可编程存储器，只允许一个可编程存储器！
+err_nameUsedTwice_N	Signal {0} is used twice!	信号 {0} 使用多次！
+err_namesAreNotUnique_N	The name "{0}" is  not unique!	名称 "{0}" 不唯一！
+err_needs_N0_bits_found_N2_bits	There are {0} bits needed, but {1} bits found	需要 {0} 位，但只有 {1}
+err_netOfPin_N_notFound	Net of pin {0} not found	找不到管脚 {0} 的网络
+err_noClockFound	No clock found in logic	找不到时钟
+err_noExpressionsAvailable	There are no minimized equations!	找不到最简等式！
+err_noGenericInitCode	No initialization code for the generic components.
+        A respective component must be added to the circuit in order to start it.
+    	通用组件未设置初始化代码。
+err_noInputsAvailable	No inputs available to set	没有可用输入
+err_noMainFoundInManifest	The manifest does not contain a Main-Class entry!	manifest 文件不包含主类！
+err_noManifestFound	The JAR file contains no manifest!	JAR 文件不包含 manifest！
+err_noMemoryFound	No memory "{0}" found in the model!	未发现存储器 "{0}"
+err_noOutConnectedToWire	No output connected to a wire ({0}). The state of the wire is undefined.
+    	导线 {0} 未连接到任何输出，状态未定义。
+err_noRomFound	No program memory found! The program memory needs to be flagged as such.	未发现程序存储器！
+err_noShapeFoundFor_N	No shape found for component {0}	未找到适用于组件 {0} 的形状
+err_noTestData	No test data found.	未发现测试数据。
+err_noTestInputSignalsDefined	No input signals defined in test vector!	测试向量未定义输入信号！
+err_noTestOutputSignalsDefined	No output signals defined in test vector!	测试向量未定义输出信号！
+err_noValueSetFor_N0_atElement_N1	Nothing connected to input ''{0}'' at component ''{1}''. Open inputs are not allowed.	组件 ''{1}'' 的输入端口 ''{0}'' 没有连接到任何地方
+err_notANumber_N0_inLine_N1	Value {0} in line {1} is not a number!	第 {1} 行中的 {0} 不是数字！
+err_notAllOutputsSameBits	Not all connected outputs have the same bit count	所有连接的输出必须具有相同位宽
+err_notAllOutputsSupportHighZ	If multiple outputs are connected together, all of them have to be
+        three-state outputs.
+    	如果允许多个输出信号连接，所有输出必须为三态输出。
+err_notConnectedNotAllowed	The NotConnected symbol is not allowed here!	此处禁止 无连接 符号
+err_notDeterministic_N	The FSM is not deterministic: {0}	有限状态机 {0} 不确定
+err_notEnoughDataReceived_O	Not enough data received!
+        {0}	接收数据不足！ {0}
+err_notMoreOutBitsThanInBits	There must be more input bits than output bits!	输入位必须多于输出位！
+err_oneResultIsRequired	Table too small: One result is required!	至少需要一个结果！
+err_openingDocumentation	Could not open the browser.	无法打开浏览器
+err_output_N_notDefined	Output {0} not defined	输出 {0} 未定义
+err_parserMissingClosedParenthesis	Missing closed parenthesis	缺少右括号
+err_parserUnexpectedToken_N	Unexpected Token {0}	意外的 Token {0}
+err_parsingSVG	Error while reading the SVG file.	读取 SVG 文件时遇到错误。
+err_pinIsNotANumber_N	The pin number {0} is not an integer!	管脚编号 {0} 不是整数
+err_pinMap_NoNameForPin_N	No label for pin {0}	管脚 {0} 没有标签
+err_pinMap_Pin_N_AssignedTwicePin	Pin {0} assigned twice!	管脚 {0} 重复！
+err_pinMap_noEqualsfound	No = found!	
+err_pinMap_pin_N0_isNotAnInput	Pin {0} is not an input!	管脚 {0} 不是输入！
+err_pinMap_pin_N0_isNotAnOutput	Pin {0} is not an output!	管脚 {0} 不是输出！
+err_pinMap_toMannyInputsDefined	Too many inputs used!	太多输入！
+err_pinMap_toMannyOutputsDefined	Too many outputs used!	太多输出！
+err_pinNotPresent	Pin not present	管脚不存在
+err_pinWithoutName	Found a pin without a label.	发现没有定义标签的管脚！
+err_pin_N0_atElement_N1_notFound	Pin {0} not found at component {1}	组件 {1} 没有管脚 {0}
+err_pin_N_notFound	Pin {0} not found	未发现管脚 {0}
+err_pin_N_unknown	Pin {0} unknown	未知管脚 {0}
+err_portIsInUse	The remote port is in use! Is there an other instance running?	远程端口被占用！是否有其它实例正在运行？
+err_postProcessErrorIn_N0	Error during execution of "{0}".	执行 "{0}" 时遇到错误
+err_processDoesNotTerminate_N	The process "{0}" does not return!	进程 "{0}" 无返回内容！
+err_processExitedWithError_N1_N2	The process returns the non zero value {0}: {1}	进程返回值非零 {0}: {1}
+err_processTerminatedUnexpected_O	The process has terminated unexpected!
+        {0}	进程异常终止！ {0}
+err_pullUpAndDown	It is not allowed to connect a pull-up and pull-down resistor to the same net.	不能将上拉和下拉电阻连接到同一网络
+err_pullUpAndDownNotAllowed	It's not allowed to connect a pull up and a pull down resistor to a single wire.	禁止将上拉电阻和下拉电阻连接到同一条导线
+err_recursiveNestingAt_N0	The circuit {0} imports itself!	电路 {0} 导入自身！
+err_romNeedsALabelToBeExported	Every ROM needs a unique label to be exported!	每个 ROM 必须有唯一的标签才能导出！
+err_seemsToOscillate	Logic seems to oscillate.
+        To analyse you can run the circuit in single gate step mode.
+    	逻辑看起来产生震荡，你可以通过单步方式运行电路来进行分析。
+err_selectorInputCountMismatch	Number of inputs does not match selector bit count	输入端口数和选择位数不匹配
+err_spitterDefSyntaxError	Syntax error in splitter definition {0}	分裂器 {0} 包含语法错误
+err_spitterToManyBits	Only 64 bits allowed in splitter!	分裂器仅允许 64 位！
+err_splitterBitsMismatch	Bit count of splitter is not matching	分裂器位数不匹配
+err_splitterNotAllBitsDefined	Not all input bits are defined!	所有输入位必须定义！
+err_splitterNotUnambiguously	Input bits are defined several times!	输入位重复定义！
+err_substitutingError	Error when substituting components for the analysis.	替换组件进行分析时出错。
+err_switchHasNoNet	It is not allowed to connect only inputs to a switch.	不可仅连接输入信号到开关
+err_tableBecomesToSmall	Two inputs are required!	需要两个输入！
+err_tableHasToManyResultColumns	The table has too many columns!	表中包含太多列！
+err_testDataExpected_N0_found_N1_numbersInLine_N2	Expected {0} but found {1} values in line {2}!
+    	期待 {0} 个值，但发现 {1} 个，位于行 {2}。
+err_testSignal_N_notFound	Test signal {0} not found in the circuit!	电路中找不到测试信号 {0}！
+err_thereIsAUnnamedIO	There is a unnamed input or output!	未命名的输入或者输出端口！
+err_timeoutReadingData_O	Timeout reading data from external process!
+        {0}	从外部进程读取数据超时！ {0}
+err_toManyBits_Found_N0_maxIs_N1	Only {1} bits allowed, but {0} bits found!	仅允许 {1} 位数据，但给出 {0} 位！
+err_toManyInputsIn_N0_max_N1_is_N2	Too many variables used in {0},
+        {1} are allowed variables but {2} were found.
+    	{0} 中包含太多变量，最多允许 {1} 个，但发现 {2} 个。
+err_toManyInputs_max_N0_is_N1	Too many variables (inputs+flip-flops), {0} are allowed but {1} were
+        found.
+    	太多变量，最多允许 {0} 个，但发现 {1} 个。
+err_toManyIterations	Too many iterations in a loop.	循环中出现太多迭代！
+err_toManyVars	Too many variables!	太多变量！
+err_unexpectedToken_N0_inLine_N1	Unexpected token ({0}) in line {1}.	未知 token {0}，行 {1}
+err_unnamedNet	unnamed net	未命名网络
+err_varName_N_UsedTwice	The variable {0} is used twice!	变量 {0} 重复！
+err_varNotAllowedInCUPL_N	Variable {0} is not allowed in CUPL source!	CUPL 中不允许变量 {0}！
+err_varNotDefined_N	Variable {0} not defined	变量 {0} 未定义
+err_variable_N0_notFound	Variable {0} not found!	变量 {0} 不存在
+err_verilogExporting	Error during export to Verilog.	导出 Verilog 时遇到错误。
+err_verilogNoElement_N	No Verilog code for {0} available!	找不到 {0} 的 Verilog 代码！
+err_vgaModeNotDetected_N	Video mode was not detected ({0})	未检测到视频模式 ({0})
+err_vhdlANameIsMissing	A name is missing. Have e.g. all pins a label set?	缺失名称，是否为所有管脚设置标签？
+err_vhdlErrorWritingTestBench	Error creating a test bench!	创建测试文件遇到错误！
+err_vhdlExporting	Error during export to VHDL.	导出 VHDL 时遇到错误
+err_vhdlNoEntity_N	No VHDL code for {0} available!	找不到 {0} 的 VHDL 代码！
+err_vhdlValuesOfType_N_notAllowed	Values of type {0} are not allowed!	不允许的类型 {0}！
+err_virtualSignal_N_DeclaredTwiceInLine_N	Virtual signal {0} declared twice in line {1}!	信号 {0} 在行 {1} 声明了两次！
+err_whileExecutingTests_N0	During the execution of the tests "{0}" an error has occurred!	执行测试 "{0}" 时遇到错误！
+err_whiteSpaceNotAllowedInTT2Name	No white space is allowed in the name of the TT2 file!	TT2文件禁止出现空格！
+err_writeInCodeComponentsOnly	Global variables can only be written in code components.	全局变量只能写在代码组件中
+err_writingToStdOut_O	Could not write to stdOut:
+        {0}	无法写入 stdOut：{0}
+err_wrongNumOfArgsIn_N0_InLine_N1_found_N2_expected_N3	Number of arguments in function {0} in line {1} not correct (found {2}, expected {3})!	位于行 {1} 的函数 {0} 参数个数不正确（期望 {3} 个，发现 {2} 个）
+error	Error	错误
+expression	Expression	表达式
+fsm_moveStates	Transitions+States	迁移 + 状态
+fsm_moveTrans	Transitions	迁移
+fsm_noMove	No movement	没有变化
+fsm_set_N	set {0}	设置 {0}
+fsm_title	Finite State Machine	有限状态机
+general	General	一般使用
+key_ATMISP	ATMISP	ATMISP
+key_ATMISP_tt	Path to the executable file ATMISP.exe. If set, the ATMISP software can be started automatically!	可执行文件ATMISP.exe的路径。设置后，ATMISP 软件可以被自动启动！
+key_AddrBits	Address Bits	地址位数
+key_AddrBits_tt	Number of address bits used.	地址线位数
+key_Bits	Data Bits	数据位数
+key_Bits_tt	Number of data bits used.	数据线位数
+key_Blown	Programmed	已编程
+key_Blown_tt	If set a diode is "blown" or "programmed".
+        At a floating gate FET the floating gate is charged.
+        You can change this setting with the [P] key.
+    	如果选中，二极管(熔丝)为已烧写，浮动门场效应晶体管为已充电。
+      可以通过快捷键 ‘p’ 修改设置。
+key_Closed	Closed	关闭
+key_Closed_tt	Sets the initial state of the switch.	设置开关的初始状态
+key_Code	Program code	程序代码
+key_CodeFile	Program code	程序代码
+key_CodeFile_tt	The file containing the program code to be executed by the external application.	通过外部应用执行的代码文件。
+key_Code_tt	The program code to be executed by the external application.	被外部应用执行的程序代码
+key_Color	Color	颜色
+key_Color_tt	The Color of the element.	组件的颜色
+key_Cycles	Timeout cycles	超时周期
+key_Cycles_tt	If this amount of cycles is reached without a break signal, an error is created.
+    	如果设置的周期数完成而没有中断信号则会报错。
+key_Data	Data	数据
+key_Data_tt	The values stored in this element.	存储在该组件中的值
+key_Default	Default	默认
+key_Default_tt	This value is set if the circuit is started.
+        At the demultiplexer, this value is set for the non-selected outputs.	电路仿真开始时的默认值。
+key_Description	Description	简介
+key_Description_tt	A short description of this element and its usage.	关于该组件和其使用的简短描述
+key_ExpressionFormat	Format	格式
+key_ExpressionFormat_tt	Screen format of expressions.	表达式格式
+key_Frequency	Frequency/Hz	频率/赫兹
+key_Frequency_tt	The real time frequency used for the real time clock	实时时钟频率
+key_Height	Height	高度
+key_Height_tt	Height of symbol if this circuit is used as an component in an other circuit.	当电路作为子电路时，电路符号的高度
+key_IEEEShapes	Use IEEE 91-1984 shapes	使用 IEEE 91-1984 外观
+key_IEEEShapes_tt	Use IEEE 91-1984 shapes instead of rectangular shapes	使用 IEEE 91-1984 形状代替矩形
+key_InDefault	Default	默认值
+key_InDefault_tt	This value is set if the circuit is started. A "Z" means high-z state.	电路仿真启动时的默认值，"Z" 表示高阻状态。
+key_InputSplitting	Input Splitting	输入分割
+key_InputSplitting_tt	If e.g. four bits, two bits and two further bits are to be used as inputs,
+        this can be configured with "4,2,2". The number indicates the number of bits. For convenience, the asterisk
+        can be used: 16 bits can be configured with "[Bits]*[Number]" as "1*16".
+        It is also possible to specify the bits to be used directly and in any order.
+        For example, "4-7,0-3" configures bits 4-7 and 0-3. This notation allows any bit arrangement.
+        The input bits must be specified completely and unambiguously.	假设 4位，2位，2位作为输入，可表示为 "4,2,2"。
+        还可以使用 * 号，如 16 位表示为 "1*16"([Bits]*[Number])。还可以直接指定使用的位而不用关心顺序，如 "4-7,0-3"。
+        输入位必须明确且完整的指定。
+key_Inputs	Number of Inputs	输入端口数
+key_Inputs_tt	The Number of Inputs used. Every input needs to be connected.	输入端口个数，所有的输入端口都必须被连接。
+key_Label	Label	标签
+key_Label_tt	The name of this element.	该组件的名称
+key_Language	Language	语言
+key_Language_tt	Language of the GUI. Will only take effect after a restart.	图形界面的语言，需要重启才能生效
+key_NetName	Net name	网络名称
+key_NetName_tt	All nets with identical name are connected together.	所有具有相同名称的网络连在一起。
+key_OutputSplitting	Output splitting	输出分割
+key_OutputSplitting_tt	If e.g. four bits, two bits and two further bits are to be used as outputs,
+        this can be configured with "4,2,2". The number indicates the number of bits. For convenience, the asterisk
+        can be used: 16 bits can be configured with "[Bits]*[Number]" as "1*16".
+        It is also possible to specify the bits to be used directly and in any order.
+        For example, "4-7,0-3" configures bits 4-7 and 0-3. This notation allows any bit arrangement.
+        Output bits can also be output several times: "0-7,1-6,4-7".
+    	假设 4位，2位，2位作为输出，可表示为 "4,2,2"。
+      还可以使用 * 号，如 16 位表示为 "1*16"([Bits]*[Number])。还可以直接指定使用的位而不用关心顺序，如 "4-7,0-3"。
+      输出位可以使用多次，如 "0-7,1-6,4-7"。
+key_RectBottom	Text at the bottom	底部文本
+key_RectBottom_tt	Place text at the bottom of the rectangle.	将文本放在矩形底部
+key_RectHeight	Height	高
+key_RectHeight_tt	Height in grid units	以栅格为单位的高度
+key_RectInside	Text Inside	内置文本
+key_RectInside_tt	Place text inside the rectangle.	将文本放在矩形内部
+key_RectRight	Text on the right	右侧文本
+key_RectRight_tt	Place text to the right of the rectangle.	将文本放在矩形右侧
+key_RectWidth	Width	宽
+key_RectWidth_tt	Width in grid units	以栅格为单位的宽度
+key_SVG_LaTeX	Text in LaTeX notation	使用 LaTeX 格式表示文本
+key_SVG_LaTeX_tt	Text is inserted in LaTeX notation. Inkscape is required for further processing.	使用 LaTeX 格式表示文本
+key_SVG_hideTest	Hide Test Cases	隐藏测试用例
+key_SVG_hideTest__	The test cases are not exported.	不导出测试用例
+key_SVG_highContrast	High Contrast	高对比度
+key_SVG_highContrast_tt	The wires and the text of the pins are displayed in black.	导线和管脚的文本显示为黑色。
+key_SVG_monochrome	Monochrome	单色
+key_SVG_monochrome_tt	Only gray colors are used.	仅使用灰色。
+key_SVG_noPinMarker	Leave out Pin Marker	忽略管脚标注
+key_SVG_noPinMarker_tt	The blue and red pin markers on the symbols are omitted.	符号中蓝色和红色的管脚标注会被忽略。
+key_SVG_noShapeFilling	Shapes not filled	不填充形状
+key_SVG_noShapeFilling_tt	Polygons are not filled.	多边形不会被填充
+key_SVG_pinsInMathMode	Pin labels in Math Mode	数据模式命名管脚标签
+key_SVG_pinsInMathMode_tt	For pin labels, use math mode even if no indexes are contained.	即使不包含索引，仍然使用数学模式命名管脚标签
+key_SVG_smallIO	Small Inputs and Outputs	缩小输入和输出管脚
+key_SVG_smallIO_tt	Inputs and outputs are represented as small circles.	输入和输出表示为小圆圈。
+key_SVG_thinnerLines	Thin Lines	细线
+key_SVG_thinnerLines_tt	If set, the lines are drawn slightly thinner.	如果选中，绘制的线会比较细
+key_SelectorBits	Number of Selector Bits	选择位
+key_SelectorBits_tt	Number of bits used for the selector input.	选择位位数
+key_Signed	Signed Operation	补码运算
+key_Signed_tt	If selected the operation is performed with signed (2th complement) values.	使用补码
+key_Size	Size	大小
+key_Size_tt	The size of the shape in the circuit.	形状大小
+key_Testdata	Test data	测试数据
+key_Testdata_tt	The description of the test case.
+        Details of the syntax can be found in the help dialog of the test data editor.	测试用例描述，详细的语法可以在测试数据编辑器帮助对话框查看。
+key_Value	Value	值
+key_Value_tt	The value of the constant.	常量的值
+key_Width	Width	宽度
+key_Width_tt	Width of symbol if this circuit is used as an component in an other circuit.	当电路作为子电路时，电路符号的宽度
+key_activeLow	Active Low	低电平有效
+key_activeLow_tt	If selected the output is low if the component is active.	如果选中该选项，则该组件处于活动状态时输出为低电平。
+key_addValueToGraph	Show in Measurement Graph	在测量图中显示
+key_addValueToGraph_tt	Shows the value in the measurement graph.	在测量图中显示值
+key_applicationType	Application	应用
+key_applicationType_GHDL	GHDL	GHDL
+key_applicationType_Generic	Generic	通用
+key_applicationType_IVERILOG	IVerilog	IVerilog
+key_applicationType_tt	Defines which application to use.	定义使用哪个应用
+key_atf1502Fitter	ATF15xx Fitter	
+key_atf1502Fitter_tt	Path to the fitter for the ATF15xx.
+        Enter the directory which contains the fit15xx.exe files provided by Microchip (former ATMEL).	包含Microchip(ATMEL)fit15xx.exe 文件的路径
+key_autoReload	Reload at model start	模型启动时重新载入
+key_autoReload_tt	Reloads the HEX file every time the model is started.	每次模型启动时重新载入十六进制文件
+key_avoidActiveLow	No zero output.	非零输出
+key_avoidActiveLow_tt	Avoids zero output. This is especially helpful when setting up relay circuits.
+        Can only be activated if a high-z output is allowed.	避免输出0。用于设置延迟电路。仅当允许高阻态输出时可用。
+key_backgroundColor	Background color	背景色
+key_backgroundColor_tt	Background color of the circuit when it is embedded in another circuit. Is not
+        used for DIL packages.
+    	当嵌入其它电路时的电路背景色
+key_barrelShifterMode	Mode	模式
+key_barrelShifterMode_arithmetic	Arithmetic	算术
+key_barrelShifterMode_logical	Logical	逻辑
+key_barrelShifterMode_rotate	Rotate	环绕
+key_barrelShifterMode_tt	Mode of barrel shifter	桶式移位器模式
+key_barrelSigned	shift input has sign	补码输入
+key_barrelSigned_tt	shift input data has two complement format	输入数据为补码格式
+key_bigEndian	Use big endian at import.	导入时使用大端对齐
+key_bigEndian_tt	Use big endian byte order at import.	导入时使用大端对齐
+key_colAddrBits	Address bits of columns	列地址位数
+key_colAddrBits_tt	Addresses the individual columns. Three bits means eight columns.	单个列的地址，3位表示8列。
+key_colorScheme	Color scheme	颜色方案
+key_colorScheme_COLOR_BLIND	Red/green colorblind	红绿色盲
+key_colorScheme_CUSTOM	User Defined	自定义
+key_colorScheme_DARK	Dark	深色
+key_colorScheme_DEFAULT	Normal	正常
+key_commonCathode	Common Connection	共极性
+key_commonCathode_tt	If selected, a common cathode or anode input is also simulated.	如果设置，将会仿真共阴极或共阳极
+key_commonConnectionType	Common	共
+key_commonConnectionType_anode	Anode	阳极
+key_commonConnectionType_cathode	Cathode	阴极
+key_commonConnectionType_tt	Kind of common connection.	共极性
+key_customColorScheme	User Defined Colors	自定义颜色
+key_customShape	Custom Shape	自定义形状
+key_customShape_tt	Import of a SVG file	导入 SVG 文件
+key_defTreeSelect	Component tree view is visible at startup.	应用启动时显示组件树
+key_defTreeSelect_tt	If set, the component tree view is enabled at startup.	如果选中，应用启动时会在左侧显示组件树
+key_defaultsDC	Set undefined values to DC	设置 DC 为未定义
+key_defaultsDC_tt	Sets all undefined values (following state and outputs) to "Don't Care".	设置所有未定义值为 "Don't Care"
+key_delayTime	Duration	时长
+key_delayTime_tt	Delay time in units of the common gate propagation delay.	延迟时间，单位为常见门的传输延迟。
+key_dipDefault	Output is High	输出为高电平
+key_dipDefault_tt	The default output value of the DIP switch when the simulation starts.	默认输出
+key_direction	Direction	方向
+key_direction_left	left	左
+key_direction_right	right	右
+key_direction_tt	Set direction.	设置方向
+key_enabled	Enabled	启用
+key_enabled_tt	Enables or disables this component.	启用或禁用该组件
+key_equalsInsteadOfPlus	Use Equals-Key	使用等号按键
+key_equalsInsteadOfPlus_tt	Use the equal key instead of the plus key.
+        This is always useful if the plus character is not a primary key, but the second assignment of the
+        equals character, e.g. for an American or French keyboard layout.
+    	使用等号键而不是加号键。如果加号字符不是主键，而是等号字符的第二个赋值，这总是有用的，例如 用于美式或法式键盘布局。
+key_externalInputs	Inputs	输入
+key_externalInputs_tt	The inputs of the external process.
+        It is a comma-separated list of signal names. For each signal name, a number of bits separated by a colon
+        can be specified. The inputs of an 8-bit adder could thus be described as "a:8,b:8,c_in".
+    	外部进程的输入端口。格式为逗号分割的信号名称，对于每个信号，可通过冒号指定位数。如8位加法器的输入可表示为 "a:8,b:8,c_in"。
+key_externalOutputs	Outputs	输出
+key_externalOutputs_tt	The outputs of the external process.
+        It is a comma-separated list of signal names. For each signal name, a number of bits separated by a colon
+        can be specified. The outputs of an 8-bit adder could thus be described as "s:8,c_out".
+    	外部进程的输出端口。格式为逗号分割的信号名称，对于每个信号，可通过冒号指定位数。如8位加法器的输出可表示为 "s:8,c_out"。
+key_fixedPoint	fixed point digits	定点数
+key_fixedPoint_tt	Number of fractional binary digits	小数位数
+key_flipSelPos	Flip selector position
+    	翻转选择管脚位置
+key_flipSelPos_tt	This option allows you to move te selector pin to the opposite side of the
+        plexer.
+    	将选择管脚移到对面的位置
+key_fontSize	Menus Font Size [%]	菜单字体大小(百分比)
+key_fontSize_tt	Size of the fonts used in the menu in percent of the default size.	菜单字体大小，相对于默认大小的百分比
+key_generic	Generic Parameterization	通用参数
+key_generic_tt	Statements used to generify a circuit.	通用化电路的代码
+key_ghdlOptions	GHDL Options	GHDL 选项
+key_ghdlOptions_tt	Options that are used for all processing steps by GHDL.	用于处理 GHDL 的选项
+key_ghdlPath	GHDL	GHDL
+key_ghdlPath_tt	Path to the executable ghdl file. Only necessary if you want to use ghdl to simulate
+        components defined with VHDL.
+    	可执行文件ghdl路径。仅当需要使用 ghdl 仿真 vhdl 组件时设置。
+key_graphicHeight	Height in pixels	高度(像素)
+key_graphicHeight_tt	The screen height in pixels.	使用像素描述的屏幕高度
+key_graphicWidth	Width in pixels	宽度(像素)
+key_graphicWidth_tt	The screen width in pixels.	使用像素描述的屏幕宽度
+key_grid	Show Grid	显示栅格
+key_grid_tt	Shows a grid in the main window.	在主窗口中显示栅格
+key_inputBits	Input Bit Width	输入位宽
+key_inputBits_tt	The number of output bits must be greater than the number of input bits.	输出位宽必须大于输入位宽
+key_intFormat	Number Format	数字格式
+key_intFormat_ascii	ASCII	ASCII
+key_intFormat_bin	Bin	Bin
+key_intFormat_dec	Decimal	Decimal
+key_intFormat_decSigned	Signed decimal	有符号十进制
+key_intFormat_def	Default	Default
+key_intFormat_fixed	Fixed Point	定点
+key_intFormat_fixedSigned	Signed Fixed Point	-有符号定点
+key_intFormat_floating	Floating Point	浮点
+key_intFormat_hex	Hex	Hex
+key_intFormat_oct	Octal	Octal
+key_intFormat_tt	The format used to show the numbers.	显示数字的格式
+key_invertOutput	Inverted output	翻转输出
+key_invertOutput_tt	If selected the output is inverted.	如果选中，输出将被翻转。
+key_inverterConfig	Inverted inputs
+    	翻转输入
+key_inverterConfig_tt	You can select the inputs that are to be inverted.	选择需要翻转的输入信号
+key_isGeneric	Circuit is generic	通用电路
+key_isGeneric_tt	Allows to create a generic circuit.	创建一个通用电路
+key_isHighZ	Is three-state input	允许三态输入
+key_isHighZ_tt	If set the input is allowed to be in high-z state. At the input component this is
+        also allowed if high-z ("Z") is set as the default value.	如果勾选，则输入信号允许高阻状态，其控制输入组件的默认值是否可以设为 "Z"
+key_isInitialState	Initial State	初始状态
+key_isInitialState_tt	If set, this state is the initial state.	如果设置，则该状态为初始状态
+key_isProgramCounter	Program Counter	程序计数器
+key_isProgramCounter_tt	Makes this register a program counter. The value of this register is returned
+        to the external assembler IDE to mark the current line of code during debugging.	将该寄存器作为程序计数器。寄存器的值返回给外部汇编器，用来表示当前调试代码行。
+key_isProgramMemory	Program Memory	可编程存储器
+key_isProgramMemory_tt	Makes this ROM to program memory. So it can be accessed by an external IDE.	设置 ROM 为可编程存储器，这样就可以通过外部 IDE 访问。
+key_iverilogOptions	IVerilog Options	IVerilog 选项
+key_iverilogOptions_tt	Options that are used for all processing steps by IVerilog.	IVerilog 选项
+key_iverilogPath	IVerilog	IVerilog
+key_iverilogPath_tt	Path to the Icarus Verilog installation folder. Only necessary if you want to use
+        iverilog to simulate
+        components defined with Verilog.
+    	Icarus verilog 安装路径
+key_jarPath	Java library	Java 库
+key_jarPath_tt	A jar file containing additional components implemented in Java.	使用java实现的额外组件jar文件。
+key_lastDataFile	File	文件
+key_lastDataFile_tt	File to be loaded into the ROM.	载入 ROM 数据的文件
+key_layoutShapeDelta	Pin Separator	管脚间距
+key_layoutShapeDelta_tt	Used by the layout shape type. Sets the distance to the previous pin.
+    	用于 layout 外观，设置和前一个管脚的距离。
+key_ledPersistence	Avoid Flicker	避免闪烁
+key_ledPersistence_tt	It is not possible to increase the frequency so much that the flickering
+        disappears.
+        In order to suppress the flickering nevertheless, a "afterglow" can be switched on for the LEDs with this
+        option.
+        If enabled, the LEDs remain on, even if one of the pins changes to high-z.
+        This simulates a frequency above the critical flicker fusion frequency.	不能将频率增加得太多以至于使闪烁消失。尽管如此，为了抑制闪烁，可以使用此选项为LED开启“余辉”。 当启用时，即使某个引脚变为高阻，LED仍保持点亮状态。
+        这模拟了高于临界闪烁融合频率的频率。
+    
+key_libraryPath	Library	库
+key_libraryPath_tt	Folder which contains the library with predefined sub circuits.
+        Contains, for example, the components of the 74xx series. You also can add your own circuits by storing
+        them at this location.
+        It must be ensured that the names of all files in this folder and all subfolders are unique.
+    	包含预定义的子电路，还可以在当前路径下添加自定义电路。
+key_lockedMode	Modification locked	电路被锁定
+key_lockedMode_tt	The circuit is locked. It is possible to configure diodes and FGF-FETs.	电路被锁定
+key_macMouse	Use macOS mouse clicks.	使用 MacOS 鼠标单击
+key_macMouse_tt	Uses CTRL-click instead of right-click.	使用 CTRL+左键 代替右键单击。
+key_mapToKey	Map to keyboard	映射到键盘
+key_mapToKey_tt	Button is mapped to the keyboard.
+        To use the cursor keys use UP, DOWN, LEFT or RIGHT as label.
+    	按钮被映射的键盘。使用 UP, DOWN, LEFT 或者 RIGHT 作为标签以使用方向键。
+key_maxStepCount	Max number of steps to show	最大显示步数
+key_maxStepCount_tt	The maximal number of values stored.
+        If the maximum number is reached, the oldest values are discarded.	存储值的最大数，如果达到最大数，旧的值将被忽略。
+key_maxValue	Maximum Value	最大值
+key_maxValue_tt	If a zero is entered, the maximum possible value is used (all bits are one).	如果为 0，则使用可能的最大值
+key_microStep	Show single gate steps	显示单步
+key_microStep_tt	Shows all single step steps in the graphic.	在图形中显示所有单步
+key_midiChannel	MIDI channel	MIDI通道
+key_midiChannel_tt	Selects the MIDI channel to use.	选择需要使用的 MIDI通道
+key_midiInstrument	MIDI instrument	MIDI 设备
+key_midiInstrument_tt	The MIDI instrument to use.	选择需要使用的 MIDI 设备
+key_midiProgChange	Allow program change	允许改变程序
+key_midiProgChange_tt	Adds a new input PC. If this input is set to high,
+        the value at input N is used to change the program (instrument).	增加一个新的输入端口(PC)，如果该输入为高电平，输入端口 N 的值用于改变程序(设备)
+key_mirror	Mirror	镜像
+key_mirror_tt	Mirrors the component in the circuit.	镜像组件
+key_openRemotePort	Allow remote connection	允许远程连接
+key_openRemotePort_tt	If set, a TCP/IP port is opened, through which the control of the
+        simulator is possible.	-如果开启，会打开一个 TCP 端口，可以通过该端口控制仿真器。
+key_oscillationDetectionCounter	Oscillation detection	振荡检测
+key_oscillationDetectionCounter_tt	Number of gate propagation times at which a oscillation is
+        detected if the circuit has not stabilized by then.	如果电路尚未稳定，则检测到振荡的门传播次数。
+key_outputBits	Output Bit Width	输出位宽
+key_outputBits_tt	The number of output bits must be greater than the number of input bits.	输出位宽必须大于输入位宽
+key_persistTime	Persistence Of Vision	视觉暂留
+key_persistTime_tt	Specifies the duration of the afterglow. The larger the value, the longer the afterglow duration.	设置余辉的持续时间。 数值越大，余辉持续时间越长。
+key_pin	Pin number	管脚编号
+key_pinCount	Number of DIL pins	管脚数
+key_pinCount_tt	Number of pins. A zero means that the number of pins is determined automatically.
+    	管脚数，0表示自动确定管脚数
+key_pinNumber	Pin number	管脚编号
+key_pinNumber_tt	Number of this pin. Used for the representation of a circuit as a DIL package and
+        the pin assignment when programming a CPLD.
+        If there are several bits, all pin numbers can be specified as a comma-separated list.
+    	管脚的编号，用于表示电路的 DIL 封装和生成 CPLD 代码时分配管脚。
+      如果具有多位，所有的管脚编号可以表示为逗号分割列表。
+key_pin_tt	An empty field means this signal is not assigned to a pin.	为空表示该信号不会被分配给某个管脚
+key_poles	Pole count	极数
+key_poles_tt	Number of poles available.	可用极数
+key_port	Port	端口
+key_port_tt	The port to be opened by the server.	服务器端口
+key_preloadProgram	Preload program memory at startup.	在启动时预加载程序到存储器
+key_preloadProgramFile	Program file	程序文件
+key_preloadProgramFile_tt	File which should be loaded into the program memory at the start of the
+        simulation.
+    	在仿真开始时被自动加载进存储器的程序文件
+key_preloadProgram_tt	When simulating a processor that uses a RAM device as the program memory,
+        it is difficult to start this processor because the RAM contents are always initialized with zeros at the start
+        of the simulation. This setting allows loading data into the program memory at startup.
+        The program memory in the simulation must be marked as such.
+    	当仿真一个使用 RAM 作为程序存储器的处理器时，因为 RAM 内容被初始化为零，因此很难启动处理器。
+      该设置允许在处理器启动时加载数据到程序存储器。
+key_probeMode	Display Mode	显示模式
+key_probeMode_BOTH	Count both Edges	上升和下降沿计数
+key_probeMode_DOWN	Count on Falling Edge	下降沿计数
+key_probeMode_UP	Count on Rising Edge	上升沿计数
+key_probeMode_VALUE	Show Value	显示值
+key_probeMode_tt	Defines whether the value or a counter is to be displayed.	定义是否显示值或者计数器。
+key_recoverFromOscillation	In case of oscillations, continue with random values.	
+key_recoverFromOscillation_tt	If this option is set, the behavior of the simulation becomes unpredictable and extremely slow if there is an oscillation!	
+key_relayNormallyClosed	Relay is normally closed.	闭合寄存器
+key_relayNormallyClosed_tt	If set the relay is closed if the input is low.	输入输入为低电平，继电器闭合
+key_remainderPositive	Remainder always positive	余数始终为正
+key_remainderPositive_tt	If set, the remainder of a signed division is always positive.	如果为高电平，符号除法的余数始终为正。
+key_remotePort	Port number	端口号
+key_remotePort_tt	The port on which the remote server is opened.	远程控制服务的端口
+key_renameLabels	Increase numbers in identifiers when copying.	
+key_renameLabels_tt	If set, in components whose label ends with a number, this number is incremented when copying.	
+key_romContent	Content of ROMs	ROM 内容
+key_romContent_tt	Content of all used ROMs	所有使用的 ROM 中的内容
+key_rotation	Rotation	旋转
+key_rotation_tt	The orientation of the Element in the circuit.	组件在电路中的旋转角度
+key_rowDataBits	Rows	行数
+key_rowDataBits_tt	Specifies the number of rows by specifying the number of bits of the row word.	行数
+key_runRealTime	Start real time clock	使用实时时钟
+key_runRealTime_tt	If enabled the runtime clock is started when the circuit is started	如果选中，当电路开始模拟时将使用实时时钟
+key_shapeType	Shape	形状
+key_shapeType_CUSTOM	User defined	自定义
+key_shapeType_DEFAULT	Default	默认
+key_shapeType_DIL	DIL-Chip	DIL-Chip
+key_shapeType_LAYOUT	Layout	Layout
+key_shapeType_MINIMIZED	Downsized Circuit	
+key_shapeType_SIMPLE	Simple	Simple
+key_shapeType_tt	The shape to be used for the representation of the circuit in an embedding circuit.
+        In the "Simple" mode, the inputs are displayed on the left and the outputs on the right side of a simple
+        rectangle.
+        With "Layout", the position of the inputs and outputs and their orientation in the circuit determines
+        the position of the pins. Here it is possible to have pins at the top or the bottom.
+        When selecting "DIL-Chip", a DIL housing is used to display the circuit. The pin numbers of the inputs and
+        outputs
+        determine the position of the pins in this case.
+    	当电路作为子电路时的形状。
+      “Simple” 模式：输入管脚显示在一个简单矩形左侧，输出管脚显示在一个简单矩形右侧。
+      “Layout” 模式：管脚的位置由实际电路中输入、输出组件的位置和方向决定。此时，管脚可以位于顶部或底部。
+      “DIL-Chip”模式：使用双列直插封装外形显示电路，输入、输出组件的管脚编号决定管脚的位置。
+key_showDataGraph	Show measurement graph at simulation start	仿真启动时显示测量图
+key_showDataGraphMicro	Show measurement graph in single gate step mode at simulation start	以单步模式显示测量图
+key_showDataGraphMicro_tt	When the simulation is started, a graph with the measured values in the
+        gate step mode is shown. All gate changes are included in the graph.	当仿真启动时，以单步模式显示测量图。
+key_showDataGraph_tt	When the simulation is started, a graph with the measured values is shown.	当仿真开始时，包含测量值的图形将被显示。
+key_showDataTable	Show measurement values at simulation start	在仿真开始时显示测量值
+key_showDataTable_tt	When the simulation is started, a table with the measured values is shown.	当仿真开始时，包含测量值的表将被显示。
+key_showTutorial	Show Tutorial at Startup	启动时显示使用指南
+key_showTutorial_tt	Enables the tutorial.	开启使用指南
+key_showWireBits	Show the number of wires on a bus.	在总线上显示导线数。
+key_showWireBits_tt	CAUTION: The value is only updated when the simulation starts.	注意：值仅在仿真启动后更新。
+key_skipHDL	Skip in Verilog/VHDL export	导出 Verilog/VHDL 时忽略
+key_skipHDL_tt	Skips generating the internals of the circuit in Verilog/VHDL
+        export. The references to the circuit are kept, making it possible to override the
+        implementation.	当导出 Verilog/VHDL 时，忽略内部实现，保留对电路的引用，以实现手动编写电路实现。
+key_small	Small Shape	较小符号
+key_small_tt	If selected, a smaller shape will be used.	如果选中，将使用较小的符号形状。
+key_snapToGrid	Snap To Grid	对齐到栅格
+key_snapToGrid_tt	If set, the component is aligned with the grid.	如果选中，组件将会和栅格对齐。
+key_source	Data Source	数据源
+key_source_dataField	stored data	存储数据
+key_source_file	file	文件
+key_source_noData	load no data at all	未载入数据
+key_splitterSpreading	Spreading	间距
+key_splitterSpreading_tt	Configures the spread of the inputs and outputs in the circuit.	设置输入和输出端口间距
+key_stateNum	State Number	状态码
+key_stateNum_tt	The number which represents this state.	表示该状态的数字
+key_stateValues	Outputs	输出
+key_stateValues_tt	Defines the output values.
+        With simple assignments like "A=1, B=0" outputs can be set.
+        With instructions like "A=101", multi-bit outputs can be set.
+        Outputs that are not defined here are set to zero in states.
+        For transitions, unspecified outputs remain unchanged.
+    	定义输出值。简单的如 "A=1, B=0"，多位输出，如 "A=101"。
+      未定义的输出状态默认为 0。在状态转换中，为指定的输出保持不变。
+key_switchActsAsInput	Switch behaves like an input	开关行为输入化
+key_switchActsAsInput_tt	If the model is analyzed, the switch behaves like an input, where "open" corresponds to '0' and "closed" to '1'.	开关行为类似输入，开对应 0，关对应 1。
+key_telnetEscape	Telnet mode	Telnet 模式
+key_telnetEscape_tt	If set, the Telnet control commands are evaluated.
+        In addition, the server sends the SGA and ECHO commands. If this option is disabled,
+        the server is a simple TCP server.	如果置位，Telnet 控制命令将会被执行。另外，服务器会发送 SGA 和 ECHO 命令。如果禁用该选项，服务器工作为简单的 TCP 服务器。
+key_termHeight	Lines	行数
+key_termHeight_tt	The number of lines to show.	显示的行数
+key_termWidth	Characters per line	每行字符数
+key_termWidth_tt	The number of characters shown in a single line.	每行字符数
+key_textFontSize	Font Size	字体大小
+key_textFontSize_tt	Sets the font size to use for this text.	设置文本字体大小
+key_textOrientation	Orientation	文本对齐
+key_textOrientation_CENTERBOTTOM	center bottom	居中偏下
+key_textOrientation_CENTERCENTER	center center	正中
+key_textOrientation_CENTERTOP	center top	居中偏上
+key_textOrientation_LEFTBOTTOM	left bottom	左下角
+key_textOrientation_LEFTCENTER	left center	居中偏左
+key_textOrientation_LEFTTOP	left top	左上角
+key_textOrientation_RIGHTBOTTOM	right bottom	右下角
+key_textOrientation_RIGHTCENTER	right center	居中偏右
+key_textOrientation_RIGHTTOP	right top	右上角
+key_textOrientation_tt	Position of the coordinate relative to the text.	文本对齐方式
+key_timerDelay	Pulse Width	脉冲宽度
+key_timerDelay_tt	The pulse width is measured in clock cycles.	用时钟周期表示的脉冲宽度
+key_toolChainConfig	Toolchain Configuration	工具链配置
+key_toolChainConfig_tt	Used to configurate an integration of a toolchain.
+        Allows the start of external tools, e.g. to program an FPGA or similar.	用于配置集成工具链，如启动外部工具，对 FPGA 进行编程
+key_transCond	Condition	条件
+key_transCond_tt	A boolean expression.	布尔表达式
+key_transRad	Radius	半径
+key_transRad_tt	Radius of the circle in the diagram.	图中圆的半径
+key_trigger	Trigger	触发
+key_trigger_both	both edges	上升和下降沿
+key_trigger_falling	falling edge	下降沿
+key_trigger_rising	rising edge	上升沿
+key_trigger_tt	Trigger condition for data recording.	触发条件
+key_tunnelRenameDialog	Show dialog for automatic renaming of tunnels.	显示自动重命名隧道组件对话框
+key_tunnelRenameDialog_tt	If set, a dialog for automatically renaming all tunnels of the same name is displayed after a
+        tunnel has been renamed.	如果选中，当一个隧道组件被重命名后，将会显示为同名隧道组件自动重命名的对话框。
+key_unidirectional	Unidirectional	单向
+key_unidirectional_tt	Unidirectional transistors propagate a signal only from source to drain. They
+        are
+        much faster to simulate than bidirectional transistors. Since there is no feedback from drain to source, in this
+        mode, the transistor can not short the connected wires when it is conducting. Thus, this mode is necessary to
+        simulate certain CMOS circuits.
+    	单向晶体管仅将信号从源极传播到漏极。仿真时，比双向晶体管快很多。
+        由于没有从漏极到源极的反馈，因此在这种模式下，晶体管导通时无法使连接的导线短路。此模式对于模拟某些CMOS电路是必需的。
+    
+key_valueIsProbe	Use as measurement value	作为测量值
+key_valueIsProbe_tt	If set the value is a measurement value and appears in the graph and data table.
+        In addition, a label must be specified that can serve as identification of the value.
+    	如果选中，该值将作为测量值在测量图和数据表中显示。此时，必须指定标签作为值的标识。
+key_wideShape	Wide Shape	宽形
+key_wideShape_tt	Uses a wider shape to visualize the gate.	使用较宽的形状显示门
+key_wireToolTips	Wire tool tips	导线提示
+key_wireToolTips_tt	If set, lines are highlighted when the mouse hovers over them.	如果选中，当鼠标划过时导线会高亮
+key_withEnable	Enable Input	允许输入
+key_withEnable_tt	If set an enable input (T) is available.	如果设置，将使能输入端口 T
+lib_Logic	Logic	逻辑
+lib_arithmetic	Arithmetic	运算器
+lib_decoration	Decoration	Decoration
+lib_displays	Displays	显示
+lib_eeprom	EEPROM	EEPROM
+lib_flipFlops	Flip-Flops	触发器
+lib_generic	Generic	Generic
+lib_hdl	VHDL/Verilog	VHDL/Verilog
+lib_io	IO	输入输出
+lib_mechanic	Mechanical	机械
+lib_memory	Memory	存储器
+lib_misc	Misc.	其他
+lib_more	more	更多
+lib_mux	Plexers	复用器
+lib_peripherals	Peripherals	外设
+lib_ram	RAM	RAM
+lib_switching	Switches	开关
+lib_wires	Wires	导线
+maxValue	maximum	最大值
+menu_about	About	关于
+menu_actualToDefault	Set Input Defaults	设置默认输入信号
+menu_actualToDefault_tt	Use current input values as new default values.	将当前实际输入值设为默认输入值
+menu_addPowerSupply	Add power supply	添加电源
+menu_addPowerSupply_tt	Adds a power supply to the circuit.	为电路添加电源
+menu_addPrefix	Add IO-Prefix	添加输入输出信号前缀
+menu_addPrefix_tt	A prefix is added to all selected inputs and outputs.
+        Is used to simplify the doubling of circuits within a 74xx circuit.	为所有选中的输入和输出添加前缀，用于简化复制 74xx 电路。
+menu_analyse	Analysis	分析
+menu_analyse_tt	Analyses the current circuit	分析当前电路
+menu_calcMaxPathLen	Maximum Path Length	最长路径
+menu_calcMaxPathLen_tt	The maximum path length is the longest path between one of the inputs and one of the outputs.	输入端口和输出端口间的最长路径
+menu_colorSchemePreset	Preset	预设
+menu_copy	Copy	复制
+menu_copy_tt	Copy to clipboard	复制到剪贴板
+menu_createBehavioralFixture	Create Behavior Fixing Test Case	创建 Fixture 测试用例
+menu_createBehavioralFixture_tt	Creates a behavioral fixture from the circuit.
+        A behavioral fixture is a test case that fixes the current behavior.	创建 fixture 测试用例修复当前行为
+menu_custom	Custom	自定义
+menu_cut	Cut	剪切
+menu_delete	Delete components	删除组件
+menu_delete_tt	Delete selected single component or group of components.	删除选中的组件
+menu_edit	Edit	编辑
+menu_editAttributes	Circuit specific settings	设置当前电路
+menu_editAttributes_tt	The circuit specific settings affect the behavior of the
+        currently open circuit.
+        For example, the shape that represents the circuit when it is embedded in other circuits.
+        These settings are stored together with the circuit.	该电路设置影响当前打开电路的行为，例如当电路作为子电路被其他电路使用时的形状，
+      这些设置和电路文件保存在一起。
+menu_editSettings	Settings	设置
+menu_editSettings_tt	The global settings of the simulator specify, among other
+        things, the language, the symbol form to be used or the paths of external tools.	全局设置，包括仿真器、界面语言、符号、外部工具等。
+menu_element	Stop Simulation	停止仿真
+menu_element_tt	Stops the simulation and allows to edits the circuit.	停止仿真并允许编辑电路。
+menu_elements	Components	组件
+menu_export	Export	导出
+menu_exportAnimatedGIF	Export Animated GIF	导出 GIF 动画
+menu_exportPNGLarge	Export PNG large	导出 PNG(大)
+menu_exportPNGSmall	Export PNG small	导出 PNG(小)
+menu_exportSVG	Export SVG	导出 SVG
+menu_exportSVGSettings	SVG Export Settings	SVG 导出设置
+menu_exportVHDL	Export to VHDL	导出 VHDL
+menu_exportVHDL_tt	Exports the circuit to VHDL	导出电路为 VHDL
+menu_exportVerilog	Export to Verilog	导出 Verilog
+menu_exportVerilog_tt	Exports the circuit to Verilog	-导出电路为 Verilog
+menu_exportZIP	Export to ZIP file	导出为 ZIP 文件
+menu_exportZIP_tt	Exports the circuit as a ZIP file.
+        The ZIP file thus contains all the files that are necessary for the operation of the circuit.	导出电路为 ZIP 压缩文件，该压缩文件包含所有电路功能需要的必要文件
+menu_expression	Expression	表达式
+menu_expression_tt	Create a circuit from an expression.	从表达式创建电路
+menu_fast	Run to Break	运行至中断
+menu_fast_tt	Runs the circuit until a break is detected by a BRK component.	运行电路直至中断(BRK)组件检测到断点。
+menu_file	File	文件
+menu_find	Find	查找
+menu_find_tt	Finds labels, net names and pin numbers.	查找标签、网络名和管脚编号
+menu_fsm	Finite State Machine	有限状态机
+menu_fsm_Help_tt	Help for operating the FSM editor.	有限状态机编辑器使用帮助
+menu_fsm_create	Create	创建
+menu_fsm_create_counter	Create Counter	创建计数器
+menu_fsm_create_counter_N	{0} States	{0} 状态
+menu_fsm_create_table	State Transition Table	状态转换表
+menu_fsm_oneBitPerState	One bit per state	
+menu_fsm_oneBitPerState_tt	A state is represented by a single bit or flip-flop	
+menu_fsm_optimize_state_numbers	Optimize the State Numbers	优化状态数
+menu_fsm_optimize_state_numbers_err	Error during optimization!	优化时出错！
+menu_fsm_optimize_state_numbers_tt	Optimizes the state numbers so that an implementation has the
+        least possible effort. The runtime increases very quickly with the complexity of the machine. (O(n!))
+    	优化状态数，以使实现的工作量最少。
+menu_fsm_tt	Opens a Dialog to Edit a Finite State Machine.	打开有限状态机编辑对话框
+menu_help	Help	帮助
+menu_help_elements	Components	组件信息
+menu_help_elements_tt	Shows a list of all available components.	显示可用组件列表
+menu_insertAsNew	Paste in new window	在新窗口粘贴
+menu_insertAsNew_tt	The content of the clipboard is pasted in a new window.	在新窗口粘贴剪切板内容
+menu_karnaughMap	K-Map	卡诺图
+menu_karnaughMap_tt	Shows a K-map representation of the table!	以卡诺图表示当前表格
+menu_labelPins	Label Inputs and Outputs	标签化输入输出信号
+menu_labelPins_tt	Set a label to all inputs and outputs without a label.	为所有没有标签的输入输出信号自动添加标签
+menu_library	Library	库
+menu_maximize	Fit to window	适合窗口
+menu_micro	Single gate stepping	单门仿真
+menu_micro_tt	Runs the circuit in single gate step mode	使用单步模式运行电路
+menu_new	New	新建
+menu_newSub	New embedded Circuit	新建子电路
+menu_newSub_tt	Opens a new window to create a new embedded circuit, which can then be used in this
+        circuit.
+    	打开新窗口并创建一个子电路，然后可以在当前电路中使用该子电路
+menu_new_tt	Creates a new, empty circuit.	新建一个空电路
+menu_numbering	Pin Wizard	管脚向导
+menu_numbering_tt	Wizard to apply pin numbers to the inputs and outputs.	为输入和输出信号添加管脚编号向导
+menu_open	Open	打开
+menu_openPdfDocumentation	Open {0}	打开 {0}
+menu_openRecent	Open Recent	打开最近使用
+menu_openRecentNewWindow	Open Recent in New Window	在新窗口打开最近使用
+menu_openWin	Open in New Window	在新窗口中打开
+menu_openWin_tt	Opens a circuit in a new window	在新窗口中打开电路
+menu_orderInputs	Order Inputs	排序输入信号
+menu_orderInputs_tt	Order the inputs for the use as a embedded circuit	排序输入信号(作为子电路使用时)
+menu_orderMeasurements	Order measurement values	排序测量值信号
+menu_orderMeasurements_tt	Orders the measurement values in the graphical and table view	排序在图形和表格视图中的测量值信号
+menu_orderOutputs	Order Outputs	排序输出信号
+menu_orderOutputs_tt	Order the outputs for the use as a embedded circuit.	排序输出信号(作为子电路使用时)
+menu_paste	Paste	粘贴
+menu_pdfDocumentation	Documentation	使用文档
+menu_presentationMode	Presentation Mode	演示模式
+menu_presentationMode_tt	A simplified view that, for example, omits the test cases, which can be useful for presentations.	简单的视图用于演示
+menu_probe_memory	Memory	存储器
+menu_probe_memory_tt	Shows the content of memory components.	显示存储器内容
+menu_programDiode	Program diode	编程二极管(熔丝)
+menu_redo	Redo	重做
+menu_redo_tt	Apply last reverted modification again.	再次应用上一次还原的修改
+menu_removePinNumbers	Remove Pin Numbers	移除管脚编号
+menu_removePinNumbers_tt	Remove all pin numbers in the circuit	移除电路中所有管脚编号
+menu_removePrefix	Remove IO-Prefix	移除输入输出信号前缀
+menu_removePrefix_tt	The first character from the inputs and outputs labels are removed.
+        Is used to simplify the doubling of circuits within a 74xx circuit.	移除输入输出信号标签的第一个字符
+menu_restoreAllFuses	Reset all diodes and FGFETs	重置二级管和浮动栅场效应晶体管状态
+menu_restoreAllFuses_tt	Resets all diodes (fuses) and FGFETs to the "not programed" state. The
+        current fuse configuration is lost!
+    	将所有二极管(熔丝)和浮动栅场效应晶体管设为 "非编程" 状态，实际的配置将会丢失。
+menu_rotate	Rotate	旋转
+menu_run	Start of Simulation	启动仿真
+menu_runAllTests	Run all Tests	运行所有测试(当前目录)
+menu_runAllTests_tt	Executes all tests in the current folder.	对当前目录下的所有电路进行测试
+menu_runTests	Run Tests	运行测试用例(当前电路)
+menu_runTests_tt	Runs all test cases in the circuit	运行当前电路中的所有测试用例
+menu_runToBreakMicro	Run To Break in Single Gate Mode	运行至中断
+menu_runToBreakMicro_tt	Executes all single gate steps until a rising edge is detected on a break component.
+        If there is no break component, the remaining single gate steps are executed.	执行所有的单门步骤直至中断组件检测到上升沿。
+    如果没有中断组件，则执行剩余所有单门步骤。
+menu_run_tt	Starts the simulation of the circuit.	启动仿真电路
+menu_save	Save	保存
+menu_saveAs	Save As	另存为
+menu_saveData	Save Data	保存数据
+menu_saveData_tt	Save data as CSV file	保存数据为 CSV 文件
+menu_scale	Set Scaling	缩放设置
+menu_showDataAsGraph	Show graph	显示图
+menu_showDataAsGraph_tt	Show the data as a Graph.	以图方式显示数据
+menu_showDataAsTable	Show table	显示表格
+menu_showDataAsTable_tt	Shows values as a table.	以表格方式显示值数据
+menu_showDataGraph	Show measurement graph	显示测量图
+menu_showDataGraph_tt	Shows a graph with the measured values in a separate window.	在新窗口中显示测量图
+menu_showDataTable	Show measurement value table	显示测量值表格
+menu_showDataTable_tt	Show table with the measured values in a separate window.	在新窗口中显示带有测量值的表格
+menu_sim	Simulation	仿真
+menu_special	Special 74xx Functions	针对 74xx 电路的功能
+menu_speedTest	Speed Test	电路速度测试
+menu_speedTest_tt	Performs a speed test by calculating the max. clock frequency.	通过计算最大时钟频率进行运算速度测试
+menu_stats	Circuit Statistics	电路统计
+menu_stats_tt	Shows a list of used components.	显示所有已使用组件的列表
+menu_step	Gate Step	单门步进
+menu_step_tt	Calculates a single gate step	运行单个门
+menu_synthesise	Synthesis	综合
+menu_synthesise_tt	Generates the minimal bool expressions described by a truth table.	为真值表生成最简布尔表达式
+menu_table_JK	Create J/K Expressions	创建 J/K 表达式
+menu_table_N_variables	{0} variables	{0} 变量
+menu_table_columnsAdd	Add Output Column	添加输出列
+menu_table_columnsAddVariable	Add Input Variable	添加输入变量
+menu_table_columnsAddVariable_tt	Adds a new input variable to the table.	在表中添加新的输入变量
+menu_table_columnsAdd_tt	Adds a new result column to the table.	在表中添加新的结果列
+menu_table_create	Create	创建
+menu_table_createCUPL_tt	Creates a CUPL source file containing the define circuit.	根据电路创建 CUPL 源文件
+menu_table_createCircuit	Circuit	电路
+menu_table_createCircuitJK	Circuit with JK flip-flops	基于 JK 触发器的电路
+menu_table_createCircuitJK_tt	Creates a circuit which reproduces the truth table. Uses JK flip-flops.	使用 JK 触发器电路表示真值表
+menu_table_createCircuitLUT	Circuit with LUTs	基于查找表的电路
+menu_table_createCircuitLUT_tt	Creates a circuit which reproduces the truth table. Uses lookup tables to create the expressions.	使用查找表电路表示真值表
+menu_table_createCircuitMore	Circuit Variants	其它电路
+menu_table_createCircuit_tt	Creates a circuit which reproduces the truth table.	根据真值表创建对应电路
+menu_table_createFunctionFixture	Export Test Case	导出测试用例
+menu_table_createFunctionFixture_isSequential	The test case is only functional if the circuit is
+        purely combinatorial!
+    	测试用例仅在电路为纯组合电路时可用
+menu_table_createFunctionFixture_tt	Creates a test case description that can be used in a test
+        case.
+    	创建用于测试用例的描述
+menu_table_createNAnd	Circuit with NAnd gates	基于与非门的电路
+menu_table_createNAndTwo	Circuit with NAnd gates with two inputs	基于2输入与非门的电路
+menu_table_createNAndTwo_tt	Use only NAnd gates with two inputs.	仅使用2输入与非门创建电路
+menu_table_createNAnd_tt	Creates a circuit which reproduces the truth table only with NAnd gates.	仅使用与非门电路表示真值表
+menu_table_createNOr	Circuit with NOr gates	基于或非门的电路
+menu_table_createNOrTwo	Circuit with NOr gates with two inputs	基于2输入或非门的电路
+menu_table_createNOrTwo_tt	Use only NOr gates with two inputs.	仅使用2输入或非门创建电路
+menu_table_createNOr_tt	Creates a circuit which reproduces the truth table only with NOr gates.	仅使用或非门电路表示真值表
+menu_table_createTT2_tt	Creates a file containing the circuit similar to the Berkeley Logic Interchange Format (BLIF).
+        After that the Atmel fitter is started to create the JEDEC file. 	根据电路创建 BLIF 文件，然后启动 Atmel fitte 创建 JEDEC 文件。
+menu_table_create_hardware	Device	器件
+menu_table_create_jedec_tt	Creates a JEDEC file for the device	为器件创建 JEDEC 文件
+menu_table_exportCSV	CSV	CSV
+menu_table_exportCSVCondensed	CSV, prime implicants	紧凑 CSV
+menu_table_exportCSVCondensed_tt	A CSV file containing only the prime implicants.	只包含关键数据的 CSV 文件
+menu_table_exportCSV_tt	A CSV file containing the complete truth table.	包含完整真值表的 CSV 文件
+menu_table_exportHex	HEX	十六进制
+menu_table_exportHex_tt	You can load the HEX file to a ROM or a LUT.	可用将十六进制文件载入 ROM 或查找表
+menu_table_exportTableLaTeX	Export LaTeX	导出 LaTeX
+menu_table_exportTablePlainText	Export Plain Text	导出纯文本
+menu_table_invert	Invert all bits	翻转所有位
+menu_table_invert_tt	A "1" becomes a "0" and vice versa. Don't cares remain unchanged.	将 "1" 变为 "0"，"0" 变为 "1"，Don't cares保持不变。
+menu_table_maxInputs_N	Use gates with at most {0} inputs	最多允许 {0} 个输入
+menu_table_new	New	新建
+menu_table_new_combinatorial	Combinatorial	组合电路
+menu_table_new_sequential	Sequential	时序电路
+menu_table_new_sequential_bidir	Sequential bidirectional	双向时序电路
+menu_table_reorder_inputs	Reorder/Delete Input Variables	重新排序或删除输入变量
+menu_table_reorder_outputs	Reorder/Delete Output Columns	重新排序或删除输出列
+menu_table_setAllTo0	Set all to 0	将值全部设为 0
+menu_table_setAllTo0_tt	Set all values to zero.	将值全部设为 0
+menu_table_setAllTo1	Set all to 1	将值全部设为 1
+menu_table_setAllTo1_tt	Set all values to one.	将值全部设为 1
+menu_table_setAllToX	Set all to X	将值全部设为 X
+menu_table_setAllToX_tt	Set all values to "don't care".	将值全部设为 "don't care"
+menu_table_setXTo0	Set X to 0	将 X 设为 0
+menu_table_setXTo0_tt	Sets the Don't Cares to 0.	将 Don't Cares 设为 0
+menu_table_setXTo1	Set X to 1	将 X 设为 1
+menu_table_setXTo1_tt	Sets the Don't Cares to 1.	将 Don't Cares 设为 1
+menu_table_showAllSolutions	Show results dialog	显示结果对话框
+menu_table_showAllSolutions_tt	Shows the results dialog again if it was closed manually.	如果结果对话框被手动关闭，则重新显示。
+menu_terminalDelete	Delete	删除
+menu_terminalDelete_tt	Delete the terminals content.	删除终端内容
+menu_treeSelect	Component Tree View	组件树视图
+menu_treeSelect_tt	Shows a tree view of available components at the left side.	在左侧以树视图显示可用组件
+menu_tutorial	Start Tutorial	使用指南
+menu_tutorial_tt	Starts the beginner tutorial.	打开新手使用指南
+menu_undo	Undo	撤销
+menu_undo_tt	Revert last modification	还原上次修改
+menu_update	Update	更新
+menu_update_tt	Updates the components menu.	更新组件菜单。
+menu_view	View	视图
+menu_viewHelp	Help Dialog	帮助对话框
+menu_viewHelp_tt	Shows the help dialog describing the current circuit.	显示描述当前电路的帮助对话框
+menu_window	Windows	窗口
+menu_zoomIn	Zoom In	放大
+menu_zoomOut	Zoom Out	缩小
+message	<h1>Digital</h1>
+        <p>A simple simulator for digital circuits.</p>
+        <p>Written by H. Neemann in 2016-2023.</p>
+        <p>The icons are taken from the <a href="http://tango.freedesktop.org">Tango Desktop Project</a>.</p>
+        <p>Visit the project at <a href="https://github.com/hneemann/[[name]]">GitHub</a>.
+        At GitHub you can also <a href="https://github.com/hneemann/[[name]]/releases/latest">download</a>
+        the latest release.</p>
+        <p>There you also can file an <a href="https://github.com/hneemann/[[name]]/issues/new?body=version:%20[[version]]&labels=bug">issue</a>
+        or suggest
+        an <a href="https://github.com/hneemann/[[name]]/issues/new?labels=enhancement">enhancement</a>.</p>
+    	<h1>Digital</h1>
+      <p>一个简单的数字电路仿真器</p>
+      <p>作者： H. Neemann  2016-2023</p>
+      <p>所用图标来自 <a href="http://tango.freedesktop.org">Tango Desktop Project</a></p>
+      <p>在 <a href="https://github.com/hneemann/[[name]]">GitHub</a> 查看该项目，并<a href="https://github.com/hneemann/[[name]]/releases/latest">下载</a>最新的发行版</p>
+      <p>可以在这里提交<a href="https://github.com/hneemann/[[name]]/issues/new?body=version:%20[[version]]&labels=bug">问题</a>或<a href="https://github.com/hneemann/[[name]]/issues/new?labels=enhancement">建议</a></p>
+mod_circuitAttrModified	Modified circuit attributes.	修改电路属性
+mod_deletedElement_N	Component ''{0}'' deleted.	删除组件 ''{0}''
+mod_deletedSelection	Selection deleted.	删除选中
+mod_groupEdit	Modified attributes of selected components.	修改所选组件属性
+mod_insertCopied	Insert from clipboard.	从剪切板插入
+mod_insertWire	Inserted wire.	插入导线
+mod_insertedElement_N	Component ''{0}'' inserted.	插入组件 ''{0}''
+mod_insertedWire	Wire inserted.	插入导线
+mod_modifiedByRunningModel	Changes made by the running simulation.	仿真产生的改变
+mod_modifiedMeasurementOrdering	Ordered measurements.	排序测量值
+mod_movedOrRotatedElement_N	Component ''{0}'' moved or rotated.	移动或旋转组件 ''{0}''
+mod_movedSelected	Selection moved.	移动选中组件
+mod_movedWire	Wire moved.	移动导线
+mod_redo_N	Redo: {0}	恢复: {0}
+mod_setAttributesIn_N	Attributes of component ''{0}'' modified.	修改组件 ''{0}'' 属性
+mod_setKey_N0_in_element_N1	Value ''{0}'' in component ''{1}'' modified.	组件 ''{1}'' 中的 ''{0}'' 值被修改
+mod_splitWire	Splits a single wire into two wires.	分割单个导线为两个
+mod_undo_N	Undo: {0}	撤销: {0}
+mod_wireDeleted	Wire deleted.	删除导线
+msg_ATMISPIsStillRunning	ATMISP is still running!
+        When this dialog is closed, ATMISP is terminated!
+        Make sure the flash process is complete before closing this dialog!
+    	ATMISP 在继续运行！当关闭当前对话框，ATMISP 被终止。
+msg_N_nodes	{0} nodes	{0} 结点
+msg_actualCircuit	Current Circuit	实际电路
+msg_affectedComponentsAre_N	Affected are: {0}.	受影响组件： {0}
+msg_analyseErr	Error analysing the circuit	分析电路时遇到错误
+msg_and_N_More	and {0} more.	
+msg_applicationFileNotFound	Executable file "{0}" not found!	未发现可执行文件 "{0}"
+msg_bigEndian	Big-Endian	大端
+msg_checkResult	Check Result:	测试结果：
+msg_circuitIsRequired	To create a hardware description, a circuit must first be created and analyzed.
+        A standalone truth table can not be used to generate a hardware description.	必须先创建和分析电路，不能使用独立的真值表生成硬件描述。
+msg_clipboardContainsNoImportableData	The clipboard contains no importable data!	剪贴板包含不可导入数据！
+msg_codeNotConsistent	Input and output definitions could not be created automatically.
+        Please check the settings!	不能自动创建输入和输出端口，请检测设置！
+msg_color	Color	颜色
+msg_commandEnded_N	The command "{0}" has been completed!	命令 "{0}" 已完成！
+msg_commandStarted_N	Command "{0}" has been started! Processing may take some time!	命令 "{0}" 已启动，处理可能需要些时间！
+msg_couldNotCalculateMaxPathLen	The path length could not be calculated.	未能计算出最长路径
+msg_couldNotCreateStats	Statistics could not be created.	不能创建统计
+msg_create CHNFile	Creation of CHN file.	创建 CHN 文件。
+msg_creatingHelp	Error creating the help!	创建帮助时遇到错误！
+msg_dataNotUpdatedAnymore	Data will not be updated anymore!	数据不会被更新
+msg_dataWillBeLost_n	Do you really want to discard the changes in the "{0}" field?	确定忽略 "{0}" 字段中的修改？
+msg_duplicateLibraryFiles	There are several files with identical file names, which can not be
+        uniquely assigned! Affected are:
+    	存在同名文件：
+msg_enterAnExpression	Enter an expression:	输入表达式：
+msg_enterText	Enter Text!	输入文本！
+msg_errCausedBy	caused by	由于
+msg_errGettingPinNames	Could not determine the names of the pins.	不能确定管脚名称
+msg_errInFile_N	Occurred in file {0}.	发生在文件 {0}。
+msg_errParsingGenerics	Error while parsing generics code.	解析代码时遇到错误
+msg_errorCalculatingStep	Error calculating a step	执行单步时遇到错误
+msg_errorClosingExternalProcess	Could not close external process!	不能关闭外部进程！
+msg_errorCreatingModel	Error creating the circuit	新建电路时遇到错误
+msg_errorCreatingSvgTemplate	Error creating the SVG template.	创建 SVG 模板时遇到错误
+msg_errorCreatingTestCase	Error in the creation of the test case.	创建测试用例时产生错误。
+msg_errorDuringCalculation	Error during simplification	化简电路时遇到错误
+msg_errorDuringHardwareExport	Error during creation of hardware configuration.	创建硬件配置时遇到错误
+msg_errorEditingValue	Error editing a attribute value	编辑属性时遇到错误
+msg_errorImportingModel_N0	Error importing the circuit {0}!	导入电路 {0} 时遇到错误！
+msg_errorImportingSvg	Error while importing the SVG file.	导入 SVG 文件时遇到错误
+msg_errorOpeningDocumentation	Error opening a PDF file!	打开 PDF 文件时遇到错误！
+msg_errorPastingData	Error at pasting data!	粘贴数据时发生错误！
+msg_errorReadingFile	Error reading a file	读取文件时遇到错误
+msg_errorReadingToolchainConfig_N	Error while reading the toolchain configuration {0}	读取工具链配置 {0} 时遇发生错误
+msg_errorSettingModelToTestCase	Error while setting the test case row.	设置测试用例行时出错。
+msg_errorStartCommand_N	Error starting the command {0}	启动命令 {0} 时遇到错误
+msg_errorStartingATMISP	Error while starting ATMISP!
+        Is the correct path to the executable ATMISP.exe specified in the settings?
+    	启动 ATMISP 遇到错误！
+msg_errorUpdatingLibrary	Error updating the component library!!	更新组件库遇到错误！
+msg_errorWritingFile	Error writing a file	写入文件时遇到错误
+msg_errorWritingGif	Error writing to GIF file!	写入 GIF 文件错误！
+msg_expressionHelp	
+        <p>To define an expression you can use all most common notations:</p>
+        <p>
+        And: "&", "&&", "*", "∧"<br/>
+        Or: "|", "||", "+", "∨", "#"<br/>
+        XOr: "^", "⊻"<br/>
+        Not: "!", "~", "¬"
+        </p>
+        <p>As usual AND precedes OR and XOr.</p>
+        <p>Multiple expressions can be separated by "," or ";".
+        If you want to name the expressions you can use the
+        let command: "let U=A+B, let V=A*B".</p>
+    	
+msg_expressionHelpTitle	Expressions	表达式
+msg_fileExists	The file {0} already exists! Do you want to overwrite the file?	文件 {0} 已存在！是否覆盖当前文件？
+msg_fileIsNotUnique	The file name is not unique!
+        All files in the working directory and all subdirectories must have unique file names. This also applies to the
+        library folder. If your work directory has a 7400.dig file, you cannot use this file or the 7400.dig file from
+        the library, because this file name can no longer be uniquely assigned.
+    	文件名不唯一！工作目录和子目录下的所有文件必须具有唯一的文件名。
+msg_fileNotAccessible	The selected file name is not importable from the current project!	文件不可导入！可能存在同名文件？
+msg_fileNotImportedYet	The file has not yet been imported.	文件尚未导入
+msg_fitterResult	Message from the external fitter	来自外部 fitter 的消息
+msg_fixesCreated_N	Fixtures: {0}	修正: {0}
+msg_framesWritten_N	Written frames: {0}	写入帧：{0}
+msg_frequency_N	The maximum frequency is {0} kHz	最大频率为 {0} kHz
+msg_fsmCantCreateTable	Can not create state transition table.	不能创建状态转换表
+msg_fsmHelp	
+<html><head></head>
+<body>
+  <h3>Mouse Operation</h3>
+  <dl>
+    <dt>Create a state:</dt>
+    <dd>Right mouse click on a free area.</dd>
+    <dt>Creating a transition:</dt>
+    <dd>Right mouse button down on the start state and dragging to the destination state.</dd>
+    <dt>Delete a state or a transition:</dt>
+    <dd>Move the mouse over the object and press the [Del] button.</dd>
+    <dt>Moving a state or transition:</dt>
+    <dd>Left mouse button down and dragging.</dd>
+    <dt>Editing a state or a transition:</dt>
+    <dd>Right mouse click on the state or the transition.</dd>
+  </dl>
+  <h3>Layout Help Function</h3>
+  <dl>
+    <dt>No movement:</dt>
+    <dd>The layout help function is disabled.</dd>
+    <dt>Transitions:</dt>
+    <dd>The layout help function moves the transition arrows to avoid overlaps.</dd>
+    <dt>Transitions+States</dt>
+    <dd>The layout help function moves both states and transitions to help create a well-balanced layout.</dd>
+  </dl>
+  <h3>Interpretation of Transitions</h3>
+  To simplify the generation of a deterministic automata, unconditional transitions are treated in a special way:
+  an unconditional transition is only executed if no other transition satisfies the transition condition.
+  So there can be an unconditional transition and conditional transitions that start in the same state.
+  An unconditional transition thus determines to which state the state machine is shifted if no other transition
+  condition is met.
+  If there is no unconditional transition from a state, the state machine will stay in this state if no other
+  transition condition is met.
+</body></html>	
+msg_fsmHelpTitle	Help FSM Editor	有限状态就编辑器帮助
+msg_fsmNewState	New State	新状态
+msg_fsmState	State	状态
+msg_fsmTransition	Transition	转换
+msg_fsm_errorLoadingFile	Error loading a file!	载入文件遇到错误！
+msg_fsm_errorStoringFile	Error storing a file!	存储文件遇到错误！
+msg_fsm_optimizer	FSM-Optimizer	FSM 优化器
+msg_fsm_optimizer_best	Best so far:	目前最优：
+msg_fsm_optimizer_initial	Initial complexity:	初始复杂度：
+msg_gifExport	GIF Export	导出 GIF
+msg_graphHelp	
+        <html><body>
+        <h3>What can be seen in the graph?</h3>
+        Unlike a real logic analyzer, the X-axis of the measurement graph does not show the time.
+        Instead a counter is displayed which counts the changes of state in the circuit.
+        Whenever there is a change in the circuit, the counter is incremented and the new state is displayed.<br/>
+        You can also think of it as a classic logic analyzer, which does not save any data for optimization
+        if nothing has changed in the circuit.
+        However, this also means that it is not possible to read from the graph whether a lot or little time has
+        passed between two changes in the circuit.<br/>
+        This behavior is caused by the nature of the simulation: The simulation of the circuit does not know the
+        concept of time. A change is made to the circuit, and the change in the circuit state is calculated, until
+        the circuit has stabilized again. Then the next change is made, the effect of which is also is calculated
+        and so on. These changes are counted and the counter value is displayed on the X-axis of the graph.<br/>
+        Among other things, this also means that a circuit cannot be overclocked, since the effects of the falling
+		edge of the clock are not calculated until the circuit has stabilized after the previous rising edge.
+        </body></html>
+    	<html><body>
+        <h3>在图中可以看到什么？</h3>
+        与真正的逻辑分析仪不同，测量图的 X 轴不显示时间。而是显示一个计数器，用于计算电路中状态的变化。每当电路发生变化时，计数器就会递增并显示新状态。<br/>您也可以将其视为经典的逻辑分析仪，如果电路中没有任何变化，它不会保存任何数据进行电路优化。但是，这也意味着无法从图中读取电路中两次更改之间经过的时间是长还是短。<br/> 这种行为是由模拟的性质引起的：电路的模拟不知道时间的概念。对电路进行更改，并计算电路状态的变化，直到电路再次稳定。然后进行下一个更改，其效果也是计算等等。对这些变化进行计数，并将计数器值显示在图表的 X 轴上。<br/> 此外，这也意味着电路不能超频，因为直到电路在前一个上升沿后稳定后才计算时钟下降沿的影响。
+        </body></html>
+msg_graphHelpTitle	The measurement graph	测量图
+msg_inputsToInvert	Inputs to invert	待翻转输入
+msg_invalidEditorValue	One of the fields contains a invalid value!	包含无效数据字段！
+msg_isLocked	The editing of the circuit is disabled. You can remove the lock at
+        "{0} -> {1} -> {2}".
+        However, copying of components and the configuration of diodes and FGFETs with the [P] key is also possible in
+        the locked mode.
+    	已禁止编辑电路。你可以在 "{0} -> {1} -> {2}" 移除锁定
+msg_keyAsGenericAttribute	Name to use in generic circuits: {0}	通用电路 {0} 中使用的名称
+msg_maxPathLen	The longest path consists of {0} gates.	最长路径包含 {0} 个门电路
+msg_missingShape_N	Shape {0} is missing	形状 {0} 丢失
+msg_modelHasErrors	You can only export a circuit without errors!	仅当电路没有错误时才可导出！
+msg_modifyThisAttribute	Modify this Value	修改当前值
+msg_newRelease_N	
+        <html>
+        <h1>New Version {0} Available</h1>
+        <p>There is a new release of the simulator available.</p>
+        <p>In the <a href="https://github.com/hneemann/[[name]]/releases/latest">release notes</a>
+        you can find the changes and improvements.</p>
+        <p>Here you can <a href="https://github.com/hneemann/[[name]]/releases/latest">download</a> the new release.</p>
+        </html>
+    	<html>
+        <h1>新版本 {0} 可用</h1>
+        <p>发现新的仿真器</p>
+        <p>在这里 <a href="https://github.com/hneemann/[[name]]/releases/latest">发行说明</a>
+        你可以查看有哪些功能变更。</p>
+        <p>也可以直接 <a href="https://github.com/hneemann/[[name]]/releases/latest">下载</a> 最新版本</p>
+        </html>
+msg_noData	no data	没有数据
+msg_noKVMapAvailable	No KV map available!	无有效 KV 图！
+msg_none	none	未设置
+msg_numberingWizard	Numbering Wizard	编号向导
+msg_optimizationInProgress	Equations are being calculated! Please wait a moment!	正在计算，请稍等！
+msg_pinMap_pin_N_is_N	Pin {0}: {1}	管脚 {0}: {1}
+msg_pin_N	Pin {0}	管脚 {0}
+msg_pin_numbering_N	Select pin {0}:	选择管脚 {0}:
+msg_pins	Pin assignment	管脚分配
+msg_remoteUnknownCommand	Command {0} unknown!	未知命令 {0}
+msg_renameNet	Rename Net	重命名网络
+msg_renameNet_N_OLD_NEW	There are {0} more tunnels with the net name ''{1}''.
+        Do you want to rename all {0} to ''{2}''?
+    	还有 {0} 个网络名为 ''{1}'' 的隧道组件，是否重命名所有组件为 ''{2}''？
+msg_restartNeeded	A restart is required for the changes to take effect!	当前更改需要重启生效！
+msg_romDialogHelp	
+        <html>
+        <h3>Motivation</h3>
+        When a circuit containing a ROM component is embedded multiple times, the contents of the ROM
+        is normally used for each instance of that circuit. Under certain circumstances,
+        however, it may be desirable for such a circuit to be embedded multiple times,
+        but different ROM contents are used for each instance.<br/>
+        This problem occurs e.g. if a 74xx ROM is used multiple times but with different
+        memory contents.<br/>
+        <h3>Function</h3>
+        At this location, therefore, contents can be defined for all ROMs in the circuit.
+        When the simulation model is generated, every ROM is initialized with the contents stored
+        directly in the respective ROM. Then it is checked whether an alternative content is
+        defined here. If this is the case, the content defined here is loaded into the corresponding ROM.
+        <h3>Usage</h3>
+        It should be noted that each ROM requires a unique name used to identify the ROM.
+        To do this, use the asterisk ('*') in the label of the ROM. The asterisk is then replaced by the complete
+        path constructed from the names of the embedded circuits.
+        If a circuit contains only one ROM component, it is sufficient to use only the asterisk as a label for it.
+        All embedded circuits must be named so that a unique name can be formed for each ROM component.
+        </html>
+        
+    	<html>
+        <h3>动机</h3>
+        当包含 ROM 组件的电路被多次嵌入时，ROM 的内容通常用于该电路的每个实例。 然而，在某些情况下，可能需要多次嵌入这样的电路，但每个实例使用不同的 ROM 内容。<br/>
+        例如，多次使用 74xx ROM 但存储器内容不同<br/>
+        <h3>功能</h3>
+        通过该处，可以为电路中的所有 ROM 定义内容。 生成仿真模型时，每个 ROM 都会使用直接存储在相应 ROM 中的内容进行初始化。 然后检查此处是否定义了替代内容。 如果是，则将此处定义的内容加载到相应的 ROM 中。
+        <h3>使用</h3>
+        需要注意的是，每个 ROM 都需要一个唯一的名称来标识 ROM。 为此，请在 ROM 的标签中使用星号 ('*')。 然后，星号被替换为由嵌入式电路的名称构成的完整路径。 如果电路仅包含一个 ROM 组件，则仅使用星号作为其标签就足够了。 所有嵌入式电路都必须命名，以便为每个 ROM 组件形成一个唯一的名称。
+        </html>
+msg_runningTestError	Error running the tests:	运行测试时遇到错误：
+msg_search	search	搜索
+msg_selectAnEmptyFolder	Select an empty folder!	请选择空文件夹！
+msg_signal_N	Signal {0}	信号 {0}
+msg_speedTestError	Error during speed test!	测试运行速度遇到错误！
+msg_startExternalFitter	Execution of external fitter	执行外部 fitter
+msg_supportsHDL	Exportable to VHDL/Verilog.	可以导出为 VHDL/Verilog。
+msg_tableHasManyRowsConfirm	The table is very large, the export may take a while.
+        Start export anyway?	当前表非常大，导出需要些时间。确认导出？
+msg_testExp_N0_found_N1	E: {0} / F: {1}	
+msg_testFile	File Tested	测试文件
+msg_testPassed_N	{0} test rows passed	{0} 测试行通过
+msg_testResult	Test result	测试结果
+msg_testVectorHelp	<html>
+    <head><style>pre { background-color: #E0E0E0;}</style></head>
+    <body>
+<h3>General</h3>
+<p>The first line has to contain the names of inputs and outputs.
+The following lines contain the expected values.
+A 'X' represents a don't care, and a 'Z' represents a high Z value.
+If a 'C' is used, at first all other values are set, after that a clock cycle is performed and then the
+values are compared. So it's easier to test sequential logic.
+A line which starts with a number sign ('#') is a comment.</p>
+
+<p>So a test for a 2-bit counter could look like this:</p>
+
+<pre>
+C Q1 Q0
+0 0  0
+C 0  1
+C 1  0
+C 1  1
+C 0  0
+</pre>
+
+<p>The tests are executed by Run->Run Tests.</p>
+<p>
+To make it easier to create a lot of test vectors there is the 'repeat([n])' statement:
+If a line begins with 'repeat([n])', [n] test lines are generated. The
+variable 'n' can be used to generate the test data. With 'repeat(16)',
+16 lines are created, where n goes from 0 to 15. If there are multiple bit inputs,
+and these are to be set together to a binary value, this can be done with the
+'bits([bits], [value])' statement. This is used to create [bits] bits of the value [value].</p>
+
+<p>The following is an example that tests a 4-bit adder:</p>
+
+<pre>
+           C_i-1  A_3 A_2 A_1 A_0  B_3 B_2 B_1 B_0  C_i S_3 S_2 S_1 S_0
+repeat(256)  0    bits(4,n>>4)     bits(4,n)        bits(5,(n>>4)+(n&15))
+repeat(256)  1    bits(4,n>>4)     bits(4,n)        bits(5,(n>>4)+(n&15)+1)
+</pre>
+
+<p>The input signals are the carry-in (C_i-1) and the eight input bits A_3-A_0 and B_3-B_0.
+The 4 input bits are generated with the 'bits' instruction. The result (C_i, S_3-S_0) is also generated
+by a 'bits' instruction.
+This happens once with C_i-1 = 0 and in the next line with C_i-1 = 1.
+In this way, 512 test rows are generated which cover all possible input configurations.</p>
+<p>If multiple rows are to be repeated, or if nested loops are required, the loop
+statement can be used. The above example could also be implemented as follows:</p>
+
+<pre>
+           C_i-1  A_3 A_2 A_1 A_0  B_3 B_2 B_1 B_0  C_i S_3 S_2 S_1 S_0
+loop(a,16)
+  loop(b,16)
+             0    bits(4,a)        bits(4,b)        bits(5,a+b)
+             1    bits(4,a)        bits(4,b)        bits(5,a+b+1)
+  end loop
+end loop
+</pre>
+
+<p>Under certain circumstances it may be necessary to be able to react to the initial
+state of the circuit. Therefore the signals provided in the circuit can be used within
+the test case. For example, if a counter that starts in an undefined state is to be
+tested, it can be clocked to a defined state:</p>
+
+<pre>C Q_3 Q_2 Q_1 Q_0
+
+# clock counter to 1111
+while(!(Q_3 & Q_2 & Q_1 & Q_0))
+C x x x x
+end while
+
+# start the test execution
+repeat(16) C bits(4,n)
+</pre>
+
+<p>It may be helpful to generate random numbers in test cases.
+These can be created with the function 'random([n])'. The generated number is greater
+than or equal to zero and less than [n]. Considering a 16-bit multiplier as an example,
+a full test can not be performed since it would have 2^32 input combinations.
+A regression test that multiplies 100000 random numbers might look like this:</p>
+
+<pre>
+   A    B      Y
+loop(i,100000)
+  let a = random(1&lt;&lt;16);
+  let b = random(1&lt;&lt;16);
+  (a)  (b)   (a*b)
+end loop
+</pre>
+
+<p>An input that allows high impedance as a value can also be used as a test output.
+In this case, the signal name can be used with a trailing "_out" to read back and check the current value.
+For this, the corresponding input must be set to high impedance ('Z').</p>
+
+<pre>OE CLK D D_out
+0   0  0 0
+0   C  1 1
+1   0  z 1
+0   C  0 0
+1   0  z 0
+</pre>
+
+<p>The circuit for this test has only one input 'D', but which can be high impedance state.
+Therefore, the signal 'D_out' is also available to check the value in this case.</p>
+
+<p>In special cases, it may be desirable to use the signals, which are provided by
+the circuit, to derive a new signal, which is then tested. An example could be a bus
+signal with several bits, where only a single bit should be tested, whereby the remaining
+bits have no influence on the test. In this case, a new signal can be generated in the
+test itself, which contains this one bit so that tests can be defined for this bit.</p>
+<p>This is done with the 'declare' statement:</p>
+<pre>A B Bit
+
+declare Bit = (Bus>>3)&1;
+
+0 0  0
+0 1  0
+1 0  1
+1 1  0
+</pre>
+<p>In this example, the 3rd bit is isolated from the 'Bus' signal and made available as
+the 'Bit' signal for the test. The circuit itself contains no output 'Bit'.</p>
+<h3>Functions</h3>
+<p>Available functions are:
+<dl>
+<dt>signExt([bits],[value])</dt>
+<dd>Extends the value [value] while preserving the sign to [bits] bits.</dd>
+<dt>random([max])</dt>
+<dd>Returns an integer random number. The maximum value is specified with [max].</dd>
+<dt>ite([cond],[then],[else])</dt>
+<dd>If the condition [cond] is true, the value [then] is returned, otherwise the value [else].</dd>
+</dl>
+</p>
+
+<h3>Processors</h3>
+<p>If processors are to be tested, an initialization of the processor is usually required.
+It is possible to perform this initialization within the test case.
+In this way, several tests can be located in one circuit and each test can use its own initialization.
+There are three instructions to perform this initialization:</p>
+<ul>
+<li>The 'program' statement can be used to overwrite the program memory of the processor.
+The instruction <pre>program(0x8000,0x2d11,0x8000,0x2f21)</pre> writes four words to the beginning
+of the program memory. All other words are set to zero.</li>.
+<li>The 'memory' instruction can be used to write to a RAM component:
+<pre>memory mem(3)=7;</pre>
+This example writes 7 to the memory with the label 'mem' at address 3.</li>
+<li> A labeled register can be overwritten with the 'init' statement.
+<pre>init R0=22;</pre>
+This instruction overwrites the register with the label 'R0' with the value 22.</li>
+</ul>
+<p>It should be noted that all used initializations are only applied once before the
+test execution. It does not matter in which line in the test case these statements are located.
+However, they must not be used above the header line listing the signal names.</p>.
+</body></html>	
+msg_testVectorHelpTitle	Test vectors	测试向量
+msg_test_N_Failed	{0} failed	{0} 失败
+msg_test_N_Passed	{0} passed	{0} 通过
+msg_test_missingLines	(Too many entries!)	太多内容！
+msg_test_missingLines_tt	All test cases are executed, but not all results are shown.
+        The evaluation of the test result is nevertheless correct!	所有测试用例已执行，但没有显示所有结果。然而，对测试结果的评估是正确的！
+msg_thereAreMissingPinNumbers	No pin numbers assigned to the pins {0}!
+        Free pins are automatically assigned. The circuit can therefore not be used on real hardware in most cases!	管脚 {0} 未指定管脚编号！
+msg_truthTable	Truth Table	真值表
+msg_truthTableCSV	Comma Separated Values, CSV	逗号分割的值
+msg_warning	Warning	警告
+ok	OK	确定
+revision	Revision	修订版本
+rot_0	0°	0°
+rot_180	180°	180°
+rot_270	270°	270°
+rot_90	90°	90°
+settings	The following describes the available settings of the simulator.	以下内容为可用的仿真器设置
+stat_addrBits	Addr. Bits	地址位
+stat_bits	Bits	位
+stat_clocks	Break after {0} half cycles at break point ''{1}''.	{0} 个半周期后终止于断点 ''{1}''
+stat_inputs	Inputs	输入
+stat_number	Number	数量
+stat_part	Component	组件
+tableOfContent	Table of Contents	目录
+tt_deleteItem	Deletes the selected item	删除选中内容
+tt_moveItemDown	Move the item down	下移该项
+tt_moveItemUp	Move the item up	上移该项
+tutorial	Tutorial	使用指南
+tutorial1	In the following a short tutorial leads you to the first, simple circuit:
+
+        First, insert an input into the circuit. You will find the input in the menu Components▸IO.
+    	在接下来的指南中，我们将完成第一个简单的电路：
+      首先，在电路中添加一个输入组件，我们可以通过 组件▸输入输出 菜单找到该组件。
+tutorial10	
+        For completeness, the inputs and outputs should be labeled.
+
+        Right-click on an input to open a dialog. On macOS control-click is used.
+        Here the input can be given a name.	继续完成，需要给输入和输出添加标签。
+      在输入组件上右击打开对话框，在 MacOS 上使用 control+单击，这时可以给输入组件命名。
+tutorial11	
+        Label all inputs and outputs.
+    	为所有输入和输出添加标签
+tutorial2	Now add a second input to the circuit. You can also click on the input
+        in the toolbar.
+
+        It is best to place the second input slightly below the first input.
+        You can move the circuit by holding down the right mouse button.
+        By clicking on components you can move them.	现在向电路中添加第二个输入组件。
+      最好将第二个输入组件放置在第一个组件的下面。我们可以通过按住鼠标右键来移动电路，单击组件来移动相应组件。
+tutorial3	Next, an "Exclusive Or" gate is to be inserted.
+        You can find this gate in the menu Components▸Logic.
+        Place this component with some distance to the right of the inputs.	接下来，添加一个异或门。可以通过 组件▸逻辑 菜单找到该组件。将该组件放置到输入组件的右侧，保持适当距离。
+tutorial4	The last component to be inserted is an output.
+        Place it with some distance to the right of the "Exclusive Or" gate.
+    	最后要添加的组件为输出组件。
+      将其放置在异或门的右侧，保持适当距离。
+tutorial5	In order to complete the circuit, connecting wires must be drawn.
+
+        Click on the red dot at the first input and connect it to an input of the "Exclusive Or" gate,
+        by clicking on a blue dot of the "Exclusive Or" gate afterwards.
+        Do NOT drag with mouse button down!
+    	为完成电路，必须绘制连接导线。
+      点击第一个输入组件的红色点，然后点击异或门的一个蓝色点来连接到异或门的输入。
+tutorial6	Connect the red dot of the second input to the second blue dot of the
+        "Exclusive Or" gate and the red dot of the "Exclusive Or" gate to the blue dot of the output.
+
+        While drawing, you can pin the wire by clicking somewhere on the canvas.
+        Right-click cancels the drawing of the wire (control-click on macOS).
+    	连接第二个输入组件的红色点到异或门的第二个蓝色点，连接异或门的红色点到输出组件的蓝色点。
+      当绘制导线时，单击可以固定导线，右击取消绘制。
+tutorial7	Your first circuit is now functional.
+        To start the simulation, you can click on the Play button in the toolbar.
+        If you move the mouse over the toolbar, tool tips are shown.
+    	你的第一个电路此时已可正常工作。
+      要仿真电路，点击工具栏中的 “启动仿真” 按钮，如果移动鼠标到工具栏，相应的提示会显示。
+tutorial8	
+        The simulation is now active. Switch the inputs by clicking on them.
+    	此时仿真已开启，单击输入组件可以切换输入值。
+tutorial9	
+        To stop the simulation, click on the Stop button in the toolbar.
+    	点击工具栏中 “停止仿真” 按钮来定制仿真。
+tutorialNotNeeded	
+        Skip Tutorial
+    	跳过使用指南
+tutorialUniqueIdents	
+        Inputs and outputs should always be uniquely named.
+    	输入和输出名称必须唯一
+win_allSolutions	All possible solutions	所有可能方案
+win_confirmExit	Confirm Exit!	确认退出
+win_data	Data	数据
+win_itempicker_title	Select	选择
+win_karnaughMap	Karnaugh Map	卡诺图
+win_measures	Measurements	测量
+win_measures_fullstep	Measurements full clock step	全时钟测量
+win_measures_microstep	Measurements single gate step	单门测量
+win_romDialog	Included ROMs	包含 ROM
+win_romDialogHelpTitle	Central ROM Content	居中 ROM 内容
+win_saveChanges	Save Changes?	保存变更？
+win_stateChanged	State Changed!	内容已更改
+win_table	Table	表
+win_table_exportDialog	Export	导出
+win_testdata_N	Test data {0}	测试数据 {0}
+win_valueInputTitle_N	Input {0}	输入 {0}

@@ -1,0 +1,19 @@
+# The GNU-host Rust toolchain ships rust-lld and self-contained MinGW import
+# libraries. Using rust-lld avoids relying on an external MinGW installation
+# (the TDM-GCC on this machine lacks libgcc_eh.a).
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+
+# Use the rsproxy.cn mirror for fetching crates (much faster from this network).
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+# gpui_renderer_d3d11 compiles its HLSL shaders with Microsoft's fxc.exe at
+# build time. This machine has no Visual Studio / Windows SDK installed, so a
+# copy of fxc.exe (taken from the Microsoft.Windows.SDK.CPP NuGet package,
+# https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP) lives in .tools/.
+[env]
+GPUI_FXC_PATH = { value = ".tools/fxc/fxc.exe", relative = true }
