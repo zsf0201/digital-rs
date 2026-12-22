@@ -585,6 +585,33 @@ impl Model {
         }
     }
 
+    /// Recomputes every bus from its current driver signal values. Used by
+    /// the builder to establish consistent initial values before `init()`.
+    pub fn resync_buses(&mut self) {
+        for bus_id in 0..self.buses.len() {
+            self.recompute_bus(bus_id);
+        }
+    }
+
+    /// Runs dynamic net nodes (switch network / stable-check nodes) once in
+    /// deterministic order to establish their initial outputs before `init()`.
+    pub fn resync_dynamic_nets(&mut self) {
+        let ids = self.stable_nodes.clone();
+        for id in ids {
+            let Some(mut node) = self.nodes[id].take() else {
+                continue;
+            };
+            let _ = node.read(&self.signals);
+            let mut ctx = WriteCtx {
+                step: 0,
+                changed: Vec::new(),
+                retrigger: false,
+            };
+            let _ = node.write(&mut self.signals, &mut ctx);
+            self.nodes[id] = Some(node);
+        }
+    }
+
     /// Cheap bit-count and state accessors.
     pub fn signal(&self, id: SignalId) -> &Signal {
         &self.signals[id]

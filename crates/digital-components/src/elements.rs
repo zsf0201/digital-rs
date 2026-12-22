@@ -531,6 +531,29 @@ impl Node for CounterNode {
     }
 }
 
+/// Terminal output is only consumed by the GUI/console; simulation-wise it
+/// simply observes clock and enable (Java Terminal has no outputs).
+struct TerminalNode {
+    clk: SignalId,
+    en: SignalId,
+    last_clock: bool,
+}
+
+impl Node for TerminalNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        if !self.last_clock && clock {
+            let _ = signals[self.en].get_bool();
+        }
+        self.last_clock = clock;
+        Ok(())
+    }
+
+    fn write(&mut self, _signals: &mut [Signal], _ctx: &mut WriteCtx) -> CoreResult<()> {
+        Ok(())
+    }
+}
+
 struct PowerSupplyNode {
     vcc: SignalId,
     gnd: SignalId,
@@ -647,6 +670,49 @@ impl Node for EepromNode {
     fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
         if self.cs_val && self.oe_val && !self.we_val {
             let word = self.memory.get(self.read_addr).copied().unwrap_or(0);
+            ctx.set(signals, self.out, word)
+        } else {
+            ctx.set_high_z(signals, self.out)
+        }
+    }
+}
+
+struct RamSinglePortSelNode {
+    addr: SignalId,
+    cs: SignalId,
+    we: SignalId,
+    oe: SignalId,
+    data_in: SignalId,
+    out: SignalId,
+    memory: Vec<u64>,
+    mem_addr: usize,
+    cs_val: bool,
+    oe_val: bool,
+    we_val: bool,
+}
+
+impl Node for RamSinglePortSelNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let cs = signals[self.cs].get_bool();
+        self.cs_val = cs;
+        if cs {
+            self.mem_addr = signals[self.addr].get_value() as usize;
+            self.oe_val = signals[self.oe].get_bool();
+            self.we_val = signals[self.we].get_bool();
+            if self.we_val {
+                let data = signals[self.data_in].get_value();
+                if self.mem_addr >= self.memory.len() {
+                    self.memory.resize(self.mem_addr + 1, 0);
+                }
+                self.memory[self.mem_addr] = data;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.cs_val && self.oe_val && !self.we_val {
+            let word = self.memory.get(self.mem_addr).copied().unwrap_or(0);
             ctx.set(signals, self.out, word)
         } else {
             ctx.set_high_z(signals, self.out)
@@ -994,13 +1060,16 @@ pub fn instantiate(
             let s = &mut model.signals[out];
             s.value = 0;
             s.high_z = 0;
+            s.is_constant = true;
             Ok(())
         }
         "VDD" => {
             let out = outputs[0];
+            let bits = a.bits();
             let s = &mut model.signals[out];
-            s.value = 1;
+            s.value = mask(bits);
             s.high_z = 0;
+            s.is_constant = true;
             Ok(())
         }
         "PullUp" | "PullDown" => {
@@ -1383,6 +1452,17 @@ pub fn instantiate(
             model.add_node(&inputs[0..1], Box::new(node));
             Ok(())
         }
+        "Terminal" => {
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let node = TerminalNode {
+                clk: inputs[1],
+                en: inputs[2],
+                last_clock: false,
+            };
+            model.add_node(&inputs[1..3], Box::new(node));
+            Ok(())
+        }
         "PowerSupply" => {
             check_bits(&model.signals[inputs[0]], 1)?;
             check_bits(&model.signals[inputs[1]], 1)?;
@@ -1424,6 +1504,35 @@ pub fn instantiate(
                 ld: false,
             };
             model.add_node(&[inputs[0], inputs[3], inputs[4]], Box::new(node));
+            Ok(())
+        }
+        "RAMSinglePortSel" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], bits)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = RamSinglePortSelNode {
+                addr: inputs[0],
+                cs: inputs[1],
+                we: inputs[2],
+                oe: inputs[3],
+                data_in: inputs[4],
+                out: outputs[0],
+                memory: Vec::new(),
+                mem_addr: 0,
+                cs_val: false,
+                oe_val: false,
+                we_val: false,
+            };
+            model.add_node(inputs, Box::new(node));
             Ok(())
         }
         "EEPROM" => {

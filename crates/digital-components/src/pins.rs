@@ -193,7 +193,7 @@ fn gate_pins(el: &DigElement) -> Vec<(String, PinDir, (i64, i64))> {
 pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
     let a = &el.attributes;
     match el.element_name.as_str() {
-        "Ground" | "VDD" | "Clock" | "Comparator" | "Decoder" | "JK_FF" | "T_FF" => 1,
+        "Clock" | "Comparator" | "Decoder" | "JK_FF" | "T_FF" => 1,
         "Diode" | "DiodeForward" | "DiodeBackward" => 1,
         "BusSplitter" => {
             if pin_name == "D" {
@@ -510,6 +510,10 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             raw.push(("cathode".into(), PinDir::Both, (0, 0)));
             raw.push(("anode".into(), PinDir::Both, (0, -SIZE)));
         }
+        "Terminal" => {
+            let ins = vec!["D".into(), "C".into(), "en".into()];
+            raw = generic_pins(&ins, &[], false, false, &[], true, a.int_or("Width", 3));
+        }
         "PowerSupply" => {
             let ins = vec!["VDD".into(), "GND".into()];
             raw = generic_pins(&ins, &[], false, false, &[], true, a.int_or("Width", 3));
@@ -525,11 +529,15 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             let outs = vec!["D".into()];
             raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
         }
-        "EEPROM" => {
+        "EEPROM" | "RAMSinglePortSel" => {
             let ins = vec!["A".into(), "CS".into(), "WE".into(), "OE".into()];
             let outs = vec!["D".into()];
             let inv = a.inverter_config();
-            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+            // The data pin D is bidirectional (Java setBidirectional()).
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3)
+                .into_iter()
+                .map(|(n, d, p)| (n, if d == PinDir::Output { PinDir::Both } else { d }, p))
+                .collect();
         }
         "BusSplitter" => {
             let bits = a.int_or("Bits", 1).clamp(0, 64);

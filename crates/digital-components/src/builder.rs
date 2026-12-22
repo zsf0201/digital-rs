@@ -17,7 +17,7 @@ use crate::pins::{
 };
 use crate::switch_net::{SwitchKind, SwitchNetDef, SwitchNetworkNode, SwitchSpec};
 use digital_core::attrs::AttrValue;
-use digital_core::model::{CoreError, Model, Pull, Signal, SignalId};
+use digital_core::model::{CoreError, CoreResult, Model, Node, Pull, Signal, SignalId, WriteCtx};
 use digital_formats::{CircuitData, DigElement, DigFile, Library};
 use std::collections::{HashMap, HashSet};
 
@@ -218,6 +218,44 @@ pub fn create_model_with_library(
     model.oscillation_detection_counter = if osc <= 0 { 1000 } else { osc as u32 };
     build_into(&mut model, circuit, library)?;
     Ok(model)
+}
+
+/// Combinational inverter for an input pin selected by `inverterConfig`
+/// (Java `InverterConfig.invert` wraps the input in a `NodeWithoutDelay`).
+struct InvertNode {
+    src: SignalId,
+    out: SignalId,
+    cached: (u64, u64),
+}
+
+impl Node for InvertNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let s = &signals[self.src];
+        self.cached = (s.value, s.high_z);
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let (v, hz) = self.cached;
+        ctx.set_raw(signals, self.out, !v, hz)
+    }
+}
+
+fn make_inverted_signal(model: &mut Model, src: SignalId) -> SignalId {
+    let bits = model.signals[src].bits;
+    let v = model.signals[src].value;
+    let hz = model.signals[src].high_z;
+    let mut sig = Signal::new("~in", bits);
+    sig.value = (!v) & sig.mask & !hz;
+    sig.high_z = hz & sig.mask;
+    let out = model.add_signal(sig);
+    let node = InvertNode {
+        src,
+        out,
+        cached: (v, hz),
+    };
+    model.add_node(&[src], Box::new(node));
+    out
 }
 
 fn build_into(
@@ -594,10 +632,18 @@ fn build_into(
     }
 
     // ---- element instantiation ----------------------------------------
+    let mut inversions: Vec<(SignalId, SignalId)> = Vec::new();
     for (ii, fe) in fl.elements.iter().enumerate() {
         if is_switch_element(&fe.el.element_name) {
             continue;
         }
+        // Gates apply their input inversion inside GateNode; every other
+        // element gets an explicitly inverted input signal (InverterConfig).
+        let inv_cfg = fe.el.attributes.inverter_config();
+        let gates_handle_inv = matches!(
+            fe.el.element_name.as_str(),
+            "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" | "Not"
+        );
         let mut in_sigs: Vec<SignalId> = Vec::new();
         for (pi, p) in fe.pins.iter().enumerate() {
             if p.dir == PinDir::Input {
@@ -607,7 +653,13 @@ fn build_into(
                         p.name, fe.el.element_name, fe.el.pos.0, fe.el.pos.1
                     ))
                 })?;
-                in_sigs.push(net_info[nid].resolved);
+                let mut sig = net_info[nid].resolved;
+                if !gates_handle_inv && inv_cfg.iter().any(|n| n == &p.name) {
+                    let inv_sig = make_inverted_signal(model, sig);
+                    inversions.push((sig, inv_sig));
+                    sig = inv_sig;
+                }
+                in_sigs.push(sig);
             }
         }
         // bidirectional readers are appended after the regular inputs
@@ -623,12 +675,34 @@ fn build_into(
             }
         }
         let out_sigs: Vec<SignalId> = fe.out_sig.iter().flatten().copied().collect();
-        elements::instantiate(&fe.el, &in_sigs, &out_sigs, model)?;
+        elements::instantiate(&fe.el, &in_sigs, &out_sigs, model).map_err(|e| {
+            CoreError::new(format!(
+                "{} at ({}, {}): {}",
+                fe.el.element_name, fe.el.pos.0, fe.el.pos.1, e.message
+            ))
+        })?;
     }
 
     if !switch_specs.is_empty() {
         let node = SwitchNetworkNode::new(switch_nets, switch_specs);
         node.register(model);
+    }
+
+    // Establish consistent initial signal values before `init()` runs the
+    // noisy micro steps (Java initializes element outputs and buses in the
+    // constructors/interconnect before Model.init()).
+    for _ in 0..8 {
+        model.resync_buses();
+        for &(src, inv) in &inversions {
+            let (v, hz) = {
+                let s = &model.signals[src];
+                (s.value, s.high_z)
+            };
+            let s = &mut model.signals[inv];
+            s.value = (!v) & s.mask & !hz;
+            s.high_z = hz & s.mask;
+        }
+        model.resync_dynamic_nets();
     }
     Ok(())
 }
