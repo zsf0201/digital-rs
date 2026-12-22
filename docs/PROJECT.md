@@ -4,7 +4,7 @@
 > 每完成一个任务（文档、设计、代码、构建、验收），**必须**在 §9「进度日志」加一行，并同步更新受影响的小节与 [`parity/parity-matrix.md`](parity/parity-matrix.md) 的状态列。
 > 目的：即使当前会话额度耗尽、换任何编辑/模型接手，只读本文档 + `parity/` + `design/` 就能无损继续。
 >
-> 最后更新：**2026-12-22** · 当前阶段：**M0 收尾（审计与设计完成，待用户评审；M1 未开始）** · 平台范围：**仅 Windows**（用户 2026-12-22 确认；macOS/Linux 暂缓）· 仓库：`C:\digital-rs`（`main`，无远程）
+> 最后更新：**2026-12-22** · 当前阶段：**M0 收尾（审计、设计与超越清单完成，待用户评审；M1 未开始）** · 平台范围：**仅 Windows**（用户 2026-12-22 确认；macOS/Linux 暂缓）· 仓库：`C:\digital-rs`（`main`，无远程）
 
 ## 目录
 
@@ -38,16 +38,17 @@
 6. 运行 `python scripts/check_docs.py`（表格列数、相对链接、ID 引用），通过后再提交；提交信息用 `docs(progress): …` / `feat(...): …` 等约定式前缀。
 7. **不要删除或改写历史日志行**（除非修正事实并注明原因）；不要改 `feature-audit.md` 的 ID 编号。
 
-**阅读顺序**：本文档 → [`parity/README.md`](parity/README.md) → [`parity/parity-matrix.md`](parity/parity-matrix.md) → 按任务读 `feature-audit.md` 对应域 → 对应专项文档（`shortcuts.md` / `cli.md` / `test-corpus.md` / `components.csv`）→ [`design/design-brief.md`](design/design-brief.md)。
+**阅读顺序**：本文档 → [`parity/README.md`](parity/README.md) → [`parity/parity-matrix.md`](parity/parity-matrix.md) → 按任务读 `feature-audit.md` 对应域 → 对应专项文档（`shortcuts.md` / `cli.md` / `test-corpus.md` / `components.csv`）→ [`design/design-brief.md`](design/design-brief.md) → [`design/surpass.md`](design/surpass.md)（原版缺陷研究与超越清单）。
 
 ## 2. 项目背景与目标
 
 - **原版**：Helmut Neemann 的 **Digital**（Java + Swing 的逻辑电路设计与仿真器，GPL-3.0）。功能极多：原理图编辑与仿真、109 个内置元件、126 个库电路（74xx、EPROM、SRAM 等）、测试向量语言与测试运行器、数据图/示波器、真值表/Quine-McCluskey/卡诺图/电路生成、FSM 编辑器与状态机综合、VHDL/Verilog 导出与协同仿真、GAL/ATF150x PLD 导出、ROM/RAM 导入导出、命令行 `test/svg/stats/run`、7 种语言、丰富的快捷键与对话框。
 - **参考版本**：master `d4f2825`（2026-11-20，只读源码树 `D:\digital-ref\Digital`）为功能依据；v0.31 发行包（`D:\digital-ref\Digital-v0.31\Digital`，`Digital.jar` + `examples/` + `lib/` + `docu/`）为行为 oracle 与示例库。两者对比：v0.31→master 无新增功能类，132 个库 `.dig` 逐字节一致（见 feature-audit §16），因此 v0.31 实跑结果对 master 目标有效。
-- **目标**：用 **Rust** 完整重写为**纯原生 GPUI 0.3 桌面应用**（不使用 WebView、不依赖 JVM/Swing），界面全面重设计为现代桌面工具风格，提供四套主题；**功能对等——用户要求"一个功能不落"**（146 个审计 ID 全覆盖）；**平台范围：仅 Windows**（用户 2026-12-22 决定"先只做 Windows"；macOS/Linux 打包与 CI 暂缓，待用户后续指示再恢复，不算功能缺失）。
+- **目标**：用 **Rust** 完整重写为**纯原生 GPUI 0.3 桌面应用**（不使用 WebView、不依赖 JVM/Swing），界面全面重设计为现代桌面工具风格，提供四套主题；**功能对等——用户要求"一个功能不落"**（146 个审计 ID 全覆盖）；**平台范围：仅 Windows**（用户 2026-12-22 决定"先只做 Windows"；macOS/Linux 打包与 CI 暂缓，待用户后续指示再恢复，不算功能缺失）；**并在此基础上深入研究原版实现缺点，用 Rust/GPUI 换方式做到体验、性能、可靠性上的超越**（用户 2026-12-22 新指示，见 [`design/surpass.md`](design/surpass.md)）。
 - **唯一有意功能性偏差**：原版 Java 元件 jar 扩展机制 → **WASM 插件 ABI**（沙箱化，由 `digital-plugin-host` 承载；`DEVIATION-01`）。除此之外不允许功能缺失。
+- **功能下限，体验上限**：用户 2026-12-22 指示"关于功能上一个不落下的问题，你不用无脑的全部保持一样，你还需要深入研究原版 digital 的一些功能和实现方式有没有缺点，现在用 rust gpui 等能换一种方式能完全超越的"。146 个审计 ID 与 `.dig`/测试向量/CLI 的可观察语义是**对等下限（冻结）**；[`design/surpass.md`](design/surpass.md) 的 SUP-01…SUP-18 是**体验上限**与 M4 附加验收目标；任何改变旧可观察结果的条目须登记为偏差并经用户确认（当前候选 D-01…D-04）。
 - **许可**：GPL-3.0（与原版兼容；保留 NOTICE 与原作者致谢）。
-- **当前阶段**：M0（第 1–2 周）——原版对等审计文档 + 设计系统/视觉稿已完成，**等待用户评审**；评审通过后进入 M1（第 3–6 周）。
+- **当前阶段**：M0（第 1–2 周）——原版对等审计文档 + 设计系统/视觉稿 + 超越清单已完成，**等待用户评审**；评审通过后进入 M1（第 3–6 周）。
 
 ## 3. 需求清单
 
@@ -65,6 +66,7 @@
 | R8 | **Windows 打包与发布**：NSIS 按用户安装包（无需管理员）+ 便携 zip；release 不弹控制台（`windows_subsystem`）；GitHub Actions CI 仅 Windows 任务。~~随后 macOS/Linux 出包~~ → **暂缓**（用户 2026-12-22："先只做 Windows"；PLAT-02/03 暂缓，恢复时按 feature-audit 验收要点补） | PLAT-01/04/05/06/07；`.github/workflows/ci.yml` |
 | R9 | 设计先行：先令牌/视觉稿、后 GPUI 实现；实现中禁止在视图里写裸色值/魔法数 | design brief §3；`scripts/gen_tokens.py --check` |
 | R10 | 文档先行：审计/契约/交接文档齐全、每任务更新 | 本文档 §1；`parity/README.md` |
+| R11 | **超越原版**（用户 2026-12-22 新要求）：针对原版实现缺陷，在性能、可靠性、可观测性、可用性、扩展性上换方式超越；不破坏旧协议（`.dig`/CLI/测试语义/旧快捷键） | `design/surpass.md` SUP-01…SUP-18 与验收目标；M4 同机实测回填；改变旧行为的候选 D-01…D-04 待用户确认 |
 
 ### 3.2 非功能需求（NFR）
 
@@ -82,6 +84,7 @@
 | 24 张视觉稿（4 主题 × 6 屏幕） | 完成并目检 | `docs/design/mockups/shots/`、`design-brief.md` |
 | 对等审计 6 份文档 + 派生数据 | 完成 | `docs/parity/`（见 §13） |
 | 交接/进度总文档（本文） | 完成，持续更新 | `docs/PROJECT.md` |
+| 原版缺陷研究与超越清单（E01–E26、SUP-01…18、D-01…D-04、本机 oracle 基准） | 完成，待评审（D-01…D-04 待确认） | `docs/design/surpass.md` |
 | M1–M4 产品实现（146 ID） | **0 / 146** | 待开始（§12.2） |
 
 ## 4. 硬性约束与边界
@@ -120,6 +123,7 @@
 | 2026-12-22 | 测试向量语言以源码为准并完整成文（含 64 位 mask=0 怪癖、随机种子、`C` 三阶段、X 展开顺序、错误键） | `test-corpus.md` §4 |
 | 2026-12-22 | **用户答复（对应评审消息第 5 问）**：平台范围"**先只做 Windows**"——macOS/Linux 打包、签名/公证与 CI 任务暂缓（原 Q7 关闭；PLAT-02/03 暂缓，非偏差）；CI 仅保留 `windows-latest`；核心/格式层仍保持跨平台边界 | 更新 `PROJECT.md` §2/§3/§4/§7/§9/§11、`parity-matrix.md` §0/§1/§2/§3/§4、`feature-audit.md` PLAT-02/03/04/Q7、`README.md` |
 | 2026-12-22 | **用户答复（对应评审消息第 6 问）**：交接/进度文档位置与格式"**合适**"——保持 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`，每次任务追加日志（原 Q11 关闭） | 同上，Q11 标记已确认 |
+| 2026-12-22 | **用户新指示**：功能对等不等于无脑照搬；深入研究原版 Digital 实现缺点，用 Rust/GPUI 换方式完全超越。确立"功能下限（146 ID + 旧协议冻结）、体验上限（SUP-01…18）"双轨；新建 `docs/design/surpass.md`（26 条源码证据 E01–E26 + 本机实测基准 + 18 项 SUP 验收目标 + 4 项行为偏差候选 D-01…D-04） | 待用户确认 D-01…D-04；其余 SUP 为内部重实现（对拍为证）或默认关闭/纯增补；不阻塞 M1 以临时默认启动 |
 
 ## 6. 架构蓝图
 
@@ -196,11 +200,11 @@ RootView (theme: Theme, app: AppState)
 
 | 里程碑 | 周次 | 主题 | 出口条件（详见 `parity-matrix.md` §2） | 状态 |
 |---|---|---|---|---|
-| **M0** | wk1–2 | 审计、设计、工程底座 | 审计 6 文档 + 146 ID；四主题令牌 + 24 视觉稿 + design brief；仓库/许可证/CI 草稿/GPUI spike；交接文档 | **完成，待用户评审**（2026-12-22） |
+| **M0** | wk1–2 | 审计、设计、工程底座 | 审计 6 文档 + 146 ID；四主题令牌 + 24 视觉稿 + design brief；超越清单（`design/surpass.md`）；仓库/许可证/CI 草稿/GPUI spike；交接文档 | **完成，待用户评审**（2026-12-22） |
 | **M1** | wk3–6 | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 全语料往返、元件库加载、事件驱动内核 + 基础元件、画布编辑主链路 + 快捷键/鼠标、四主题落地持久化、`CLI test` 跑通 v0.31 `examples` 98 文件/414 用例 | 未开始 |
 | **M2** | wk7–12 | 全元件/74xx/存储/CPU/波形/测试/FSM/分析综合 | 109 内置 + 126 库电路全可用；CPU 示例通过；测试全链路（`F8`/`F11`/编辑器/导出）+ `dig/test` 176 过 + 4 预期失败；数据图；FSM；分析与综合；`cli test/stats` | 未开始 |
 | **M3** | wk13–18 | HDL/GAL/ATF/SVG/TCP/通用电路/WASM/i18n/示例 | VHDL/Verilog + testbench、外部 HDL 协同仿真、HGS、工具链；GAL/ATF；SVG/PNG/ZIP；Telnet/MIDI；WASM 插件 ABI + 管理器；其余 5 语言；`cli svg/run` | 未开始 |
-| **M4** | wk19–24 | 对拍、性能、Windows 打包与发布 | 全部对拍通过；真机 IME/对话框/剪贴板/快捷键/撤销/60 fps @5000/5000 验收；**Windows NSIS+zip 在 CI 出包并冒烟**；macOS/Linux 产物暂缓（用户 2026-12-22："先只做 Windows"；PLAT-02/03 恢复时补） | 未开始 |
+| **M4** | wk19–24 | 对拍、性能、Windows 打包与发布 | 全部对拍通过；真机 IME/对话框/剪贴板/快捷键/撤销/60 fps @5000/5000 验收；[`design/surpass.md`](design/surpass.md) 的 SUP-01…18 目标同机实测并回填（附加项，不替代任何 parity ID；偏差候选 D-01…D-04 确认后生效）；**Windows NSIS+zip 在 CI 出包并冒烟**；macOS/Linux 产物暂缓（用户 2026-12-22："先只做 Windows"；PLAT-02/03 恢复时补） | 未开始 |
 
 ### 7.2 并行工作流（A–E，子代理分工）
 
@@ -218,6 +222,7 @@ RootView (theme: Theme, app: AppState)
 - **契约先行**：M1 第 1 周先落地 `digital-core` 公共类型（值/信号/时钟/模型事件）、`digital-formats::Circuit` 结构、`digital-ui::theme::Tokens`；之后 A/B/C/D 才并行。接口变更需通知所有流并更新本文件 §6。
 - **阶段性合并**：每个流完成一个可验收切片（如"`.dig` 读 + 基础元件 + 画布显示 `count4.dig`"）→ 跑 `cargo test --workspace`/`check_docs.py` → 合并到 `main` → 更新 §9 日志。避免多流长期不合并导致冲突。
 - 每个 PR/合并都要说明：影响的审计 ID、验证命令与结果、未验证项；新偏差写进 parity-matrix §3。
+- **超越项落位**：SUP-01…18 的里程碑切片与工作流归属见 [`design/surpass.md`](design/surpass.md) §6（M1：内核/命令栈/画布基础/原子保存/配置/剪贴板/搜索/门禁/CLI test/标签/基础组件；M2：记录器/波形/恢复/诊断/时钟；M3：插件/帮助/多语言；M4：实测与回填）。SUP 目标不替代 parity ID 验收；任何 SUP 进主线前先入差分/黄金测试。
 - 用户若提供 GitHub 远程 URL：先推送 `main`，再启用 CI 验证（当前 `.github/workflows/ci.yml` 未运行过）。
 
 ## 8. 环境与工具链
@@ -300,6 +305,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `499d774` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
 | 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `499d774` | `python scripts/check_docs.py` 通过 |
 | 2026-12-22 | 记录用户答复：平台范围"先只做 Windows"（macOS/Linux 暂缓）；文档位置/格式"合适" | `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/parity/feature-audit.md`、`README.md` | `d14cf71` | `python scripts/check_docs.py` 通过（9 文件 / 146 ID / 0 错误） |
+| 2026-12-22 | 原版 Digital 缺陷深度研究（源码证据 E01–E26 + 本机 oracle 基准）与超越清单 SUP-01…18（验收目标、偏差候选 D-01…D-04、里程碑/工作流映射） | `docs/design/surpass.md`；更新 `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/design/design-brief.md`、`README.md` | `pending` | `python scripts/check_docs.py` 通过（10 文件 / 146 ID / 0 错误）；证据为 master 源码只读检索 + v0.31 本机实测（见 `surpass.md` §2） |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -312,8 +318,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 24 张视觉稿渲染完成并目检；`docs/design/mockups/shots/<theme>-<screen>.png`。
 - 基线：v0.31 jar 跑 `examples` 98/98 文件、414/414 用例通过；跑 master `dig/test` 176 文件过、4 个 `*Error` 预期失败（197 行过 + 3 行失败 + 1 建模型错误）。
 - 文档自检 `python scripts/check_docs.py`（表格列数、相对链接、ID 引用）。
+- 原版缺陷研究：master `d4f2825` 源码 26 条证据（E01–E26）+ v0.31 本机实测基准（JVM `-version` 63 ms；CLI 帮助 612 ms；FullAdder test 1.997 s；Conway stats 2.358 s、SVG 3.056 s / 5.73 MB；examples 79.6 s；dig/test 110.1 s；见 `design/surpass.md` §2）。
 
 **尚未验证（接手者注意）**：
+
+- SUP-01…18 的验收指标目前都是**目标值**，尚未实测（M4 同机实测后回填 `design/surpass.md` §3 与 §4；任何未达标项须记录实测值、差距原因与后续计划）。
 
 - GPUI spike 的**真实环境验收**全部未做：真实 Windows 微软拼音 IME 组合输入、原生打开/保存对话框点击、系统剪贴板往返、完整快捷键/撤销链、真实显示器上 5000/5000 元件 60 fps（M0 清单，M4 前必须补；M1 的 TextInput/画布也要真机试）。
 - `.github/workflows/ci.yml` 从未在 GitHub 上运行（无远程 URL；Q10）；NSIS 安装包未做。macOS/Linux 打包/签名/公证已按用户 2026-12-22 决定**暂缓**（PLAT-02/03，不属于当前验收范围）。
@@ -324,7 +333,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.3 当前待办（下一步）
 
-1. **等待用户评审**：视觉稿（`docs/design/mockups/shots/` + `design-brief.md`）、对等文档（`docs/parity/`）、本文档。**已答复（2026-12-22）**：平台范围=先只做 Windows（Q7 关闭）；文档位置/格式=合适（Q11 关闭）。**仍待答复**：应用名/包名与字标（Q1/Q13）、GitHub URL（Q10）、主题与视觉稿反馈/附加主题（Q12/Q9）、旧版设置与配色（Q2–Q4）、MIDI/Telnet（Q5）、oracle CI（Q6）、PDF 随包（Q8）。未答复项按 §11 临时默认推进，不阻塞 M1。
+1. **等待用户评审**：视觉稿（`docs/design/mockups/shots/` + `design-brief.md`）、对等文档（`docs/parity/`）、本文档。**已答复（2026-12-22）**：平台范围=先只做 Windows（Q7 关闭）；文档位置/格式=合适（Q11 关闭）。**仍待答复**：应用名/包名与字标（Q1/Q13）、GitHub URL（Q10）、主题与视觉稿反馈/附加主题（Q12/Q9）、旧版设置与配色（Q2–Q4）、MIDI/Telnet（Q5）、oracle CI（Q6）、PDF 随包（Q8）。未答复项按 §11 临时默认推进，不阻塞 M1。**新增（2026-12-22 超越清单）**：评审 [`design/surpass.md`](design/surpass.md) 并拍板 D-01…D-04（zh 缺键补齐、更新检查改手动、自动保存/恢复默认开、宽位宽 opt-in）；未答复按"建议"列准备、默认值保持原版行为。
 2. 评审通过后启动 **M1**：先定接口（`digital-core` 值/模型/事件、`digital-formats` Circuit 读写、`digital-ui` 主题令牌加载）→ 拆分 `crates/app/src/main.rs` 为模块 → 建立 `digital-core`/`digital-formats`/`digital-ui` 等 crate 骨架 → 按 §7.2 启动工作流 A–E（3–5 个子代理，契约先行、阶段合并）。
 3. 尽早向用户索要 GitHub 仓库 URL（Q10）以便推送并验证 CI；打包相关在 M1 先做 debug 自用，M4 完成安装包。
 
@@ -346,6 +355,9 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | master `src/main/dig` | 330 文件 = 198 非 lib（102 带测试、420 用例，419 启用）+ 132 lib（53 带测试、103 用例）；启用合计 522 |
 | 预期失败夹具（`dig/test`） | `fet/burn_Error.dig`（exit 1，33%）、`switch/burn2Error.dig`（exit 2，`err_pullUpAndDown`）、`switch/burnError.dig`（exit 2，`err_burnError`）、`transp/crossTestError.dig`（exit 1，`err_duplicatePinLabel`，0 行失败但退出 1） |
 | 视觉稿 | 4 主题 × 6 屏幕 = 24 张 PNG（1440×900）；主题：`inkline`/`graphite`/`blueprint`/`phosphor` |
+| 超越清单 | 18 项 SUP（SUP-01…18）+ 26 条源码证据 E01–E26 + 4 项行为偏差候选 D-01…D-04；`docs/design/surpass.md` |
+| 原版基准（JDK 27 / v0.31） | JVM 启动 63 ms；`CLI` 帮助 612 ms；FullAdder `CLI test` 1.997 s；Conway `stats` 2.358 s；Conway `svg` 3.056 s（输出 5.73 MB）；examples 基线 79.6 s；dig/test 基线 110.1 s |
+| 大电路语料 | `Conway.dig` 3,087 KB / 6,010 visualElement / 14,554 wire；`Multiply8BitTable.dig` 917 KB |
 
 ### 10.2 原版行为修正与怪癖（**不要"修正"**，对等优先）
 
@@ -360,6 +372,8 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - **v0.31 可作 master oracle**：无新功能类、132 库文件逐字节一致；master 示例多 10（`graphicRam/mandelbrot/*` 5、`test/*` 5）少 1（`hdl/BASYS3_IOs.dig`）；`test/CounterWithTest.dig` 含 `Failing` 标签。
 - **设计数据**：四主题强调色 `inkline #B83A24`、`graphite #D68E58`、`blueprint #1565A8`、`phosphor #58E397`；画布底纹：墨线/石墨/荧光点阵、蓝图网格；标题栏 36 / 标签栏 34 / 工具栏 40 / 左面板 256 / 右检查器 296 / 状态栏 26；最小窗口 1120×720；动效 80/120/180/260/360 ms，缓动 `cubic-bezier(0.2,0,0,1)`；命令面板 `Ctrl+K` 宽 580、距顶 92；字号阶梯 12/13/15/20/28/40，最小 12px。
 - **CLI 对拍归一化**：路径分隔符、换行（CRLF→LF）、locale（建议固定 `en` 或分别做 zh/en 两套快照）、过滤 `CrazySmallCPU` 的 18 行旧日志；`err_testDataExpected…` 英文原文尾部带 4 个空格+换行须照搬。
+- **超越与"不修正怪癖"的边界**：`design/surpass.md` §5 的 D-01…D-04 是仅有的"改变旧可观察结果"候选（zh 缺 19 键补中文、启动不自动联网检查更新、自动保存/恢复默认开启、宽位宽 >64 位 opt-in），须用户确认后才改默认；其余 SUP 都是内部重实现（对拍证明等价）或默认关闭/纯增补，不触碰本节怪癖。
+- **原版源码缺陷快查（详见 `surpass.md` §2.2）**：`UndoManager.undo` 从初始态重放 O(历史)；`ValueTable.add` 用 `remove(0)` 为 O(n)；`DataPlotter.drawTo` 每次重绘克隆整表；`Circuit.save` 直接截断写入无原子性；`SettingsBase` 解析/写入异常静默吞掉并写注册表 Preferences；`CircuitTransferable` 只有文本 XML 且直接 `fromXML`；`JarComponentManager` 全信任 `URLClassLoader` 无卸载；`Main` 每电路一个 JFrame、强制 Metal LAF、0 处 `AccessibleContext`/`setMnemonic`、启动自动联网检查更新；`lang_zh.xml` 比 en 少 19 键。
 
 ### 10.3 尚未实现的承诺（防止误以为已完成）
 
@@ -373,6 +387,8 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 > 来源：`parity/feature-audit.md` §17（Q1–Q10）+ 本次设计与交接新增（Q11–Q13）。**未答复前按"当前建议"作为临时默认值**，不阻塞 M1 骨架；涉及对外发布的（Q1/Q10）在 M4 前必须确认。
 >
 > **用户答复记录（2026-12-22）**：对上一条评审消息（6 问）回答"**5.先只做windows 6.合适**"——即本表 **Q7 关闭**（先只做 Windows，macOS/Linux 暂缓，详见 §4/§7.1 与 parity-matrix §3 第 8 条）与 **Q11 关闭**（文档位置/格式保持现状）。其余问题仍待答复。
+>
+> **超越清单待确认（2026-12-22 新增）**：D-01 zh 缺 19 键补中文、D-02 启动不自动联网检查更新、D-03 自动保存/恢复默认开启、D-04 宽位宽信号（>64 位）opt-in——详见 [`design/surpass.md`](design/surpass.md) §5；未答复前按"建议"列准备实现，默认值保持原版行为。
 
 | # | 问题 | 当前建议（临时默认） | 阻塞/影响 |
 |---|---|---|---|
@@ -407,6 +423,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
    - 定义 `digital-formats::Circuit` 数据结构（元素/属性/导线/测量顺序/测试数据，未知属性保原始值）与 `.dig` reader（先覆盖 727 语料的读；writer 随后做往返测试）；解析器/写入器对应的 XStream 类型标签清单见 feature-audit FILE-01。
    - `digital-ui`（或先在 `crates/app` 内分模块）加载 `tokens.json` 为 `Theme` Global；实现四主题切换（260 ms 过渡、持久化）与最小窗口骨架（TitleBar/TabBar/Toolbar/左右面板/StatusBar）。
    - 拆分 `crates/app/src/main.rs`（当前含 spike 与 `text_input.rs`），保留可执行名 `digital-rs`；`CLI` 子命令分支必须不初始化窗口/GPU。
+   - 同步落实超越基线（`design/surpass.md` §6 M1 切片）：保存走原子写（SUP-07 基础）、编辑走统一命令栈（SUP-03 基础）、仿真快照无锁版本化（SUP-01/04 接口预留）、`check_i18n` 门禁与运行时语言切换（SUP-13）、配置不写注册表（SUP-08）、剪贴板安全解析（SUP-09）、标签/命令面板/查找（SUP-16）、UIA 能力技术验证（SUP-17）；较重的 SUP 先留接口，M2/M3 补齐。
 2. **画布 + 仿真最小闭环（wk3–4）**：加载 `lib/` 元件库目录；用 `crates/scene` 相机/裁剪渲染真实 `.dig`（只读）；`digital-core` 事件驱动 + 基础元件（And/Or/Not/XOr/In/Out/Clock/Switch/LED/Tunnel/Splitter/Const/Ground/VDD/Probe）→ 跑通 `combinatorial/FullAdder.dig` 等简单示例；画布缩放/平移/适应窗口/选择（`shortcuts.md`）。
 3. **编辑主链路（wk4–5）**：放置/移动/连线/折线/删除/撤销重做/复制粘贴/属性对话框/标签与隧道/查找；快捷键与鼠标按 `shortcuts.md` 逐项核对。
 4. **测试解析器 + 执行器 + CLI `test`（wk5–6）**：按 `test-corpus.md` 实现 `digital-core::testing` 与 `digital-cli test`；目标：v0.31 `examples` 98 文件/414 用例全过（`test_baseline.json`），`dig/test` 4 个 `*Error` 行为一致。
@@ -425,18 +442,20 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 ### 12.4 给新编辑/模型的续作提示词（可直接粘贴）
 
 ```text
-你在接手 C:\digital-rs 的 Digital-RS 项目：用 Rust + GPUI 0.3 原生重写 Helmut Neemann 的 Digital（逻辑电路设计与仿真器），GPL-3.0；用户要求功能对等“一个功能不落”（146 个审计 ID），唯一有意功能性偏差是 Java 元件 jar → WASM 插件 ABI；界面按四主题重设计（墨线/石墨/蓝图/荧光）。
+你在接手 C:\digital-rs 的 Digital-RS 项目：用 Rust + GPUI 0.3 原生重写 Helmut Neemann 的 Digital（逻辑电路设计与仿真器），GPL-3.0；用户要求功能对等“一个功能不落”（146 个审计 ID），唯一有意功能性偏差是 Java 元件 jar → WASM 插件 ABI；界面按四主题重设计（墨线/石墨/蓝图/荧光）。用户 2026-12-22 新要求：功能对等是下限，还要深入研究原版实现缺点并用 Rust/GPUI 换方式完全超越（docs/design/surpass.md 的 SUP-01…18）。
 
 请先按顺序阅读（不要跳过）：
 1) docs/PROJECT.md —— 背景、需求、硬约束、决策、架构、环境与工具链坑、进度日志、原版怪癖、接手手册（§12）。
 2) docs/parity/README.md 与 docs/parity/parity-matrix.md（§0 口径、§1 能力域状态、§2 里程碑出口、§3 偏差、§5 当前完成度）。
 3) docs/design/design-brief.md 与 docs/design/tokens.json（四主题、版式、组件、动效、GPUI 视图树）。
-4) 按当前任务读专项文档：docs/parity/feature-audit.md（对应 ID 的验收要点与源码依据）、shortcuts.md、cli.md、test-corpus.md、components.csv。
+4) docs/design/surpass.md（原版缺陷证据 E01–E26、本机基准、SUP-01…18 与待确认 D-01…D-04）。
+5) 按当前任务读专项文档：docs/parity/feature-audit.md（对应 ID 的验收要点与源码依据）、shortcuts.md、cli.md、test-corpus.md、components.csv。
 
 环境和操作要点：
 - 仓库 C:\digital-rs（main，无远程，除非用户已给 URL）；参考树 D:\digital-ref\Digital（master d4f2825）与 D:\digital-ref\Digital-v0.31\Digital 只读。
 - 所有 cargo 命令：设置 CARGO_TARGET_DIR=E:\digital-rs-target，并重定向日志（见 PROJECT.md §8.2）；中文乱码/管道写法见 §8.5。
 - 不要“修正”原版怪癖（Div 除数为 0 按 1、测试 64 位掩码、CLI 位置参数覆盖等，见 PROJECT.md §10.2）；新功能偏差须登记并让用户确认。
+- 超越项三条边界：旧协议冻结（.dig/CLI/测试语义/旧快捷键）；内部重实现须以差分对拍证明等价；改变旧可观察结果须登记偏差并经用户确认（D-01…D-04 待确认，默认保持原版行为）。
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
 
 当前阶段与任务：<以 docs/PROJECT.md §9 的“当前阶段/下一步”为准；并在此写清本次具体任务>。
@@ -459,6 +478,7 @@ C:\digital-rs
 │  ├─ PROJECT.md             ★ 本文档（交接/进度总账）
 │  ├─ design/
 │  │  ├─ design-brief.md     设计契约
+│  │  ├─ surpass.md          ★ 原版缺陷研究（E01–E26）+ 超越清单 SUP-01…18 + 偏差候选 D-01…D-04
 │  │  ├─ tokens.json         令牌单一来源（四主题 + 尺寸/字体/动效）
 │  │  ├─ tokens.css          生成物（勿手改）
 │  │  └─ mockups/            index.html + assets + shots/（24 PNG）
@@ -504,6 +524,9 @@ C:\digital-rs
 | Probe / Data / ScopeTrigger | 探针输出、数据表信号、数据图/示波器触发元件 |
 | WASM 插件 ABI | 取代 Java 元件 jar 的插件机制（WASI 子集 + `digital:element` + `plugin.toml`）——唯一有意偏差 |
 | 四个里程碑 | M0 审计/设计；M1 核心+格式+编辑器+基础元件+四主题；M2 全元件/测试/FSM/分析；M3 HDL/PLD/插件/i18n；M4 对拍/性能/打包 |
+| 超越清单（SUP） | `docs/design/surpass.md`：18 项针对原版实现缺陷的体验/性能/可靠性/可扩展性超越目标（SUP-01…18），不计入 146 个对等 ID，M4 附加验收并回填实测 |
+| D-01…D-04 | 超越清单中 4 项会改变旧可观察结果（或新增不兼容原版语义）的候选，须用户确认（`surpass.md` §5） |
+| E01–E26 | 原版 master `d4f2825` 源码缺陷证据编号（`surpass.md` §2.2） |
 
 
 

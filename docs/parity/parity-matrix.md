@@ -2,8 +2,8 @@
 
 > 基线：Digital master `d4f2825`（2026-11-20）+ v0.31 发行包作为行为 oracle。
 > 目标：`digital-rs`（Rust / GPUI 0.3 / GPL-3.0）**功能对等——一个功能不落**；唯一有意功能性偏差为 [DEVIATION-01](#deviation-01-java-元件-jar--wasm-插件-abi)。
-> 明细见 [`feature-audit.md`](feature-audit.md)（146 个 ID）、[`components.csv`](components.csv)（241 行元件）、[`shortcuts.md`](shortcuts.md)、[`cli.md`](cli.md)、[`test-corpus.md`](test-corpus.md)；设计见 [`../design/design-brief.md`](../design/design-brief.md)。
-> 本文件是**进度总账**：每完成一项能力，更新 §1 的"状态"列与 §4 的证据；每出现一项偏差，在 §3 登记新条目（保持 ID 稳定）。
+> 明细见 [`feature-audit.md`](feature-audit.md)（146 个 ID）、[`components.csv`](components.csv)（241 行元件）、[`shortcuts.md`](shortcuts.md)、[`cli.md`](cli.md)、[`test-corpus.md`](test-corpus.md)；设计见 [`../design/design-brief.md`](../design/design-brief.md)；原版缺陷研究与超越清单（SUP-01…18，**不是对等 ID，不计入完成度**）见 [`../design/surpass.md`](../design/surpass.md)。
+> 本文件是**进度总账**：每完成一项能力，更新 §1 的"状态"列与 §4 的证据；每出现一项偏差，在 §3 登记新条目（保持 ID 稳定）。本矩阵始终是**对等验收的硬门槛**；SUP 是附加体验目标，任何改变旧可观察结果的 SUP 须按 §3 登记偏差并经用户确认。
 
 ## 0. 口径
 
@@ -11,6 +11,7 @@
 - **优先级**：P0 = 缺了就不是 Digital（M1 必须）；P1 = 核心体验/主要功能；P2 = 进阶/长尾。
 - **里程碑**：M1（wk3–6）内核 + `.dig` + 编辑器 + 基础元件 + 四主题；M2（wk7–12）全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合；M3（wk13–18）HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例；M4（wk19–24）对拍/性能/Windows 打包与发布（**用户 2026-12-22 决定：先只做 Windows**，macOS/Linux 暂缓）。
 - **状态**（截至 2026-12-22，M0 审计与设计阶段）：`未开始` / `进行中` / `已实现（待验收）` / `已验收`。M0 只交付设计与审计资产，**产品功能均为"未开始"**。
+- **功能下限 vs 体验上限**（用户 2026-12-22 指示）：146 个 parity ID 与原版可观察语义是硬门槛；[`../design/surpass.md`](../design/surpass.md) 的 SUP-01…18 是附加体验/性能/可靠性目标（内部重实现须对拍证明等价；纯增补不得改默认行为；改变旧结果的候选 D-01…D-04 待确认后才会写入 §3 成为 `DEVIATION-02…` 或非偏差说明）。
 
 ## 1. 能力域总览矩阵
 
@@ -42,7 +43,7 @@
 | **M1**（wk3–6） | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 读写往返全部语料；元件库加载；事件驱动内核与基础元件（门/布线/IO/基础时序）；画布编辑与快捷键/鼠标主链路；四主题落地并持久化；`CLI test` 跑通 v0.31 `examples` 的 98 文件/414 用例（或明确列出未过项） | FILE-01/02/05/12–14、EDIT-01…14/17/18/21、SIM-01…06/10、COMP-01/04/05 基础/08/15、TEST-01（解析器）、CLI-05/06、GUI-01/02/04/06/14、I18N-01/02/04/05、PLAT-01（调试） |
 | **M2**（wk7–12） | 全元件/74xx/存储/CPU/波形/测试/FSM/分析 | 109 内置元件 + 126 库电路（含 74xx/存储）全部可用；CPU/Processor 示例通过；测试框架全链路（解析器/执行器/`F8`/`F11`/编辑器/导出）+ `dig/test` 176 通过 + 4 预期失败；波形/数据图；FSM 全链路；分析/真值表/最小化/卡诺图/生成电路；`cli test/stats` | COMP-02/03/05/06/07/09/11/12、SIM-07/08/09/11/12、TEST-01…08、FSM-01…05、ANALYSE-01…07/10/11、PERIPH-01…04/07/08、EDIT-15/16/19/20、GUI-03/07/08/12/15、CLI-01/03、I18N-06/07 |
 | **M3**（wk13–18） | HDL/GAL/ATF/SVG/TCP/通用/WASM/i18n/示例 | VHDL/Verilog 导出与 testbench、外部 HDL 协同仿真、HGS、工具链配置；GAL/ATF 导出；SVG/PNG/ZIP 导出；Telnet/MIDI；WASM 插件 ABI + 插件管理器；其余 5 语言；`cli svg/run`；随包示例补全 | HDL-01…09、EXT-01…06、COMP-13/14、ANALYSE-08/09、FILE-08/11、PERIPH-05/06/09、GUI-09/10/11、CLI-02/04、I18N-01/03 |
-| **M4**（wk19–24） | 对拍、性能、Windows 打包与发布 | 三个语料 + CLI 对拍全量通过（或差异清零）；真实 Windows 微软拼音 IME/原生对话框/剪贴板/快捷键/撤销链验收；5000/5000 元件 60 fps 实测；60 项以上性能/稳定性回归；Windows NSIS + zip 产物在 CI 出包并冒烟；**macOS/Linux 产物随用户"先只做 Windows"决定暂缓**（PLAT-02/03 恢复时补） | 全部 TEST/CLI/NFR 验收、FILE-10/15、PLAT-01/04/05/06/07（02/03 暂缓）、GUI-13（Q2） |
+| **M4**（wk19–24） | 对拍、性能、Windows 打包与发布 | 三个语料 + CLI 对拍全量通过（或差异清零）；真实 Windows 微软拼音 IME/原生对话框/剪贴板/快捷键/撤销链验收；5000/5000 元件 60 fps 实测；60 项以上性能/稳定性回归；[`../design/surpass.md`](../design/surpass.md) 的 SUP-01…18 目标同机实测并回填（附加项，不替代任何 parity ID）；Windows NSIS + zip 产物在 CI 出包并冒烟；**macOS/Linux 产物随用户"先只做 Windows"决定暂缓**（PLAT-02/03 恢复时补） | 全部 TEST/CLI/NFR 验收、SUP-01…18 实测、FILE-10/15、PLAT-01/04/05/06/07（02/03 暂缓）、GUI-13（Q2） |
 
 > NFR（非功能需求）不在 146 个功能 ID 内，单列于 `feature-audit.md` 末尾或本文 §4 的性能/可访问性门槛：60 fps @ 5000/5000 元件、首窗 260 ms 可交互、文本对比度 ≥4.5:1、系统"减少动效"、100–200% 缩放、12 px 最小字号、IME 组合期间不触发单键快捷键。
 
@@ -71,6 +72,14 @@
 7. **平台差异**：原版支持 MIDI（`javax.sound.midi`）与 Telnet；`digital-rs` 计划 Telnet 用纯 Rust 标准库、MIDI 用 `midir`（MIT）或延后到 M4（Q5，`PERIPH-05/06`）。
 8. **交付范围（暂缓而非缺失）**：用户 2026-12-22 明确"**先只做 Windows**"——macOS/Linux 打包、签名/公证与对应 CI 任务（`PLAT-02`/`PLAT-03`，以及 `PLAT-04` 的非 Windows 部分）暂缓，待用户后续指示再恢复；代码侧保留跨平台边界（路径/配置目录抽象），不因此删除任何原版功能。
 
+### SUP 超越项与偏差的关系（2026-12-22）
+
+[`../design/surpass.md`](../design/surpass.md) 的 SUP-01…18 是本矩阵之外的**体验上限**，不计入 146 个对等 ID 的完成度。其中：
+
+- **内部重实现**（SUP-01/03/04/06/07/08/13/14/15 的引擎部分）：换数据结构/调度/渲染，可观察语义不变，以差分对拍（§4）为证据，属非偏差。
+- **纯增补且默认关闭/不改变旧输出**（SUP-02 `--noise-seed`、SUP-05 双光标/主题化图表、SUP-09 多格式剪贴板、SUP-10 沙箱/热重载（DEVIATION-01 范围内）、SUP-11 多错/JSON、SUP-12 帮助搜索、SUP-14 超时/报告、SUP-16 标签页/命令面板/查找替换、SUP-17 键盘/IME/冗余编码）：非偏差，按设计 brief 与 SUP 验收。
+- **会改变旧可观察结果的候选**（`surpass.md` §5 的 D-01…D-04：zh 缺键补中文、启动不自动联网检查更新、自动保存/恢复默认开启、宽位宽 >64 位 opt-in）：**未经用户确认不得改默认**；确认后在本节登记为 `DEVIATION-02…`（或在非偏差清单注明理由），并同步到 `PROJECT.md` §5/§11。
+
 ## 4. 验收证据链
 
 | 能力域 | 对等证据（oracle / 语料） | 工具与资产 | 现有状态 |
@@ -97,6 +106,7 @@
 | 测试语料 + 向量语言规范 + 基线 | 完成 | `docs/parity/test-corpus.md`、`tools/test_baseline*.json/.csv` |
 | 对等矩阵（本文件）与 parity 索引 | 完成 | `docs/parity/parity-matrix.md`、`docs/parity/README.md` |
 | 项目交接/进度总文档 | 完成（每次任务后更新） | `docs/PROJECT.md` |
+| 原版缺陷研究与超越清单（SUP-01…18、D-01…D-04） | 完成，待评审（D-01…D-04 待确认；验收数值为目标值） | `docs/design/surpass.md` |
 | 产品功能实现（146 ID） | **0 / 146**（M1 尚未开始） | — |
 
 ## 6. 维护约定
@@ -106,3 +116,4 @@
 3. **偏差控制**：任何新的功能性偏差必须先登记到 §3（编号 `DEVIATION-02…`）并经用户确认；呈现层/工程层差异只记入"非偏差"清单。
 4. **基线变更**：升级参考基线（目前 master `d4f2825`）时更新 `feature-audit.md` §16 与 `docs/PROJECT.md` 基线栏，并重跑 `test_scan_corpus.py` / `test_run_baseline.py` 刷新基线。
 5. **文档联动**：修改 `cli.md` 影响退出码/输出则同步 `test-corpus.md` §2/§5；修改设计令牌则重新运行 `python scripts/gen_tokens.py` 与 `scripts/render-mockups.ps1`。
+6. **SUP 维护**：`SUP-01…` 编号稳定、只追加不改号；每个 SUP 开始实现前先落对应差分/黄金测试；M4 实测后把结果回填 `surpass.md` §3/§4 与 `PROJECT.md` §9，未达标项必须记录实测值与原因，不得静默删除。

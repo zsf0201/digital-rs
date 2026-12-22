@@ -4,9 +4,15 @@ An independent, native Rust rewrite of the [Digital](https://github.com/hneemann
 designer and simulator — same file formats, component library, analysis/synthesis tools and test
 framework, with a fully redesigned GPUI interface and four hand-tuned themes.
 
-> Status: **M0 (kickoff)** — workspace scaffolding, parity audit, design system and the canvas
-> rendering spike are in place. Feature crates land through milestones M1–M4 (see
-> `docs/plan.md`).
+> Status: **M0 (kickoff)** — workspace scaffolding, parity audit, design system, surpass plan
+> and the canvas rendering spike are in place. Feature crates land through milestones M1–M4 (see
+> `docs/PROJECT.md`).
+>
+> **Functional parity is the floor, not the ceiling.** The 146-item audit defines what must
+> never be missing; [`docs/design/surpass.md`](docs/design/surpass.md) documents verified
+> weaknesses in the original Java/Swing implementation and sets measurable Rust/GPUI surpass
+> targets (SUP-01…18) for performance, reliability, diagnostics and ergonomics — without
+> breaking `.dig`, CLI or test-vector semantics.
 
 ## License
 
@@ -23,7 +29,7 @@ in `docs/parity/`).
 | `crates/scene` | Platform-independent 2D schematic scene, camera, culling and draw-list builder |
 | `crates/app` | GPUI 0.3 desktop shell (current rendering spike, being split into modules) |
 | `docs/parity/` | Feature audit, component inventory, shortcuts, test corpus and CLI notes (generated from Digital master `d4f2825`) |
-| `docs/design/` | Design brief, theme tokens and mockups |
+| `docs/design/` | Design brief, theme tokens, mockups and the surpass plan (`surpass.md`) |
 | `.opencode/skills/` | Project-local design skills (Taste Skill, pinned upstream) |
 | `scripts/` | Dev environment helpers |
 
