@@ -19,17 +19,15 @@ use std::time::Instant;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, Div,
-    Entity, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, LineCap,
-    LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, PathStyle, PinchEvent, Point, Pixels, Render, ScrollDelta, ScrollEvent,
+    Entity, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    PathBuilder, PathStyle, PinchEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
     SharedString, Stateful, StatefulInteractiveElement, StrokeOptions, Styled, Subscription,
     TextAlign, TextRun, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, font,
     point, px, quad, rgba, size,
 };
 use gpui_platform::application;
-use scene::{
-    Camera, DrawList, Logic, PULSE_STATIC, Rect, Scene, Symbol, SymbolKind, Vec2, Wire,
-};
+use scene::{Camera, DrawList, Logic, PULSE_STATIC, Rect, Scene, Symbol, SymbolKind, Vec2, Wire};
 use text_input::TextInput;
 
 const FONT_UI: &str = "Microsoft YaHei UI";
@@ -164,7 +162,14 @@ impl DigitalApp {
 
         // 5,000 symbols + 5,000 wires, deterministic.
         let mut scene = Scene::generate_benchmark(5000, 5000);
-        let demo_names = ["主控制器", "复位同步", "时钟分频", "使能锁存", "总线仲裁", "状态机"];
+        let demo_names = [
+            "主控制器",
+            "复位同步",
+            "时钟分频",
+            "使能锁存",
+            "总线仲裁",
+            "状态机",
+        ];
         for (i, name) in demo_names.iter().enumerate() {
             if let Some(sym) = scene.symbols.get_mut(i) {
                 sym.name = (*name).to_owned();
@@ -326,7 +331,7 @@ impl DigitalApp {
             Edit::Move { indices, delta } => {
                 for &i in indices {
                     if let Some(s) = self.scene.symbols.get_mut(i) {
-                        s.pos = s.pos.add(*delta);
+                        s.pos = s.pos + *delta;
                     }
                 }
             }
@@ -353,7 +358,7 @@ impl DigitalApp {
             Edit::Move { indices, delta } => {
                 for &i in indices {
                     if let Some(s) = self.scene.symbols.get_mut(i) {
-                        s.pos = s.pos.sub(*delta);
+                        s.pos = s.pos - *delta;
                     }
                 }
             }
@@ -469,9 +474,7 @@ impl DigitalApp {
             state: Logic::Low,
             selected: true,
         };
-        let edit = Edit::Add {
-            symbols: vec![sym],
-        };
+        let edit = Edit::Add { symbols: vec![sym] };
         self.apply_edit(&edit);
         self.push_edit(edit);
         self.sync_label_input(window, cx);
@@ -520,7 +523,11 @@ impl DigitalApp {
         cx.notify();
     }
 
-    fn copy_selected_internal(&mut self, write_system: bool, cx: &mut Context<Self>) -> Vec<Symbol> {
+    fn copy_selected_internal(
+        &mut self,
+        write_system: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<Symbol> {
         let selected: Vec<Symbol> = self
             .scene
             .symbols
@@ -565,7 +572,7 @@ impl DigitalApp {
         let pasted: Vec<Symbol> = items
             .into_iter()
             .map(|mut s| {
-                s.pos = s.pos.add(Vec2::new(offset, offset));
+                s.pos = s.pos + Vec2::new(offset, offset);
                 s.selected = true;
                 s
             })
@@ -657,7 +664,8 @@ impl DigitalApp {
             Ok(text) => {
                 let (symbols, wires) = parse_dig(&text);
                 if symbols.is_empty() && wires.is_empty() {
-                    self.message = format!("{name}: 未识别到基础元件（spike 仅支持 AND/OR/XOR/NOT/DFF）");
+                    self.message =
+                        format!("{name}: 未识别到基础元件（spike 仅支持 AND/OR/XOR/NOT/DFF）");
                 } else {
                     self.commit_pending_rename(cx);
                     self.scene = Scene { symbols, wires };
@@ -731,9 +739,17 @@ impl DigitalApp {
 
         trace(format!(
             "left_down pos=({:.1},{:.1}) local=({:.1},{:.1}) world=({:.1},{:.1}) zoom={:.3} center=({:.1},{:.1}) space={} shift={}",
-            ev.position.x.as_f32(), ev.position.y.as_f32(), local.x, local.y,
-            self.camera.screen_to_world(local).x, self.camera.screen_to_world(local).y,
-            self.camera.zoom, self.camera.center.x, self.camera.center.y, self.space_down, ev.modifiers.shift
+            ev.position.x.as_f32(),
+            ev.position.y.as_f32(),
+            local.x,
+            local.y,
+            self.camera.screen_to_world(local).x,
+            self.camera.screen_to_world(local).y,
+            self.camera.zoom,
+            self.camera.center.x,
+            self.camera.center.y,
+            self.space_down,
+            ev.modifiers.shift
         ));
 
         if self.space_down {
@@ -764,7 +780,8 @@ impl DigitalApp {
                     self.sync_label_input(window, cx);
                 }
                 let indices = self.selected_indices();
-                let starts: Vec<Vec2> = indices.iter().map(|&i| self.scene.symbols[i].pos).collect();
+                let starts: Vec<Vec2> =
+                    indices.iter().map(|&i| self.scene.symbols[i].pos).collect();
                 self.drag = DragState::MoveSymbols {
                     last_world: world,
                     indices,
@@ -927,7 +944,7 @@ impl DigitalApp {
             return;
         }
         let first = indices[0];
-        let delta = self.scene.symbols[first].pos.sub(starts[0]);
+        let delta = self.scene.symbols[first].pos - starts[0];
         if delta.x.abs() > 0.001 || delta.y.abs() > 0.001 {
             let count = indices.len();
             self.push_edit(Edit::Move { indices, delta });
@@ -977,7 +994,10 @@ impl DigitalApp {
     }
 
     fn on_canvas_scroll(&mut self, ev: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        trace(format!("scroll delta={:?} shift={}", ev.delta, ev.modifiers.shift));
+        trace(format!(
+            "scroll delta={:?} shift={}",
+            ev.delta, ev.modifiers.shift
+        ));
         self.sync_metrics();
         let local = self.local_point(ev.position);
         let (dx, dy) = match ev.delta {
@@ -1014,7 +1034,10 @@ impl DigitalApp {
         let key = ks.key.as_str();
         let modifiers = ks.modifiers;
         let ctrl = modifiers.control || modifiers.platform;
-        trace(format!("canvas_key_down key={key:?} ctrl={ctrl} shift={} alt={}", modifiers.shift, modifiers.alt));
+        trace(format!(
+            "canvas_key_down key={key:?} ctrl={ctrl} shift={} alt={}",
+            modifiers.shift, modifiers.alt
+        ));
 
         if key == "space" && !ctrl {
             if !self.space_down {
@@ -1061,29 +1084,22 @@ impl DigitalApp {
         }
     }
 
-    fn on_canvas_key_up(
-        &mut self,
-        ev: &KeyUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_canvas_key_up(&mut self, ev: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "space" && self.space_down {
             self.space_down = false;
             cx.notify();
         }
     }
 
-    fn on_root_key_down(
-        &mut self,
-        ev: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_root_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
         let modifiers = ks.modifiers;
         let ctrl = modifiers.control || modifiers.platform;
-        trace(format!("root_key_down key={key:?} ctrl={ctrl} shift={}", modifiers.shift));
+        trace(format!(
+            "root_key_down key={key:?} ctrl={ctrl} shift={}",
+            modifiers.shift
+        ));
 
         if key == "escape" {
             let input_focused = self.label_input.read(cx).is_focused(window);
@@ -1243,7 +1259,11 @@ impl DigitalApp {
         );
         buttons.push(v_divider().into_any_element());
 
-        let run_label = if self.animating { "■ 停止" } else { "▶ 运行" };
+        let run_label = if self.animating {
+            "■ 停止"
+        } else {
+            "▶ 运行"
+        };
         buttons.push(
             toolbar_button(
                 "btn-run",
@@ -1588,10 +1608,7 @@ impl DigitalApp {
 
         let paint = {
             let frame_info = frame_info.clone();
-            move |bounds: Bounds<Pixels>,
-                  dl: DrawList,
-                  window: &mut Window,
-                  cx: &mut App| {
+            move |bounds: Bounds<Pixels>, dl: DrawList, window: &mut Window, cx: &mut App| {
                 let t0 = Instant::now();
                 // The draw list is in canvas-local coordinates; GPUI paints in
                 // window coordinates, so every primitive is offset by the
@@ -1632,7 +1649,13 @@ impl DigitalApp {
             .min_w(px(0.))
             .overflow_hidden()
             .bg(c(0x0B0F14FF))
-            .child(canvas(prepaint, paint).absolute().top_0().left_0().size_full())
+            .child(
+                canvas(prepaint, paint)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
             .child(
                 div()
                     .absolute()
@@ -1684,10 +1707,7 @@ impl DigitalApp {
                     .left_0()
                     .size_full()
                     .cursor(cursor)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(Self::on_canvas_left_down),
-                    )
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_canvas_left_down))
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -1853,21 +1873,13 @@ impl DigitalApp {
                                 .justify_between()
                                 .px(px(12.))
                                 .py(px(7.))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(c(0x7C90AAFF))
-                                        .child("引脚"),
-                                )
+                                .child(div().text_xs().text_color(c(0x7C90AAFF)).child("引脚"))
                                 .child(
                                     div()
                                         .font_family(FONT_MONO)
                                         .text_size(px(12.))
                                         .text_color(c(0xCBD8E8FF))
-                                        .child(format!(
-                                            "{} 入 / 1 出",
-                                            sym.kind.input_count()
-                                        )),
+                                        .child(format!("{} 入 / 1 出", sym.kind.input_count())),
                                 ),
                         )
                         .child(
@@ -1877,12 +1889,7 @@ impl DigitalApp {
                                 .justify_between()
                                 .px(px(12.))
                                 .py(px(7.))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(c(0x7C90AAFF))
-                                        .child("仿真状态"),
-                                )
+                                .child(div().text_xs().text_color(c(0x7C90AAFF)).child("仿真状态"))
                                 .child(
                                     div()
                                         .flex()
@@ -2086,12 +2093,7 @@ impl DigitalApp {
                                     .text_color(c(0xA9BCD3FF))
                                     .child(keys),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(c(0x7387A1FF))
-                                    .child(desc),
-                            )
+                            .child(div().text_xs().text_color(c(0x7387A1FF)).child(desc))
                             .into_any_element()
                     }),
                 )
@@ -2333,14 +2335,13 @@ fn paint_draw_list(dl: &DrawList, offset: Vec2, window: &mut Window, cx: &mut Ap
         if pts.len() < 2 {
             continue;
         }
-        let mut pb = PathBuilder::stroke(px(cmd.width)).with_style(PathStyle::Stroke(
-            StrokeOptions {
+        let mut pb =
+            PathBuilder::stroke(px(cmd.width)).with_style(PathStyle::Stroke(StrokeOptions {
                 line_width: cmd.width,
                 line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 miter_limit: 4.0,
-            },
-        ));
+            }));
         pb.move_to(point(px(pts[0].x), px(pts[0].y)));
         for p in &pts[1..] {
             pb.line_to(point(px(p.x), px(p.y)));
@@ -2447,9 +2448,12 @@ fn paint_text_cmd(t: &scene::TextCmd, offset: Vec2, window: &mut Window, cx: &mu
         underline: None,
         strikethrough: None,
     };
-    let line = window
-        .text_system()
-        .shape_line(SharedString::from(t.text.clone()), px(t.size), &[run], None);
+    let line = window.text_system().shape_line(
+        SharedString::from(t.text.clone()),
+        px(t.size),
+        &[run],
+        None,
+    );
     let width = line.width().as_f32();
     let x = if t.centered { t.x - width * 0.5 } else { t.x };
     let line_height = px(t.size * 1.25);
@@ -2572,12 +2576,7 @@ fn kv_row(label: &'static str, value: impl Into<SharedString>, mono: bool) -> Di
         .py(px(7.))
         .border_b_1()
         .border_color(c(0x16202EFF))
-        .child(
-            div()
-                .text_xs()
-                .text_color(c(0x7C90AAFF))
-                .child(label),
-        )
+        .child(div().text_xs().text_color(c(0x7C90AAFF)).child(label))
         .child(value_div)
 }
 
@@ -2682,7 +2681,7 @@ fn fmt_usize(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -2737,7 +2736,9 @@ fn export_dig(scene: &Scene) -> String {
         };
         out.push_str("    <visualElement>\n");
         out.push_str(&format!("      <elementName>{element}</elementName>\n"));
-        out.push_str("      <elementAttributes>\n        <entry>\n          <string>Label</string>\n");
+        out.push_str(
+            "      <elementAttributes>\n        <entry>\n          <string>Label</string>\n",
+        );
         out.push_str(&format!(
             "          <string>{}</string>\n",
             xml_escape(&s.name)

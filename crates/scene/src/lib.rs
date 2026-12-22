@@ -24,16 +24,24 @@ impl Vec2 {
         Self { x, y }
     }
 
-    pub fn add(self, o: Self) -> Self {
-        Self::new(self.x + o.x, self.y + o.y)
-    }
-
-    pub fn sub(self, o: Self) -> Self {
-        Self::new(self.x - o.x, self.y - o.y)
-    }
-
     pub fn scale(self, s: f32) -> Self {
         Self::new(self.x * s, self.y * s)
+    }
+}
+
+impl std::ops::Add for Vec2 {
+    type Output = Self;
+
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y)
+    }
+}
+
+impl std::ops::Sub for Vec2 {
+    type Output = Self;
+
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y)
     }
 }
 
@@ -133,7 +141,7 @@ impl Camera {
         let before = self.screen_to_world(screen);
         self.zoom = (self.zoom * factor).clamp(Self::MIN_ZOOM, Self::MAX_ZOOM);
         let after = self.screen_to_world(screen);
-        self.center = self.center.add(before.sub(after));
+        self.center = self.center + (before - after);
     }
 
     /// Pan by a delta given in screen pixels.
@@ -356,7 +364,7 @@ impl Scene {
     pub fn apply_tick(&mut self, tick: u32) {
         for w in &mut self.wires {
             if w.pulse != PULSE_STATIC {
-                w.state = if ((tick / 2) + w.pulse as u32) % 5 == 0 {
+                w.state = if ((tick / 2) + w.pulse as u32).is_multiple_of(5) {
                     Logic::High
                 } else {
                     Logic::Low
@@ -383,7 +391,14 @@ impl Scene {
             SymbolKind::Not,
             SymbolKind::Dff,
         ];
-        let states = [Logic::Low, Logic::Low, Logic::High, Logic::High, Logic::High, Logic::Unknown];
+        let states = [
+            Logic::Low,
+            Logic::Low,
+            Logic::High,
+            Logic::High,
+            Logic::High,
+            Logic::Unknown,
+        ];
 
         let mut symbols = Vec::with_capacity(sym_count);
         for i in 0..sym_count {
@@ -437,19 +452,22 @@ impl Scene {
             let mid_x = from.x + 28.0 + rng.f32() * (dx - 56.0);
             let active = rng.range(100) < 72;
             let (state, pulse) = if active {
-                let s = if rng.range(100) < 55 { Logic::High } else { Logic::Low };
+                let s = if rng.range(100) < 55 {
+                    Logic::High
+                } else {
+                    Logic::Low
+                };
                 (s, rng.range(4) as u8)
             } else {
-                let s = if rng.range(100) < 60 { Logic::HighZ } else { Logic::Unknown };
+                let s = if rng.range(100) < 60 {
+                    Logic::HighZ
+                } else {
+                    Logic::Unknown
+                };
                 (s, PULSE_STATIC)
             };
             wires.push(Wire {
-                pts: [
-                    from,
-                    Vec2::new(mid_x, from.y),
-                    Vec2::new(mid_x, to.y),
-                    to,
-                ],
+                pts: [from, Vec2::new(mid_x, from.y), Vec2::new(mid_x, to.y), to],
                 n: 4,
                 state,
                 pulse,
@@ -738,11 +756,25 @@ fn push_grid(dl: &mut DrawList, cam: &Camera, visible: &Rect) {
 }
 
 /// Returns true if a text label was emitted.
-fn push_symbol(dl: &mut DrawList, sym: &Symbol, cam: &Camera, detailed: bool, show_labels: bool) -> bool {
+fn push_symbol(
+    dl: &mut DrawList,
+    sym: &Symbol,
+    cam: &Camera,
+    detailed: bool,
+    show_labels: bool,
+) -> bool {
     let zoom = cam.zoom;
     let pos = sym.pos;
-    let fill = if sym.selected { COLOR_SYMBOL_FILL_SEL } else { COLOR_SYMBOL_FILL };
-    let outline = if sym.selected { COLOR_SYMBOL_STROKE_SEL } else { COLOR_SYMBOL_STROKE };
+    let fill = if sym.selected {
+        COLOR_SYMBOL_FILL_SEL
+    } else {
+        COLOR_SYMBOL_FILL
+    };
+    let outline = if sym.selected {
+        COLOR_SYMBOL_STROKE_SEL
+    } else {
+        COLOR_SYMBOL_STROKE
+    };
     let outline_w = ((1.6 * zoom).clamp(1.0, 3.2)) * if sym.selected { 1.35 } else { 1.0 };
     let pin_w = (1.4 * zoom).clamp(1.0, 2.6);
 
@@ -807,7 +839,11 @@ fn push_symbol(dl: &mut DrawList, sym: &Symbol, cam: &Camera, detailed: bool, sh
             }
         }
         if sym.kind == SymbolKind::Dff {
-            let clk = [Vec2::new(2.0, 29.0), Vec2::new(10.0, 34.0), Vec2::new(2.0, 39.0)];
+            let clk = [
+                Vec2::new(2.0, 29.0),
+                Vec2::new(10.0, 34.0),
+                Vec2::new(2.0, 39.0),
+            ];
             push_stroke_local(dl, cam, pos, &clk, outline, pin_w, true);
         }
     }
@@ -833,7 +869,11 @@ fn push_symbol(dl: &mut DrawList, sym: &Symbol, cam: &Camera, detailed: bool, sh
             x: c.x,
             y: c.y,
             size: (LABEL_WORLD_PX * zoom).clamp(LABEL_MIN_SCREEN_PX, 34.0),
-            color: if sym.selected { COLOR_LABEL_SEL } else { COLOR_LABEL },
+            color: if sym.selected {
+                COLOR_LABEL_SEL
+            } else {
+                COLOR_LABEL
+            },
             bold: sym.selected,
             centered: true,
             text: sym.name.clone(),
@@ -864,7 +904,8 @@ fn gate_output_x(kind: SymbolKind) -> f32 {
 fn push_fill_local(dl: &mut DrawList, cam: &Camera, pos: Vec2, local: &[Vec2], color: u32) {
     let start = dl.points.len() as u32;
     for p in local {
-        dl.points.push(cam.world_to_screen(Vec2::new(pos.x + p.x, pos.y + p.y)));
+        dl.points
+            .push(cam.world_to_screen(Vec2::new(pos.x + p.x, pos.y + p.y)));
     }
     dl.symbol_fills.push(PathCmd {
         start,
@@ -976,10 +1017,10 @@ fn xor_back_local() -> Vec<Vec2> {
 fn round_rect_local(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Vec2> {
     let mut pts = Vec::new();
     let corners = [
-        (x + w - r, y + r, -PI * 0.5),          // top-right
-        (x + w - r, y + h - r, 0.0),            // bottom-right
-        (x + r, y + h - r, PI * 0.5),           // bottom-left
-        (x + r, y + r, PI),                     // top-left
+        (x + w - r, y + r, -PI * 0.5), // top-right
+        (x + w - r, y + h - r, 0.0),   // bottom-right
+        (x + r, y + h - r, PI * 0.5),  // bottom-left
+        (x + r, y + r, PI),            // top-left
     ];
     const SEG: usize = 5;
     for (cx, cy, start) in corners {
@@ -1005,7 +1046,11 @@ fn gate_body_local(kind: SymbolKind) -> Vec<Vec2> {
     match kind {
         SymbolKind::And => and_body_local(),
         SymbolKind::Or | SymbolKind::Xor => or_body_local(),
-        SymbolKind::Not => vec![Vec2::new(12.0, 6.0), Vec2::new(12.0, 42.0), Vec2::new(48.0, 24.0)],
+        SymbolKind::Not => vec![
+            Vec2::new(12.0, 6.0),
+            Vec2::new(12.0, 42.0),
+            Vec2::new(48.0, 24.0),
+        ],
         SymbolKind::Dff => round_rect_local(2.0, 2.0, 68.0, 44.0, 6.0),
     }
 }
@@ -1132,7 +1177,6 @@ mod tests {
             viewport_h: 800.0,
             center: scene.symbols[0].center(),
             zoom: 0.5,
-            ..Default::default()
         };
         assert_eq!(build_draw_list(&scene, &cam, None).stats.visible_labels, 0);
         cam.zoom = 1.0;
