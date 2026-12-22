@@ -299,7 +299,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | 测试语料清单、基线核对、测试向量语言规范、对拍方案 | `docs/parity/test-corpus.md` | `499d774` | 441 行，表格 0 错行；逐文件核对 `Parser.java` 等源码；对账 199 vs 201、522 |
 | 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `499d774` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
 | 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `499d774` | `python scripts/check_docs.py` 通过 |
-| 2026-12-22 | 记录用户答复：平台范围"先只做 Windows"（macOS/Linux 暂缓）；文档位置/格式"合适" | `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/parity/feature-audit.md`、`README.md` | `pending` | `python scripts/check_docs.py` 通过（9 文件 / 146 ID / 0 错误） |
+| 2026-12-22 | 记录用户答复：平台范围"先只做 Windows"（macOS/Linux 暂缓）；文档位置/格式"合适" | `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/parity/feature-audit.md`、`README.md` | `d14cf71` | `python scripts/check_docs.py` 通过（9 文件 / 146 ID / 0 错误） |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
