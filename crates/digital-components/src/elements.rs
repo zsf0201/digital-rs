@@ -178,12 +178,14 @@ pub fn instantiate(
         "Const" => {
             let out = outputs[0];
             let bits = a.bits();
-            let value = a.int_or("Value", 0) as u64;
+            // Keys.VALUE defaults to 1 in Digital (not 0); the output is constant.
+            let value = a.int_or("Value", 1) as u64;
             let s = &mut model.signals[out];
             s.bits = bits;
             s.mask = mask(bits);
             s.value = value & s.mask;
             s.high_z = 0;
+            s.is_constant = true;
             Ok(())
         }
         "Ground" => {

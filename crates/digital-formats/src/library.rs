@@ -39,6 +39,15 @@ impl Library {
         lib
     }
 
+    /// Adds all elements of `other` that are not already known (the primary
+    /// circuit-relative library keeps precedence). Used for the bundled `lib/`
+    /// next to the executable, mirroring `ElementLibrary`'s default library.
+    pub fn merge(&mut self, other: Library) {
+        for (k, v) in other.by_name {
+            self.by_name.entry(k).or_insert(v);
+        }
+    }
+
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
     }

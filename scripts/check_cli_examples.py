@@ -24,7 +24,16 @@ def main():
     ap.add_argument("--baseline", default="docs/parity/tools/test_baseline.json")
     ap.add_argument("--out", default="")
     ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument(
+        "--lib",
+        default="",
+        help="Bundled element library root for DIGITAL_RS_LIB (e.g. D:/digital-ref/Digital-v0.31/Digital/lib)",
+    )
     args = ap.parse_args()
+
+    child_env = os.environ.copy()
+    if args.lib:
+        child_env["DIGITAL_RS_LIB"] = args.lib
 
     baseline = json.load(open(args.baseline, encoding="utf-8"))
     files = [r["path"] for r in baseline["results"] if r.get("has_test")]
@@ -37,6 +46,7 @@ def main():
                 cwd=args.examples,
                 capture_output=True,
                 timeout=args.timeout,
+                env=child_env,
             )
             code = p.returncode
             out = p.stdout.decode("utf-8", errors="replace").strip()

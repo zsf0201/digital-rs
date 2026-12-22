@@ -236,6 +236,7 @@ digital-rs CLI run -dig <file.dig>
 ## 8. 实现进度（2026-12-22）
 
 - `digital-rs CLI test -circ <file> [-tests <file>] [-allowMissingInputs] [-verbose]` 已实现（`crates/digital-cli`）；参数引擎复刻 `Muxer/BasicCommand` 的开关 toggle、位置参数覆盖、帮助 `(def: <current value>)`、退出码 100/101/104/105/200/N。
-- 验证：v0.31 `examples` 98 个带测试文件中 **25 个 `passed`（exit 0）**，其余 73 个为未实现元件/子电路（详见 `docs/parity/tools/m1_cli_progress.json` 与 `scripts/check_cli_examples.py`）；`HalfAdder` 错误期望对拍与 jar 输出逐行一致（含 `E: 0 / F: 1` 与退出码 1）。
+- 验证：v0.31 `examples` 98 个带测试文件中 **38 个 `passed`（exit 0）**（切片 2 增加 `.dig` 子电路扁平化），其余 60 个为未实现元件/Generic/未随包 lib（详见 `docs/parity/tools/m1_cli_progress.json` 与 `scripts/check_cli_examples.py`，可加 `--lib <bundle-lib>` 指定参考 `lib/`）；`HalfAdder` 错误期望对拍与 jar 输出逐行一致（含 `E: 0 / F: 1` 与退出码 1）。
+- 元素库根：当前电路父目录为主库，另合并环境变量 `DIGITAL_RS_LIB`（路径列表）与可执行文件旁 `lib/`（对应原版 jar 旁内置 `lib/`）。
 - `svg`/`stats`/`run` 目前仅实现参数解析与帮助文本，执行返回 200 并提示未实现。
 - 语言：CLI 文案当前固定英文（按 `lang_en.xml`），`--lang`/`DIGITAL_LANG` 与 7 语言表待接。

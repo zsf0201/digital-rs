@@ -428,8 +428,28 @@ fn load_circuit(path: &Path) -> Result<LoadedCircuit, String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let library = Library::scan(parent);
+    let mut library = Library::scan(parent);
+    for extra in bundled_library_roots() {
+        if extra.is_dir() {
+            library.merge(Library::scan(&extra));
+        }
+    }
     Ok(LoadedCircuit { data, library })
+}
+
+/// Bundled element library locations: `DIGITAL_RS_LIB` (path list) and a
+/// `lib/` directory next to the executable (PLAT-05).
+fn bundled_library_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(v) = std::env::var_os("DIGITAL_RS_LIB") {
+        roots.extend(std::env::split_paths(&v));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        roots.push(dir.join("lib"));
+    }
+    roots
 }
 
 fn err_text(e: &TestError, label: &str) -> String {
