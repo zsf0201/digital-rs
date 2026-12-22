@@ -70,7 +70,8 @@ def check_links(path, lines, errors):
             target_path = target.split("#", 1)[0]
             if not target_path:
                 continue
-            if not (path.parent / target_path).exists():
+            # Resolve against the repository root so the check is cwd-independent.
+            if not ((ROOT / path).parent / target_path).exists():
                 errors.append(f"{path}:{i}: broken link target '{target}'")
 
 

@@ -306,6 +306,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `499d774` | `python scripts/check_docs.py` 通过 |
 | 2026-12-22 | 记录用户答复：平台范围"先只做 Windows"（macOS/Linux 暂缓）；文档位置/格式"合适" | `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/parity/feature-audit.md`、`README.md` | `d14cf71` | `python scripts/check_docs.py` 通过（9 文件 / 146 ID / 0 错误） |
 | 2026-12-22 | 原版 Digital 缺陷深度研究（源码证据 E01–E26 + 本机 oracle 基准）与超越清单 SUP-01…18（验收目标、偏差候选 D-01…D-04、里程碑/工作流映射） | `docs/design/surpass.md`；更新 `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/design/design-brief.md`、`README.md` | `6e2154e` | `python scripts/check_docs.py` 通过（10 文件 / 146 ID / 0 错误）；证据为 master 源码只读检索 + v0.31 本机实测（见 `surpass.md` §2） |
+| 2026-12-22 | 修复 `scripts/check_docs.py` 相对链接校验依赖当前工作目录的问题（改为基于仓库根解析） | `scripts/check_docs.py` | `pending` | 从 `C:\` 与仓库根分别运行均通过（10 文件 / 146 ID / 0 错误） |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
