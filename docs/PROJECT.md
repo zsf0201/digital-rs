@@ -1,0 +1,505 @@
+# Digital-RS 项目交接与进度总文档（PROJECT）
+
+> **这是整个项目的单一事实来源（Single Source of Truth）与交接手册。**
+> 每完成一个任务（文档、设计、代码、构建、验收），**必须**在 §9「进度日志」加一行，并同步更新受影响的小节与 [`parity/parity-matrix.md`](parity/parity-matrix.md) 的状态列。
+> 目的：即使当前会话额度耗尽、换任何编辑/模型接手，只读本文档 + `parity/` + `design/` 就能无损继续。
+>
+> 最后更新：**2026-12-22** · 当前阶段：**M0 收尾（审计与设计完成，待用户评审；M1 未开始）** · 仓库：`C:\digital-rs`（`main`，无远程）
+
+## 目录
+
+1. [文档目的与维护规则](#1-文档目的与维护规则)
+2. [项目背景与目标](#2-项目背景与目标)
+3. [需求清单](#3-需求清单)
+4. [硬性约束与边界](#4-硬性约束与边界)
+5. [关键决策记录（ADR 摘要）](#5-关键决策记录adr-摘要)
+6. [架构蓝图](#6-架构蓝图)
+7. [里程碑与工作流](#7-里程碑与工作流)
+8. [环境与工具链](#8-环境与工具链)
+9. [当前进度与验证状态](#9-当前进度与验证状态)
+10. [关键事实与记忆（含坑）](#10-关键事实与记忆含坑)
+11. [开放问题（待用户确认）](#11-开放问题待用户确认)
+12. [接手手册：如何继续](#12-接手手册如何继续)
+13. [文件地图与术语表](#13-文件地图与术语表)
+
+---
+
+## 1. 文档目的与维护规则
+
+**为什么有这份文档**：用户可能因 OpenCode 额度耗尽而把项目交给其他编辑/模型继续；接手者没有本会话的记忆。本文档承担"背景 + 需求 + 约束 + 决策 + 记忆 + 进度"的全部交接职责，并给出可直接粘贴的续作提示词（§12.5）。
+
+**维护纪律（每次任务完成后执行）**：
+
+1. 在 §9.1「进度日志」表格**追加一行**：日期、任务摘要、产出文件、提交哈希（若已提交）、验证结果。
+2. 若任务的产出改变了状态：更新 [`parity/parity-matrix.md`](parity/parity-matrix.md) §1 状态列（及 §4 证据、§5 快照）。
+3. 若有新决策：追加到 §5；若有新偏差：登记到 parity-matrix §3（编号 `DEVIATION-02…`）并在此处提及。
+4. 若遇到新的环境坑/事实：追加到 §10。
+5. 更新文首"最后更新"日期与"当前阶段"。
+6. 运行 `python scripts/check_docs.py`（表格列数、相对链接、ID 引用），通过后再提交；提交信息用 `docs(progress): …` / `feat(...): …` 等约定式前缀。
+7. **不要删除或改写历史日志行**（除非修正事实并注明原因）；不要改 `feature-audit.md` 的 ID 编号。
+
+**阅读顺序**：本文档 → [`parity/README.md`](parity/README.md) → [`parity/parity-matrix.md`](parity/parity-matrix.md) → 按任务读 `feature-audit.md` 对应域 → 对应专项文档（`shortcuts.md` / `cli.md` / `test-corpus.md` / `components.csv`）→ [`design/design-brief.md`](design/design-brief.md)。
+
+## 2. 项目背景与目标
+
+- **原版**：Helmut Neemann 的 **Digital**（Java + Swing 的逻辑电路设计与仿真器，GPL-3.0）。功能极多：原理图编辑与仿真、109 个内置元件、126 个库电路（74xx、EPROM、SRAM 等）、测试向量语言与测试运行器、数据图/示波器、真值表/Quine-McCluskey/卡诺图/电路生成、FSM 编辑器与状态机综合、VHDL/Verilog 导出与协同仿真、GAL/ATF150x PLD 导出、ROM/RAM 导入导出、命令行 `test/svg/stats/run`、7 种语言、丰富的快捷键与对话框。
+- **参考版本**：master `d4f2825`（2026-11-20，只读源码树 `D:\digital-ref\Digital`）为功能依据；v0.31 发行包（`D:\digital-ref\Digital-v0.31\Digital`，`Digital.jar` + `examples/` + `lib/` + `docu/`）为行为 oracle 与示例库。两者对比：v0.31→master 无新增功能类，132 个库 `.dig` 逐字节一致（见 feature-audit §16），因此 v0.31 实跑结果对 master 目标有效。
+- **目标**：用 **Rust** 完整重写为**纯原生 GPUI 0.3 桌面应用**（不使用 WebView、不依赖 JVM/Swing），界面全面重设计为现代桌面工具风格，提供四套主题；**功能对等——用户要求"一个功能不落"**（146 个审计 ID 全覆盖）；Windows 优先并最终支持 macOS/Linux 打包与 CI。
+- **唯一有意功能性偏差**：原版 Java 元件 jar 扩展机制 → **WASM 插件 ABI**（沙箱化，由 `digital-plugin-host` 承载；`DEVIATION-01`）。除此之外不允许功能缺失。
+- **许可**：GPL-3.0（与原版兼容；保留 NOTICE 与原作者致谢）。
+- **当前阶段**：M0（第 1–2 周）——原版对等审计文档 + 设计系统/视觉稿已完成，**等待用户评审**；评审通过后进入 M1（第 3–6 周）。
+
+## 3. 需求清单
+
+### 3.1 功能需求（全部来自用户原始需求 + 审计）
+
+| # | 需求 | 验收口径 / 位置 |
+|---|---|---|
+| R1 | **功能全对等（一个功能不落）**：文件格式、编辑器、仿真内核、全部元件/库电路、外设、测试、分析综合、FSM、HDL、外部工具、CLI、GUI、i18n、平台 | `parity/feature-audit.md` 146 个 ID；`parity/parity-matrix.md` §1/§2；对等口径见 §0 |
+| R2 | `.dig` 双向兼容：能打开全部 727 个语料 `.dig`，写出的文件可被原版打开且往返不丢信息（未知属性保留） | FILE-01/02；feature-audit §1；`parity/components.csv` |
+| R3 | 测试与 CLI 行为对等：测试结论/失败行/退出码/stdout 协议一致 | `cli.md`、`test-corpus.md`、TEST-01…08、CLI-01…06 |
+| R4 | 四套主题：**墨线 Inkline**、**石墨 Graphite**、**蓝图 Blueprint**、**荧光 Phosphor**；令牌化、即时切换、持久化、对比度校验通过 | `design/design-brief.md` §2、`design/tokens.json`、I18N-04 |
+| R5 | UI 重设计："仪器，而不是仪表盘"——平面不透明面板、1px 细线、圆角 2–8px、每主题一个强调色、等宽只给数据、文字 ≥12px、无渐变文字/玻璃拟态/霓虹光晕/KPI 卡片墙 | `design/design-brief.md` §1、§2、§6、§11 |
+| R6 | 新界面要素：`Ctrl+K` 命令面板、统一设置对话框 `Ctrl+,`（新增快捷键）、标题栏主题切换器、`[原理图 \| 波形 \| 测试]` 中心视图分段（FSM 用 `[状态机 \| HDL 代码]`）、状态栏、Toast、WASM 插件管理器、中文优先 i18n | design brief §4、§8、§10；`shortcuts.md` §8 |
+| R7 | 原版全部快捷键与鼠标手势可用；新快捷键只增补不冲突；IME 文本输入统一组件 | `shortcuts.md`；design brief §9；M4 真机验收 |
+| R8 | Windows 优先打包：NSIS 按用户安装包（无需管理员）+ 便携 zip；release 不弹控制台（`windows_subsystem`）；随后 macOS/Linux 经 GitHub Actions CI 出包 | PLAT-01…07；`.github/workflows/ci.yml` |
+| R9 | 设计先行：先令牌/视觉稿、后 GPUI 实现；实现中禁止在视图里写裸色值/魔法数 | design brief §3；`scripts/gen_tokens.py --check` |
+| R10 | 文档先行：审计/契约/交接文档齐全、每任务更新 | 本文档 §1；`parity/README.md` |
+
+### 3.2 非功能需求（NFR）
+
+- **性能**：5000 元件 / 5000 导线在真实显示器上 60 fps（M0 spike 未实测，M4 必须实测）；首个窗口 260 ms 内可交互；主题切换 260 ms 不重排/不闪白；大表/长测试可接受（测试基线见 `test-corpus.md` §2）。
+- **可访问性**：对比度（正文 ≥4.5:1，控件边界 ≥3:1，`gen_tokens.py` 校验）；不依赖颜色单独传信息；全键盘可达 + 焦点环；点击目标 ≥24×24；200% 缩放不重叠；遵循系统"减少动效"；最小字号 12px。
+- **健壮性**：配置文件损坏可恢复；外部工具（GHDL/iverilog/fitter）缺失时给可操作错误；插件沙箱隔离、ABI 校验、可终止。
+- **可移植**：Windows 10/11 x64 首目标；macOS（arm64+x86_64）；Linux x64（glibc 基线）。
+
+### 3.3 交付物状态
+
+| 交付物 | 状态 | 位置 |
+|---|---|---|
+| 可构建的 Rust 工作区 + GPUI spike | 完成（仅 spike） | `Cargo.toml`、`crates/scene`、`crates/app` |
+| 四主题令牌 + 生成/校验脚本 | 完成 | `docs/design/tokens.json`、`tokens.css`、`scripts/gen_tokens.py` |
+| 24 张视觉稿（4 主题 × 6 屏幕） | 完成并目检 | `docs/design/mockups/shots/`、`design-brief.md` |
+| 对等审计 6 份文档 + 派生数据 | 完成 | `docs/parity/`（见 §13） |
+| 交接/进度总文档（本文） | 完成，持续更新 | `docs/PROJECT.md` |
+| M1–M4 产品实现（146 ID） | **0 / 146** | 待开始（§12.2） |
+
+## 4. 硬性约束与边界
+
+| 约束 | 内容 | 后果/注意 |
+|---|---|---|
+| 许可 | **GPL-3.0**（仓库 `LICENSE`、`NOTICE`；随包分发原版 `lib/`、`examples/` 时保留声明） | 不得引入不兼容许可证的代码/资产；`docu/*.pdf` 随包前需核对许可（Q8） |
+| 唯一偏差 | Java 元件 jar → WASM 插件 ABI；其余"一个功能不落" | 新偏差必须登记并经用户确认 |
+| 纯原生 UI | Rust + **GPUI 0.3**（`gpui`/`gpui_platform` 0.3.0），不用 WebView、Electron、Tauri、Swing 或 Java 运行时 | HTML 只用于 M0 视觉稿；产品 UI 全部 GPUI |
+| 磁盘/路径 | Rust `target` 目录在 **`E:\digital-rs-target`**（`CARGO_TARGET_DIR`）；C: 盘仅约 10 GB 可用 | 所有 cargo 命令设置该环境变量；不要把构建产物放大到 C: |
+| 平台顺序 | Windows 第一优先；macOS/Linux 通过 GitHub Actions CI 构建（当前无远程 URL，CI 未验证） | 本机无 macOS；签名/公证需用户提供证书（Q7） |
+| 并行母体 | 最多 **3–5 个子代理**并行；模块边界清晰；阶段性合并（staged merges） | 子代理免费额度可能耗尽（M0 已遇到）；耗尽了就自己顺序做 |
+| 设计先行 | 视觉稿/令牌先于 GPUI 实现；实现与视觉稿共用 `tokens.json` | 禁止在视图代码出现裸色值/魔法数；`python scripts/gen_tokens.py --check` 作 CI 门 |
+| 反 AI-slop | 不用渐变文字、玻璃拟态、霓虹光晕、无意义 KPI 卡片墙、成排胶囊标签、彩色 emoji、>2 级投影、循环装饰动画 | 评审时逐条对照 design brief §1/§6/§11 |
+| 中文优先 | 用户用中文沟通；界面文案中文为源语言、英文同步；文档中文（技术词英文） | 控制台输出需 UTF-8 处理（§8.5） |
+| 参考树只读 | `D:\digital-ref\Digital` 与 `D:\digital-ref\Digital-v0.31\Digital` 只读 | 任何脚本不得改写参考树；输出写 `docs/parity/tools/` 或临时目录 |
+| 禁止"修正"原版怪癖 | 对等优先：原版语义（含边界怪癖）必须保留，除非登记为偏差并经确认 | 例：Div 元件除数为 0 时按 1 处理；测试输出 64 位 mask 怪癖；CLI 位置参数覆盖怪癖（§10.3） |
+
+## 5. 关键决策记录（ADR 摘要）
+
+| 日期 | 决策 | 理由/状态 |
+|---|---|---|
+| 2026-12-20 | 工作区 `C:\digital-rs`；crate 划分：`digital-core`、`digital-components`、`digital-analysis`、`digital-fsm`、`digital-hdl`、`digital-formats`、`digital-scene`、`digital-ui`、`digital-cli`、`digital-app`、`digital-plugin-host`；保留现有 `crates/scene`（渲染基础，不承载业务语义）与 `crates/app`（当前二进制 `digital-rs`，M1 拆分） | 已批准；见 feature-audit §0 与 §6 |
+| 2026-12-20 | UI 技术栈 **GPUI 0.3.0** + `gpui_platform` 0.3.0（Windows 主目标）；HLSL 着色器经 `fxc.exe`（`.tools/fxc/`，`GPUI_FXC_PATH`） | spike 已能构建运行；真实环境验收项见 §9.3 |
+| 2026-12-20 | 工具链：Rust stable **GNU host** + `rsproxy` 镜像 + `rust-lld` 链接器 | `scripts/dev.ps1` 封装环境变量 |
+| 2026-12-20 | 设计技能采用 Taste Skill 2.6（`design-taste-frontend` + `taste-copywriting`，commit `bada7b70…`）放 `.opencode/skills/` 并提交 | 供后续 UI 工作使用 |
+| 2026-12-20 | 四主题等权；令牌单一来源 `docs/design/tokens.json` → `scripts/gen_tokens.py` → `tokens.css` + 对比度校验；JSON camelCase / CSS kebab-case / Rust snake_case | 已提交；全部对比度通过 |
+| 2026-12-20 | 设计方向"仪器，而不是仪表盘"；字体 UI Segoe UI Variable Text / 显示 Bahnschrift / 等宽 Cascadia Mono；基准窗口 1440×900（最小 1120×720） | 见 design-brief §1–§7 |
+| 2026-12-21 | Pencil MCP 无法连接 → 视觉稿改用 HTML/CSS + 无头 Chrome/Edge 渲染（`scripts/render-mockups.ps1` → 24 PNG） | 设计 brief §12；后续如 Pencil 可用不强制迁移 |
+| 2026-12-21 | 视图模式：`[原理图 \| 波形 \| 测试]` 为同一文档三种整幅中央视图；FSM 文档用 `[状态机 \| HDL 代码]` | design-brief §4 |
+| 2026-12-21 | 新设计增补：`Ctrl+K` 命令面板、`Ctrl+,` 设置（**原版无此快捷键**）、主题切换器、插件管理器、中文优先、系统减少动效 | `shortcuts.md` §8；M1 实现 |
+| 2026-12-21 | 审计口径：以 master `d4f2825` 为功能依据、v0.31 jar 为 oracle；ID 稳定不改号（146 个，14 域）；文档中文、表格工具产物 UTF-8 | feature-audit §0；parity-matrix §6 |
+| 2026-12-21 | 派生的原始数据与脚本提交进 `docs/parity/tools/`（可复跑）；临时源码摘录 `_ctx_*.txt` 等清理不入库 | 参考树可直接查；工具随时重跑 |
+| 2026-12-22 | 新增 `docs/PROJECT.md` 作为交接/进度总文档；新增 `scripts/check_docs.py` 校验表格/链接/ID 引用 | 用户要求"每次任务后记录进度"；本文件 |
+| 2026-12-22 | 修正 feature-audit GUI-05：原版设置仅菜单 Edit → Settings，无快捷键；`Ctrl+,` 属新增 | 与 `shortcuts.md` 一致 |
+| 2026-12-22 | 测试向量语言以源码为准并完整成文（含 64 位 mask=0 怪癖、随机种子、`C` 三阶段、X 展开顺序、错误键） | `test-corpus.md` §4 |
+
+## 6. 架构蓝图
+
+### 6.1 工作区与 crate 职责（目标形态）
+
+```text
+C:\digital-rs
+├─ Cargo.toml (workspace)
+├─ crates/
+│  ├─ scene/             现有：相机/绘制列表/裁剪/LOD（渲染基础，无业务语义；可演进为 digital-scene 的底层）
+│  ├─ app/               现有：GPUI spike 二进制 digital-rs（main.rs + text_input.rs）；M1 拆分为模块/迁入 digital-app
+│  ├─ digital-core/      值模型(每比特 0/1/X/Z)、事件驱动 Model/Node/Net、时钟/微步/断点、ErrorDetector、
+│  │                     测试向量解析/执行器(testing 子模块)、内存模型(ROM/RAM/DataField)；不含 UI
+│  ├─ digital-components/ 109 内置元件 + 74xx/存储/CPU 等（Rust 原生实现；元件属性键映射 Keys）
+│  ├─ digital-formats/   .dig/.fsm/.tru XStream XML 读写（未知键保留）、ROM 导入(Logisim/Intel HEX/bin)、SVG/PNG/ZIP 导出
+│  ├─ digital-analysis/  电路分析、真值表、Quine-McCluskey、表达式、卡诺图、电路生成(CircuitBuilder)、GAL/ATF、统计
+│  ├─ digital-fsm/       .fsm 模型、ValueParser、TransitionTableCreator、Optimizer/Permute、Transitions
+│  ├─ digital-hdl/       HDLModel、VHDL/Verilog 生成与 testbench、HGS 脚本、External/ExternalFile、工具链配置、CodePrinter
+│  ├─ digital-scene/     图元/符号绘制、画布命中测试/选择/连线几何、SVG/PNG 渲染（与 scene 相机/裁剪协作）
+│  ├─ digital-ui/        GPUI 视图（RootView、TitleBar、TabBar、Toolbar、面板、波形/测试/FSM/HDL 视图）、
+│  │                     主题(Global)与令牌、图标、i18n、命令面板、设置/插件管理器对话框、TextInput(IME)
+│  ├─ digital-cli/       无界面 CLI：test/svg/stats/run（stdout 协议、退出码、--lang/--help/--version）
+│  ├─ digital-plugin-host/ WASM 插件宿主（WASI 预览 1 子集 + digital:element ABI 1 + plugin.toml 清单、能力声明、沙箱/超时）
+│  └─ digital-app/       应用装配：窗口/多窗口、启动参数、配置/日志/最近文件、文件关联、打包入口（二进制 digital-rs）
+├─ docs/                 PROJECT.md + design/ + parity/
+├─ scripts/              dev.ps1, fetch-fxc.ps1, gen_tokens.py, render-mockups.ps1, check_docs.py, （待建）compare_cli.py
+└─ .github/workflows/ci.yml（草稿）
+```
+
+> 现状：只有 `crates/scene`、`crates/app` 存在；其余 crate 为 M1 计划。`digital-cli` 需保证 CLI 路径**不初始化 GPUI/窗口**（可在 `digital-app` 中先判断 `CLI` 子命令再进入无界面分支，或由 `digital-cli` 独立二进制承载后由 `digital-rs` 转发）。M1 开始时先定 `digital-core` / `digital-formats` / 主题接口，再并行。
+
+### 6.2 依赖方向（避免环）
+
+```text
+digital-formats ─┐
+digital-components ─┼─> digital-core ─> digital-analysis / digital-fsm / digital-hdl
+digital-scene ────┘         │
+digital-ui ──> digital-app（装配）；digital-cli 仅依赖 core/formats/analysis 等无 UI crate
+digital-plugin-host ──> digital-core（元件 ABI 适配）；被 digital-app/digital-ui 使用
+```
+
+- `crates/scene`（相机/绘制列表/裁剪/LOD）被 `digital-scene`/`digital-ui` 复用；不反向依赖业务语义。
+- 视图只调用统一 `Action`（工具栏/菜单/快捷键/命令面板共用），不复制逻辑（design brief §9）。
+- 主题 `Theme` 为 GPUI `Global`，从 `tokens.json`（`include_str!` + serde）加载；切换 = 替换全局 + `cx.refresh_windows()`；颜色过渡按 motion tokens 线性插值。
+- 测试向量解析/执行器归属 `digital-core::testing`（纯逻辑，先于 UI），依赖 `Model`/`Signal`/`Clock`/`ObservableValue`；CLI 与 GUI 共用。
+
+### 6.3 GPUI 视图树（M1 落地蓝图，摘自 design brief §9）
+
+```text
+RootView (theme: Theme, app: AppState)
+├─ TitleBar            brand · menus · doc title · theme switcher · window controls
+├─ TabBar              document tabs + add
+├─ Toolbar             file/edit · tools · sim transport · view seg · zoom
+├─ Workspace (flex row)
+│  ├─ LeftPanel       (256, collapsible)  Library | FsmList
+│  ├─ CenterView      (flex-1)            Schematic | Waveform | Tests | FsmGraph | HdlCode
+│  ├─ RightPanel      (296, collapsible)  Inspector (context by selection/view)
+│  └─ Canvas overlays sheet label · zoom pill · fsm pill (screen space, not affected by zoom)
+├─ StatusBar
+└─ OverlayLayer (deferred)  menus · dropdowns · command palette · dialogs · toasts · tooltips
+```
+
+### 6.4 数据流（关键路径）
+
+1. **打开 `.dig`**：`digital-formats` 读取 XStream XML（未知键保留）→ `Circuit` 模型 → `digital-components`/库解析（`lib/` 目录 + 泛型解析）→ `digital-scene` 布局/绘制 → `digital-ui` 画布显示。
+2. **仿真**：`ModelCreator` 建模型（网络/隧道/总线合并、驱动/高阻/短路检测）→ `Model.init()` → 交互 `doStep`/微步/时钟/实时时钟 → `ObservableValue` 观察者驱动画布高亮、波形/数据图、测试表。
+3. **测试**：`Testcase` 文本 → 解析/发射行 → `TestExecutor` 逐行写输入/走时钟/比较 → `TestResult` 值表（GUI 测试视图 / CLI 输出）。
+4. **CLI**：`digital-rs CLI test|svg|stats|run …` 走无界面分支，复用与 GUI 相同的 formats/core 实现。
+5. **插件**：`.wasm` + `plugin.toml` → 宿主校验 ABI/能力 → 注册到元件树"自定义 (WASM)" → 仿真调用经沙箱适配为 `digital-core` 元件。
+
+## 7. 里程碑与工作流
+
+### 7.1 里程碑
+
+| 里程碑 | 周次 | 主题 | 出口条件（详见 `parity-matrix.md` §2） | 状态 |
+|---|---|---|---|---|
+| **M0** | wk1–2 | 审计、设计、工程底座 | 审计 6 文档 + 146 ID；四主题令牌 + 24 视觉稿 + design brief；仓库/许可证/CI 草稿/GPUI spike；交接文档 | **完成，待用户评审**（2026-12-22） |
+| **M1** | wk3–6 | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 全语料往返、元件库加载、事件驱动内核 + 基础元件、画布编辑主链路 + 快捷键/鼠标、四主题落地持久化、`CLI test` 跑通 v0.31 `examples` 98 文件/414 用例 | 未开始 |
+| **M2** | wk7–12 | 全元件/74xx/存储/CPU/波形/测试/FSM/分析综合 | 109 内置 + 126 库电路全可用；CPU 示例通过；测试全链路（`F8`/`F11`/编辑器/导出）+ `dig/test` 176 过 + 4 预期失败；数据图；FSM；分析与综合；`cli test/stats` | 未开始 |
+| **M3** | wk13–18 | HDL/GAL/ATF/SVG/TCP/通用电路/WASM/i18n/示例 | VHDL/Verilog + testbench、外部 HDL 协同仿真、HGS、工具链；GAL/ATF；SVG/PNG/ZIP；Telnet/MIDI；WASM 插件 ABI + 管理器；其余 5 语言；`cli svg/run` | 未开始 |
+| **M4** | wk19–24 | 对拍、性能、三平台打包 | 全部对拍通过；真机 IME/对话框/剪贴板/快捷键/撤销/60 fps @5000/5000 验收；Windows NSIS+zip、macOS、Linux 在 CI 出包并冒烟 | 未开始 |
+
+### 7.2 并行工作流（A–E，子代理分工）
+
+| 流 | 负责范围 | 主要 crate/目录 | 关键交付与依赖 |
+|---|---|---|---|
+| **A 仿真核心 + 元件** | 值模型、Model/Node/Net、事件驱动、时钟/微步/断点、ErrorDetector、109 内置元件、库电路/74xx/存储/CPU、测试执行器 | `digital-core`、`digital-components` | 依赖契约：`ObservableValue`/`Signal`/`Clock` 接口（与 B/C 对齐）；先出核心接口再并行元件 |
+| **B 编辑器/画布/UI/主题/动效/IME** | 画布渲染/命中/选择/连线几何、图元符号、GPUI 视图树、四主题 token 落地、动效、命令面板、设置/插件 UI、TextInput(IME) | `digital-scene`、`digital-ui`、`crates/scene`、`crates/app` | 依赖 A 的只读模型快照与 C 的 `Circuit` 数据结构；M1 第 1 周先做 `theme` + 拆分 `main.rs` + 画布最小闭环 |
+| **C 文件格式 + 原版对拍** | `.dig`/`.fsm`/`.tru` 读写、库加载/泛型、ROM 导入、SVG/PNG/ZIP 导出、oracle 对拍脚本（`compare_cli.py` 等）、语料回归 | `digital-formats`、`scripts/` | 最先需要稳定 `Circuit` 数据模型（与 B 共同定义）；对拍以 `test-corpus.md`/`cli.md` 为准 |
+| **D 分析/综合/FSM/测试框架** | 电路分析、真值表、QM、表达式、卡诺图、`CircuitBuilder`、GAL/ATF、`.fsm` 模型与生成、Transitions | `digital-analysis`、`digital-fsm`、`digital-core::testing` | 依赖 A 的模型/仿真；FSM 与 TEST-07 需与 A 协调 |
+| **E HDL/外部工具/示例/i18n/打包/CI/QA** | HDLModel、VHDL/Verilog/HGS、外部 HDL 与工具链配置、WASM 宿主、i18n 键表迁移、`examples/`/`lib/` 随包、CI/打包、文档校验 | `digital-hdl`、`digital-plugin-host`、`digital-cli`、`digital-app`（装配/打包）、`scripts/`、`.github/` | 依赖 A/B/C 的稳定接口；打包与 CI 在 M1 即可先跑通 debug/Linux 交叉检查 |
+
+**协作规则**：
+
+- 同时最多 3–5 个子代理；每个代理只写自己 crate/目录的文件，跨 crate 改动先在对等接口文档/模块里约定（或由主编辑合并）。
+- **契约先行**：M1 第 1 周先落地 `digital-core` 公共类型（值/信号/时钟/模型事件）、`digital-formats::Circuit` 结构、`digital-ui::theme::Tokens`；之后 A/B/C/D 才并行。接口变更需通知所有流并更新本文件 §6。
+- **阶段性合并**：每个流完成一个可验收切片（如"`.dig` 读 + 基础元件 + 画布显示 `count4.dig`"）→ 跑 `cargo test --workspace`/`check_docs.py` → 合并到 `main` → 更新 §9 日志。避免多流长期不合并导致冲突。
+- 每个 PR/合并都要说明：影响的审计 ID、验证命令与结果、未验证项；新偏差写进 parity-matrix §3。
+- 用户若提供 GitHub 远程 URL：先推送 `main`，再启用 CI 验证（当前 `.github/workflows/ci.yml` 未运行过）。
+
+## 8. 环境与工具链
+
+### 8.1 机器与路径
+
+| 项 | 值/说明 |
+|---|---|
+| 工作目录/仓库 | `C:\digital-rs`（Git，分支 `main`，**无远程**） |
+| Rust target 目录 | `E:\digital-rs-target`（`$env:CARGO_TARGET_DIR`；C: 盘仅约 10 GB 可用） |
+| 本地工具 | `.tools/fxc/fxc.exe`（由 `scripts/fetch-fxc.ps1` 获取；`.cargo/config.toml` 设 `GPUI_FXC_PATH`；`.tools/` 已 gitignore） |
+| SQLite/其它工具 | Python 3（`python` 在 PATH）；JDK 27 `D:\java\jdk27\bin\java.exe` |
+| 参考源码（只读） | `D:\digital-ref\Digital\`（master `d4f2825`） |
+| v0.31 发行包（只读） | `D:\digital-ref\Digital-v0.31\Digital\`（`Digital.jar`、`examples/`、`lib/`、`docu/`、`ReleaseNotes.txt`） |
+| 英文文档文本 | `C:\Users\zhang\AppData\Local\Temp\opencode\digital_doc_en.txt`（105 页 PDF 提取；快捷方式 p24、CLI p22） |
+| 临时/脚本目录 | `C:\Users\zhang\AppData\Local\Temp\opencode\`（可写；本会话草稿脚本在此，非仓库内容） |
+| 代理（网络） | `http://127.0.0.1:7897`（`curl.exe` 直连 DNS 失败时用 `-x` 或 `Invoke-WebRequest -Proxy`） |
+
+### 8.2 Rust 工具链
+
+- Rust stable **GNU host**，经 `rsproxy` 镜像安装；链接器 `rust-lld`；`Cargo.toml` 依赖 `gpui = "0.3.0"`、`gpui_platform = "0.3.0"` 等。
+- 环境脚本：`scripts/dev.ps1`（设置 `PATH`/`CARGO_TARGET_DIR`/`GPUI_FXC_PATH`/代理等）；首次需 `scripts/fetch-fxc.ps1`。
+- **每次 cargo 调用的推荐写法**（避免输出丢失/卡住）：
+
+```powershell
+$env:Path = "C:\Users\zhang\.cargo\bin;$env:Path"
+$env:CARGO_TARGET_DIR = "E:\digital-rs-target"
+cmd /c "cargo test --workspace > E:\digital-rs-target\test.log 2>&1"
+if ($LASTEXITCODE -ne 0) { Get-Content E:\digital-rs-target\test.log -Tail 80 }
+```
+
+  当前基线：`cargo test --workspace` 通过（`scene` 8 个测试、`app` 0 个），约 9 秒（首次编译更久）。release 构建需要 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`（避免控制台窗口）；debug 保留控制台便于调试。
+
+### 8.3 Java/CLI 基线运行
+
+```powershell
+D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
+  -cp D:\digital-ref\Digital-v0.31\Digital\Digital.jar CLI test -circ <相对路径>
+```
+
+- 在语料根目录（`examples` 或 `dig/test`）下运行；语言取用户设置/JVM locale（本机默认中文，`-Duser.language=en` 可强制英文）；所有消息走 **stdout**；退出码见 `parity/cli.md` §6。
+- 实跑采样记录已写入 `cli.md`（含 `-verbose` 值表、`svg`、`stats` 输出）。
+
+### 8.4 设计/文档脚本
+
+| 脚本 | 作用 |
+|---|---|
+| `python scripts/gen_tokens.py` | 由 `docs/design/tokens.json` 生成 `docs/design/tokens.css` 并校验对比度；`--check` 仅校验不写 |
+| `powershell -ExecutionPolicy Bypass -File scripts/render-mockups.ps1` | 无头 Chrome/Edge 渲染 `docs/design/mockups/index.html?theme=…&screen=…` → 24 张 PNG 到 `docs/design/mockups/shots/` |
+| `python scripts/check_docs.py` | 校验 Markdown 表格列数、相对链接、`docs/parity/` 中引用的功能 ID 是否在 feature-audit 定义 |
+| `python docs/parity/tools/gen_components_csv.py` | 重新生成 `docs/parity/components.csv`（241 行） |
+| `python docs/parity/tools/test_scan_corpus.py <root>` | 扫描语料 Testcase 与特性频次 |
+| `python docs/parity/tools/test_run_baseline.py …` | v0.31 jar 基线采集（见 `test-corpus.md` §5） |
+
+### 8.5 编码、PowerShell 与工具坑（务必遵守）
+
+- **控制台中文乱码**：Windows PowerShell 默认代码页非 UTF-8。读取中文文件用 `Get-Content -Encoding UTF8`；Python 输出中文写 `io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")` 或写文件后用 `read` 工具看；PowerShell 设 `chcp 65001 > $null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8`。**不要用管道把中文常量喂给 `python -`**（代码页会破坏字面量）——把脚本写成 UTF-8 文件再运行。
+- **大文件写入限制**：`write` 工具单次 payload 约 19K 字符会失败；文档/代码分块写（每块 ≤ ~15K 字符），再用 `edit` 追加。
+- PowerShell 5 没有 `Join-String`；脚本兼容 PS 5.1。
+- 命令行工具链输出重定向到日志文件（`cmd /c "… > log 2>&1"`），再读尾部，避免输出吞掉。
+- `curl.exe` 可能 DNS 失败：用代理 `http://127.0.0.1:7897` 或 `Invoke-WebRequest`、或 `webfetch`/`websearch` 工具；GitHub REST API 未认证时限额很低。
+- **子代理额度**：M0 期间子代理免费额度已耗尽；若调用失败不要重试等待，直接自己做或让用户补充额度。
+- **Pencil MCP** 在本环境无法连接 Pencil 应用（工具调用不可用）；视觉稿走 HTML/CSS 方案。
+- Git 身份（仓库本地）：`zsf0201 <121466113+zsf0201@users.noreply.github.com>`；提交时 LF→CRLF 警告无害；无远程/未推送。
+- `git status` 里出现 `docs/parity/tools/__pycache__` 已被 `.gitignore` 忽略；不要提交 `prefs/`、`_ctx_*` 等草稿。
+
+## 9. 当前进度与验证状态
+
+### 9.1 进度日志（每次任务后追加；不要删除历史行）
+
+| 日期 | 任务 | 产出 | 提交 | 验证 |
+|---|---|---|---|---|
+| 2026-12-20 | 仓库初始化：workspace、GPUI 0.3 spike、审计工具、Taste 设计技能、许可证/CI 草稿 | `Cargo.toml`、`crates/scene`、`crates/app`、`scripts/{dev,fetch-fxc}.ps1`、`.github/workflows/ci.yml`、`LICENSE`/`NOTICE`/`README.md`、`.opencode/skills/`、`docs/parity/tools/*` 初版 | `f5499a1` | `cargo test --workspace` 通过（scene 8 / app 0，~9 s） |
+| 2026-12-20 | 四主题令牌与对比度校验、HTML 视觉稿（24 张）、design brief | `docs/design/tokens.json`、`tokens.css`、`design-brief.md`、`mockups/*`、`scripts/gen_tokens.py`、`scripts/render-mockups.ps1` | `1ad127b` | 四主题对比度全部通过；24 张 PNG 已渲染并目检 |
+| 2026-12-20 | 测试基线采集与元件清单：v0.31 示例 + master `dig/test` 实跑；`components.csv` 生成 | `docs/parity/tools/test_baseline*`、`test_baseline_dig_test*`、`test_scan_corpus.py`、`test_run_baseline.py`、`gen_components_csv.py`、`docs/parity/components.csv` | `__COMMIT__` | v0.31：98/98 文件、414/414 用例通过；`dig/test`：176 过 + 4 预期失败；components 241 行（108+1+126+6） |
+| 2026-12-21 | 功能审计（146 ID / 14 域） | `docs/parity/feature-audit.md` | `__COMMIT__` | 表格校验 0 错行；ID 计数 146（FILE 15、EDIT 21、SIM 12、COMP 15、PERIPH 9、TEST 8、ANALYSE 11、FSM 5、HDL 9、EXT 6、CLI 6、GUI 15、I18N 7、PLAT 7） |
+| 2026-12-21 | 快捷键与鼠标交互契约 | `docs/parity/shortcuts.md` | `__COMMIT__` | 205 行；修正原版事实（无 `Ctrl+,`、无 `Ctrl+Shift+N`、无双击进子电路、`F11`=全部测试、`Ctrl+0..9`/`0..9` 视图收藏、`P` 锁定可用） |
+| 2026-12-21 | 命令行契约与 v0.31 实跑样本 | `docs/parity/cli.md` | `__COMMIT__` | 234 行，表格 0 错行；`test/svg/stats/run` 参数、输出、退出码 0/N/100/101/104/105/106/200/203 |
+| 2026-12-22 | 测试语料清单、基线核对、测试向量语言规范、对拍方案 | `docs/parity/test-corpus.md` | `__COMMIT__` | 441 行，表格 0 错行；逐文件核对 `Parser.java` 等源码；对账 199 vs 201、522 |
+| 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `__COMMIT__` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
+| 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `__COMMIT__` | `python scripts/check_docs.py` 通过 |
+
+> 当前批次提交：`__COMMIT__`（9 条 2026-12-20～22 的未提交产出合并为一次提交；提交后回填哈希并 amend）。
+
+### 9.2 已验证 / 未验证
+
+**已验证（有证据）**：
+
+- `cargo test --workspace` 通过（`crates/scene` 8 个测试；`crates/app` 0 个）；GPUI 0.3 spike 可编译运行。
+- `python scripts/gen_tokens.py --check`：四主题对比度全部通过（正文/次要文字/强调色文字 ≥4.5:1，控件边界 ≥3:1）。
+- 24 张视觉稿渲染完成并目检；`docs/design/mockups/shots/<theme>-<screen>.png`。
+- 基线：v0.31 jar 跑 `examples` 98/98 文件、414/414 用例通过；跑 master `dig/test` 176 文件过、4 个 `*Error` 预期失败（197 行过 + 3 行失败 + 1 建模型错误）。
+- 文档自检 `python scripts/check_docs.py`（表格列数、相对链接、ID 引用）。
+
+**尚未验证（接手者注意）**：
+
+- GPUI spike 的**真实环境验收**全部未做：真实 Windows 微软拼音 IME 组合输入、原生打开/保存对话框点击、系统剪贴板往返、完整快捷键/撤销链、真实显示器上 5000/5000 元件 60 fps（M0 清单，M4 前必须补；M1 的 TextInput/画布也要真机试）。
+- `.github/workflows/ci.yml` 从未在 GitHub 上运行（无远程 URL；Q10）；macOS/Linux 构建、代码签名/公证（Q7）、NSIS 安装包均未做。
+- release 构建下 `windows_subsystem = "windows"` 不弹控制台未实测。
+- master `src/main/dig` 的 198 个非 lib 示例未用 jar 跑基线（含 master 新增 10 个示例；其中 `test/CounterWithTest.dig` 有 `Failing` 标签）。
+- `docu/*.pdf` 随包分发的许可证核对（Q8）；`-LaTeX`/`-highContrast` 等 SVG 选项与 jar 的差异摘要未做。
+- 中文/英文之外语言的 CLI 文案未实跑（仅按 `lang_*.xml` 核对）。
+
+### 9.3 当前待办（下一步）
+
+1. **等待用户评审**：视觉稿（`docs/design/mockups/shots/` + `design-brief.md`）、对等文档（`docs/parity/`）、本文档；收集 §11 开放问题答复（应用名/包名、附加主题/紧凑密度、主题与布局反馈、文档位置偏好）。
+2. 评审通过后启动 **M1**：先定接口（`digital-core` 值/模型/事件、`digital-formats` Circuit 读写、`digital-ui` 主题令牌加载）→ 拆分 `crates/app/src/main.rs` 为模块 → 建立 `digital-core`/`digital-formats`/`digital-ui` 等 crate 骨架 → 按 §7.2 启动工作流 A–E（3–5 个子代理，契约先行、阶段合并）。
+3. 尽早向用户索要 GitHub 仓库 URL（Q10）以便推送并验证 CI；打包相关在 M1 先做 debug 自用，M4 完成安装包。
+
+## 10. 关键事实与记忆（含坑）
+
+### 10.1 基线与规模数字（速查）
+
+| 项 | 数值 |
+|---|---|
+| 参考源码规模 | `src/main/java` 840 文件 / 101,222 行；`src/test/java` 245 文件 / 24,528 行；v0.31→master 顶层类 750→840（+89 `package-info` + `CLI`，无新功能类） |
+| 语料 `.dig` | 共 727：`src/main/dig` 330（含 `lib/` 132）+ `src/test/resources/dig` 390（`dig/test` 216 + 其他 171）+ `src/test/resources` 其余 7 |
+| 元件 | 109 内置（108 树内 + 1 遗留 `Diode`）+ 126 库电路 + 6 个 `-inc` 片段 = 241 行；74xx 库电路 118 个 |
+| 属性键 `Keys` | 138 个（`keys_full.tsv`） |
+| 语言 | 7：en 1634 / de 1634 / es 1619 / fr 1616 / it 1535 / pt 1619 / zh 1615 键；zh 缺 19 键（`lang_missing.tsv`） |
+| `.fsm` 示例 | 9 个（counter10、rotDecoderMealy/Moore、SevenSegCounter、stepperHalfStep/Simple、trafficLightBlink/Medwedew/Moore） |
+| 功能审计 | 146 ID / 14 域（计数见 §9.1 第 4 行） |
+| 测试基线 v0.31 examples | 189 文件 / 98 带测试 / 414 用例 / 98 文件通过 / 414 用例通过 / 79.6 s |
+| 测试基线 master `dig/test` | 216 文件 / 180 带测试 / 201 用例 / 176 文件通过 + 4 预期失败 / 197 行过 + 3 行失败 + 1 错误 / 110.1 s |
+| master `src/main/dig` | 330 文件 = 198 非 lib（102 带测试、420 用例，419 启用）+ 132 lib（53 带测试、103 用例）；启用合计 522 |
+| 预期失败夹具（`dig/test`） | `fet/burn_Error.dig`（exit 1，33%）、`switch/burn2Error.dig`（exit 2，`err_pullUpAndDown`）、`switch/burnError.dig`（exit 2，`err_burnError`）、`transp/crossTestError.dig`（exit 1，`err_duplicatePinLabel`，0 行失败但退出 1） |
+| 视觉稿 | 4 主题 × 6 屏幕 = 24 张 PNG（1440×900）；主题：`inkline`/`graphite`/`blueprint`/`phosphor` |
+
+### 10.2 原版行为修正与怪癖（**不要"修正"**，对等优先）
+
+- **Div 除零**：`core/arithmetic/Div.java` 有符号与无符号分支都在 `bv == 0` 时把除数置 1（`if (bv == 0) bv = 1;`）——不是报错也不是 X。
+- **测试比较 64 位怪癖**：`MatchedValue.mask = (1L << bits) - 1`；`bits==64` 时 Java 移位取模 → `mask=0` → 走 `mask==0` 的完整 64 位精确比较；`bits<64` 时按 mask 截取（期望值高位被忽略）。详见 `test-corpus.md` §4.6。
+- **测试时钟列**：`C` 行依次 `doStep` → 时钟拉高 `doStep` → 时钟取反恢复 → 最后再 `doStep`（共 3 次）；行发射流式执行（`while` 依赖实时输出）；零行用例不算通过（`failed (100%)`）。
+- **测试环境细节**：`X` 输入展开成 `2^k` 行、描述追加 `;X=<n>`；`/pin` 按引脚号解析；`_out` 回读双向输入；`declare` 为 64 位输出；`init/memory/program` 在 `model.init()` 前一次性应用；`random()` 用 Java `Random` 无符号余数，seed 默认 `currentTimeMillis`；`resetRandom;` 复位到同一 seed。
+- **`TestExamples` 语义**：`*Error.dig` 必须失败（14 个夹具，名字以 `Error.dig` 结尾）；标签含 `"Failing"` 期望不通过；lib 路径电路 `lockedMode=true`；泛型电路需解析并清理 `GEN_ARGS_KEY`/`GenericInitCode`；`dig/test` 静态 201 用例但断言 199（`crossTestError.dig` 与 `fet/burn_Error.dig` 在 `ToBreakRunner` 构造期抛错提前返回，不计入）。
+- **v0.31 额外输出**：`74xx/CrazySmallCPU.dig` 模型加载期多 18 行旧 ROM 日志；`processor/ProcessorHDLTest.dig` 的 `JMP short back` 为禁用用例（144 总/143 启用）。
+- **CLI 怪癖**：所有消息（含错误）走 **stdout**；布尔参数是开关（出现即取反、不消费值）；位置参数按非可选槽位顺序填，可覆盖先前 `-name` 值且不移动游标（`test -circ a.dig -verbose maybe` 会把 `-circ` 改为 `maybe`）；帮助里的 `(def: …)` 显示当前值（可能已被改写）；未知子命令含 `-h` → 101；`test` 退出码 = 失败计数（`ErrorDetector` 追加错误也各计 1）；`-tests` 只取测试文件的 Testcase。详见 `cli.md`。
+- **原版快捷键事实**：**原版没有 `Ctrl+,` 设置快捷键**（仅菜单 Edit → Settings；`Ctrl+,` 是新设计新增）、没有 `Ctrl+Shift+N`、没有"双击进入子电路"（在自定义电路元件属性对话框点"打开电路"按钮 `attr_openCircuitLabel`）；`F11` = 运行全部测试；`Ctrl+0..9` 保存视图/`0..9` 恢复；`P`（烧录）在锁定电路中也可用；`F4` 演示模式、`F5` 元件树、`F6` 数据表、`F7` 快进到断点、`F8` 运行测试、`F9` 分析、`F1` 适应窗口。
+- **v0.31 可作 master oracle**：无新功能类、132 库文件逐字节一致；master 示例多 10（`graphicRam/mandelbrot/*` 5、`test/*` 5）少 1（`hdl/BASYS3_IOs.dig`）；`test/CounterWithTest.dig` 含 `Failing` 标签。
+- **设计数据**：四主题强调色 `inkline #B83A24`、`graphite #D68E58`、`blueprint #1565A8`、`phosphor #58E397`；画布底纹：墨线/石墨/荧光点阵、蓝图网格；标题栏 36 / 标签栏 34 / 工具栏 40 / 左面板 256 / 右检查器 296 / 状态栏 26；最小窗口 1120×720；动效 80/120/180/260/360 ms，缓动 `cubic-bezier(0.2,0,0,1)`；命令面板 `Ctrl+K` 宽 580、距顶 92；字号阶梯 12/13/15/20/28/40，最小 12px。
+- **CLI 对拍归一化**：路径分隔符、换行（CRLF→LF）、locale（建议固定 `en` 或分别做 zh/en 两套快照）、过滤 `CrazySmallCPU` 的 18 行旧日志；`err_testDataExpected…` 英文原文尾部带 4 个空格+换行须照搬。
+
+### 10.3 尚未实现的承诺（防止误以为已完成）
+
+- 所有 146 个产品功能均为"未开始"；现有 `crates/app` 只是 spike（含 `text_input.rs` 试验），不是 M1 架构。
+- `docs/design/mockups/index.html` 中数据（`count4.dig`、`traffic_fsm.dig`、`count4_tb.dig`）是设计示例，M1 起替换为真实 `.dig`/仿真结果。
+- 视觉稿未覆盖：HDL 编辑器、设置对话框、插件管理器、导入向导的详细稿（进入对应里程碑前按 design brief 补）。
+- `scripts/compare_cli.py`、Rust 侧黄金测试、NSIS/打包脚本、`digital-*` crate 均未创建。
+
+## 11. 开放问题（待用户确认）
+
+> 来源：`parity/feature-audit.md` §17（Q1–Q10）+ 本次设计与交接新增（Q11–Q13）。**未答复前按"当前建议"作为临时默认值**，不阻塞 M1 骨架；涉及对外发布的（Q1/Q7/Q10）在 M4 前必须确认。
+
+| # | 问题 | 当前建议（临时默认） | 阻塞/影响 |
+|---|---|---|---|
+| Q1 | 应用显示名与可执行文件名、包标识、发布者 | 显示名 **Digital RS**（标题栏暂用 `Digital-RS` 字标），可执行文件 `digital-rs.exe`，包标识 `dev.zsf0201.digital-rs` | NSIS、文件关联、图标、关于页；M1 内可先占位 |
+| Q2 | 是否保留原版 `ColorScheme` 预设/自定义配色（四主题之外） | 四主题取代；SVG/PNG 的 `-highContrast`/`-monochrome` 保留；自定义配色不进 M1–M4 | 仅 GUI-13 标记 |
+| Q3 | 是否读取旧 `.digital.cfg`/Java Preferences 迁移设置 | 不读取；M3 可加低优先级"导入 Java 设置"工具 | 无 |
+| Q4 | `experimental` 模式（动画 GIF 导出）是否保留 | 保留隐藏开关/CLI 标志，M4 补齐 | FILE-10 排期 |
+| Q5 | MIDI / Telnet 后端优先级与许可 | Telnet 用纯 Rust 标准库；MIDI 用 `midir`（MIT）或延后到 M4 | PERIPH-05/06 |
+| Q6 | CI 是否安装 JRE + 下载 v0.31 `Digital.jar` 作对拍 oracle | jar 不进仓库；CI 可选 job 用 `DIGITAL_REF_JAR` secret/缓存；默认 `cargo test` 只跑内嵌黄金用例 | PLAT-04、test-corpus L4 |
+| Q7 | macOS 签名/公证证书；Linux 发行格式 | 先做 ad-hoc `.app` + `.dmg`、Linux `tar.gz` + AppImage（+ 可选 `.deb`） | M4 前需答复 |
+| Q8 | 是否随包分发原版 `docu/*.pdf` 与示例 | `lib/`（132）+ `examples/`（v0.31 189 + master 增补，按 GPL-3.0 保留 NOTICE）随包；PDF 许可证核对后再定，帮助中心提供中文重写版 | PLAT-05、GUI-11 |
+| Q9 | 四主题之外是否加高对比度主题 / 紧凑密度（行高 24） | 不做；四主题已含浅色/深色各二且对比度全过 | I18N-04 范围 |
+| Q10 | GitHub 仓库 URL（推送与 CI 实跑） | 待用户提供 | **阻塞 PLAT-04 实际运行与远程备份** |
+| Q11 | 交接/进度文档的位置与格式偏好（当前 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`） | 保持现状：单一 `PROJECT.md` 总文档 + `parity/` 专项文档；每次任务追加进度日志 | 文档维护习惯 |
+| Q12 | 四主题与视觉稿评审意见：首选主题/默认策略、是否调整布局或配色 | 首次启动跟随系统浅/深（映射墨线/石墨），之后以用户选择为准；四主题等权 | M1 主题落地 |
+| Q13 | 应用正式命名相关的中文名/字标写法（`Digital-RS` 或 `Digital RS`） | 标题栏 `Digital-RS`（`RS` 用强调色），安装包/关于页用 `Digital RS` | 同 Q1 |
+
+## 12. 接手手册：如何继续
+
+### 12.1 开工检查清单
+
+1. 读 §9（当前进度）、§11（开放问题），再看 `parity/parity-matrix.md` §0/§1/§5。
+2. `git -C C:\digital-rs log --oneline -8` 与 `git status`（应干净；`main` 分支；无远程时不要 push）。
+3. 检查环境：`D:\digital-ref\Digital` 与 `D:\digital-ref\Digital-v0.31\Digital` 存在；`.tools/fxc/fxc.exe` 存在（否则 `powershell -ExecutionPolicy Bypass -File scripts/fetch-fxc.ps1`）；`E:\digital-rs-target` 可用。
+4. 跑基线：`python scripts/check_docs.py`；`python scripts/gen_tokens.py --check`；`cargo test --workspace`（按 §8.2 设置环境变量与日志重定向）。
+5. 如用户已给远程 URL：`git remote add origin <url> && git push -u origin main`，观察 GitHub Actions 首次运行（`.github/workflows/ci.yml` 未经实测，失败先修 CI）。
+
+### 12.2 M1 建议顺序（评审通过后；可按用户明确指示调整）
+
+1. **契约与骨架（wk3 前半）**：
+   - 定义 `digital-core` 公共接口：`Bits`/`ObservableValue`（多比特、每比特 0/1/X/Z）、`Signal`、`Clock`、`Model` 事件与观察者、`Node` trait、`ErrorDetector` 接口；写接口级单元测试（值模型/网络合并/驱动冲突）。
+   - 定义 `digital-formats::Circuit` 数据结构（元素/属性/导线/测量顺序/测试数据，未知属性保原始值）与 `.dig` reader（先覆盖 727 语料的读；writer 随后做往返测试）；解析器/写入器对应的 XStream 类型标签清单见 feature-audit FILE-01。
+   - `digital-ui`（或先在 `crates/app` 内分模块）加载 `tokens.json` 为 `Theme` Global；实现四主题切换（260 ms 过渡、持久化）与最小窗口骨架（TitleBar/TabBar/Toolbar/左右面板/StatusBar）。
+   - 拆分 `crates/app/src/main.rs`（当前含 spike 与 `text_input.rs`），保留可执行名 `digital-rs`；`CLI` 子命令分支必须不初始化窗口/GPU。
+2. **画布 + 仿真最小闭环（wk3–4）**：加载 `lib/` 元件库目录；用 `crates/scene` 相机/裁剪渲染真实 `.dig`（只读）；`digital-core` 事件驱动 + 基础元件（And/Or/Not/XOr/In/Out/Clock/Switch/LED/Tunnel/Splitter/Const/Ground/VDD/Probe）→ 跑通 `combinatorial/FullAdder.dig` 等简单示例；画布缩放/平移/适应窗口/选择（`shortcuts.md`）。
+3. **编辑主链路（wk4–5）**：放置/移动/连线/折线/删除/撤销重做/复制粘贴/属性对话框/标签与隧道/查找；快捷键与鼠标按 `shortcuts.md` 逐项核对。
+4. **测试解析器 + 执行器 + CLI `test`（wk5–6）**：按 `test-corpus.md` 实现 `digital-core::testing` 与 `digital-cli test`；目标：v0.31 `examples` 98 文件/414 用例全过（`test_baseline.json`），`dig/test` 4 个 `*Error` 行为一致。
+5. **并行展开**：接口冻结后按 §7.2 启动 A–E 子代理（元件全量、格式往返/对拍、UI 面板/波形/主题、分析/FSM、i18n/打包），每完成一个切片即合并、跑测试、更新 §9 日志与 `parity-matrix` 状态。
+6. **契约变更**：任何公共数据结构/接口变化，先改文档/接口再通知全部流；不要在一个 PR 中同时改多个流的核心数据结构。
+
+### 12.3 每任务收尾模板（照抄执行）
+
+1. 验证：`cargo fmt --check`（若已配置）、`cargo test --workspace`、`python scripts/check_docs.py`、`python scripts/gen_tokens.py --check`（涉及设计时）；把命令与结果写进日志。
+2. 更新本文档 §9.1：追加一行 `| YYYY-MM-DD | 任务摘要 | 产出路径 | \`hash\` | 验证结果 |`（未提交时 hash 暂写 `pending`，提交后回填）。
+3. 更新 `parity/parity-matrix.md`：§1 对应能力域状态/备注；§4 证据（若有）；§5 快照；新偏差 → §3。
+4. 更新 §10（新坑/新事实）与 §11（用户答复）。
+5. 提交：`git add -A && git commit -m "<type>(<scope>): <摘要>"`（type：`feat`/`fix`/`docs`/`design`/`chore`/`test`/`refactor`；scope 如 `core`、`ui`、`parity`、`progress`、`design`）。有远程后：`git push` 并确认 CI 通过。
+6. 告知用户：完成了什么、怎么验证、下一步/需要用户决定的事（中文、简洁）。
+
+### 12.4 给新编辑/模型的续作提示词（可直接粘贴）
+
+```text
+你在接手 C:\digital-rs 的 Digital-RS 项目：用 Rust + GPUI 0.3 原生重写 Helmut Neemann 的 Digital（逻辑电路设计与仿真器），GPL-3.0；用户要求功能对等“一个功能不落”（146 个审计 ID），唯一有意功能性偏差是 Java 元件 jar → WASM 插件 ABI；界面按四主题重设计（墨线/石墨/蓝图/荧光）。
+
+请先按顺序阅读（不要跳过）：
+1) docs/PROJECT.md —— 背景、需求、硬约束、决策、架构、环境与工具链坑、进度日志、原版怪癖、接手手册（§12）。
+2) docs/parity/README.md 与 docs/parity/parity-matrix.md（§0 口径、§1 能力域状态、§2 里程碑出口、§3 偏差、§5 当前完成度）。
+3) docs/design/design-brief.md 与 docs/design/tokens.json（四主题、版式、组件、动效、GPUI 视图树）。
+4) 按当前任务读专项文档：docs/parity/feature-audit.md（对应 ID 的验收要点与源码依据）、shortcuts.md、cli.md、test-corpus.md、components.csv。
+
+环境和操作要点：
+- 仓库 C:\digital-rs（main，无远程，除非用户已给 URL）；参考树 D:\digital-ref\Digital（master d4f2825）与 D:\digital-ref\Digital-v0.31\Digital 只读。
+- 所有 cargo 命令：设置 CARGO_TARGET_DIR=E:\digital-rs-target，并重定向日志（见 PROJECT.md §8.2）；中文乱码/管道写法见 §8.5。
+- 不要“修正”原版怪癖（Div 除数为 0 按 1、测试 64 位掩码、CLI 位置参数覆盖等，见 PROJECT.md §10.2）；新功能偏差须登记并让用户确认。
+- 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
+
+当前阶段与任务：<以 docs/PROJECT.md §9 的“当前阶段/下一步”为准；并在此写清本次具体任务>。
+完成定义：跑验证（cargo test --workspace、python scripts/check_docs.py 等）→ 在 docs/PROJECT.md §9.1 追加进度行 → 同步 parity-matrix 状态/证据 → 提交 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
+```
+
+## 13. 文件地图与术语表
+
+### 13.1 仓库文件地图
+
+```text
+C:\digital-rs
+├─ README.md                 项目简介（中文）、构建/开发说明
+├─ LICENSE (GPL-3.0) / NOTICE
+├─ Cargo.toml / Cargo.lock / .cargo/config.toml
+├─ crates/
+│  ├─ scene/                 相机/裁剪/LOD/绘制列表（8 tests）
+│  └─ app/                   GPUI spike 二进制 digital-rs（main.rs, text_input.rs）
+├─ docs/
+│  ├─ PROJECT.md             ★ 本文档（交接/进度总账）
+│  ├─ design/
+│  │  ├─ design-brief.md     设计契约
+│  │  ├─ tokens.json         令牌单一来源（四主题 + 尺寸/字体/动效）
+│  │  ├─ tokens.css          生成物（勿手改）
+│  │  └─ mockups/            index.html + assets + shots/（24 PNG）
+│  └─ parity/
+│     ├─ README.md           索引 + 方法 + tools 清单
+│     ├─ feature-audit.md    ★ 146 ID 功能审计（含 §15 偏差、§16 版本对账、§17 开放问题）
+│     ├─ parity-matrix.md    ★ 对等矩阵与状态总账
+│     ├─ shortcuts.md        快捷键与鼠标契约（§8 新增快捷键）
+│     ├─ cli.md              CLI 契约 + 实跑样本 + 退出码
+│     ├─ test-corpus.md      测试语料 + 向量语言规范 + 对拍方案
+│     ├─ components.csv      241 行元件清单
+│     └─ tools/              派生数据与可复跑 Python 脚本（见 parity/README）
+├─ scripts/
+│  ├─ dev.ps1 / fetch-fxc.ps1 / gen_tokens.py / render-mockups.ps1 / check_docs.py
+├─ .github/workflows/ci.yml  CI 草稿（未验证）
+├─ .opencode/skills/         Taste Skill 2.6（design-taste-frontend, taste-copywriting）
+└─ .tools/                   本地 fxc.exe（gitignore）
+```
+
+### 13.2 术语表
+
+| 术语 | 含义 |
+|---|---|
+| `.dig` | Digital 电路文件（XStream XML：`<circuit>` + `<visualElements>` + `<wires>` + `<attributes>` 等；版本 1） |
+| Testcase / Testdata | `.dig` 中的测试向量元素（`Label`/`Testdata`/`Enabled`/可选泛型代码）；`dataString` 为测试向量文本 |
+| 测试向量语言 | 表头 + 行 + 语句（`repeat`/`loop`/`while`/`let`/`declare`/`init`/`memory`/`program`/`resetRandom`）+ 表达式/函数（详见 `test-corpus.md`） |
+| `X` / `Z` / `C` | 不关心（输入展开为 0/1 组合；输出恒通过）/ 高阻 / 时钟列（走完整时钟周期） |
+| `_out` / `/pin` | 双向输入的回读输出列 / 按引脚号绑定表头名 |
+| 隧道（Tunnel） | 同名隧道跨区域/跨页连接网络 |
+| 通用电路（Generic） | 参数化子电路：`GenericCode`/`GenericInitCode` + `ResolveGenerics` 生成具体电路 |
+| `lockedMode` | 电路只读属性；库电路必须为 true（`TestExamples` 断言） |
+| `ErrorDetector` | 模型运行中的节点/引脚/网络错误收集器；`*Error.dig` 与 CLI 退出码依赖它 |
+| 烧录（burn / CHECKBURN） | Fuse/Diode/FGFET 等可编程元件的检查与编程阶段（`P` 键） |
+| 微步 / 数据表 / 数据图 | `doMicroStep` 逐门推进；`F6` 值表；`ScopeTrigger`/波形视图 |
+| 真值表 / `.tru` / QM / 卡诺图 | 分析模块：`TruthTable`、Quine-McCluskey 最小化、`KarnaughMap` |
+| `CircuitBuilder` | 由真值表/表达式生成电路（AND/OR/NOT、仅 NAND、仅 NOR、JK、LUT） |
+| FSM / `.fsm` | 有限状态机文件与编辑器；Moore/Mealy/Medwedew；状态值、迁移条件、编号优化 |
+| HGS | "Digital HDL Generator Script"（HDL 导出的脚本引擎） |
+| HDL / testbench / External | 电路导出 VHDL/Verilog 与 testbench；`External`/`ExternalFile` 内嵌或外链 HDL 与 GHDL/iverilog 协同仿真 |
+| GAL / ATF150x / JEDEC / CUPL | 可编程逻辑器件：GAL16v8/22v10 熔丝图 `.jed` 与 `.pld`；ATF1502/1504/1508 的 CUPL/CHN/TT2/PL 与 fitter |
+| `-inc.dig` | 通用电路的包含片段（不作为独立元件出现在树中） |
+| IEEE / DIN | 两套元件符号风格（IEC/DIN 德式与 IEEE）；可切换 |
+| Probe / Data / ScopeTrigger | 探针输出、数据表信号、数据图/示波器触发元件 |
+| WASM 插件 ABI | 取代 Java 元件 jar 的插件机制（WASI 子集 + `digital:element` + `plugin.toml`）——唯一有意偏差 |
+| 四个里程碑 | M0 审计/设计；M1 核心+格式+编辑器+基础元件+四主题；M2 全元件/测试/FSM/分析；M3 HDL/PLD/插件/i18n；M4 对拍/性能/打包 |
+
+
+
+

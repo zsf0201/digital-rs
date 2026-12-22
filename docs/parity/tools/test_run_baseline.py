@@ -105,8 +105,6 @@ def run_one(entry, examples, jar, timeout):
         notes.extend(disabled_notes)
         rec["notes"] = "; ".join(notes)
         return rec
-    if disabled_notes:
-        rec["notes"] = "; ".join(disabled_notes)
 
     try:
         proc = subprocess.run(
@@ -145,8 +143,12 @@ def run_one(entry, examples, jar, timeout):
         if rec["status"] != "passed":
             rec["raw_output_tail"] = clean_lines(text)[-30:]
         if disabled_notes:
-            rec["notes"] = "; ".join(
-                x for x in [rec["notes"]] + disabled_notes if x)
+            parts = [x for x in [rec["notes"]] + disabled_notes if x]
+            dedup = []
+            for x in parts:
+                if x not in dedup:
+                    dedup.append(x)
+            rec["notes"] = "; ".join(dedup)
     except subprocess.TimeoutExpired:
         rec["duration_ms"] = int((time.monotonic() - t0) * 1000)
         rec["status"] = "timeout"

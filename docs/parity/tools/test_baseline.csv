@@ -1,7 +1,7 @@
 path,has_test,status,test_cases,tests_passed,tests_failed,exit_code,duration_ms,notes
 74xx/74xx_xor.dig,true,passed,1,1,0,0,3391,
 74xx/counter.dig,false,no_test,0,0,0,,0,
-74xx/CrazySmallCPU.dig,true,passed,1,1,0,0,3358,0002 | 0003 | 0005 | 0008 | 0013
+74xx/CrazySmallCPU.dig,true,passed,1,1,0,0,3358,"extra stdout during model load (18 lines, old ROM manager); unnamed testcase passed"
 74xx/decimalCounter.dig,true,passed,1,1,0,0,3358,
 74xx/hexCounter.dig,true,passed,1,1,0,0,3266,
 74xx/trafic.dig,false,no_test,0,0,0,,0,
@@ -115,7 +115,7 @@ processor/HDLExample.dig,true,passed,1,1,0,0,2687,
 processor/IntrExample.dig,false,no_test,0,0,0,,0,
 processor/Processor.dig,false,no_test,0,0,0,,0,
 processor/ProcessorHDL.dig,false,no_test,0,0,0,,0,
-processor/ProcessorHDLTest.dig,true,passed,143,143,0,0,4562,disabled testcase: JMP short back; disabled testcase: JMP short back
+processor/ProcessorHDLTest.dig,true,passed,143,143,0,0,4562,disabled testcase: JMP short back
 processor/ProcessorIntr.dig,false,no_test,0,0,0,,0,
 processor/ProcessorTest.dig,true,passed,146,146,0,0,4889,
 processor/ProcessorVonNeumann.dig,false,no_test,0,0,0,,0,

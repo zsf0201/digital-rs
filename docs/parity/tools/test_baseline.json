@@ -57,7 +57,7 @@
     "6765unnamed"
    ],
    "failed_tests": [],
-   "notes": "0002 | 0003 | 0005 | 0008 | 0013",
+   "notes": "extra stdout during model load (18 lines, old ROM manager); unnamed testcase passed",
    "features": [
     "clock-col(C)",
     "num:hex",
@@ -2265,7 +2265,7 @@
     "INR"
    ],
    "failed_tests": [],
-   "notes": "disabled testcase: JMP short back; disabled testcase: JMP short back",
+   "notes": "disabled testcase: JMP short back",
    "features": [
     "clock-col(C)",
     "init",

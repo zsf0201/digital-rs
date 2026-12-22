@@ -1,0 +1,4039 @@
+{
+ "generated_at": "2026-12-20T10:22:23",
+ "examples_root": "D:\\digital-ref\\Digital\\src\\test\\resources\\dig\\test",
+ "jar": "D:\\digital-ref\\Digital-v0.31\\Digital\\Digital.jar",
+ "command_template": "java -cp <Digital.jar> CLI test -circ <relative .dig path>",
+ "files_total": 216,
+ "files_with_tests": 180,
+ "test_cases_total": 201,
+ "status_counts": {
+  "passed": 176,
+  "failed": 4
+ },
+ "elapsed_ms": 110077,
+ "results": [
+  {
+   "path": "burnError.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "delay.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2921,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "eeprom.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2827,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "loop",
+    "val:Z"
+   ]
+  },
+  {
+   "path": "highz.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2875,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "High Z"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:X",
+    "val:Z"
+   ]
+  },
+  {
+   "path": "inAsOutTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2906,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "monoflop.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3187,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "prng.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "programTestData.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3264,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "Test 1",
+    "Test 2"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "num:hex",
+    "program",
+    "val:C"
+   ]
+  },
+  {
+   "path": "programTestSignal.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3110,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "Test 1",
+    "Test 2"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "init"
+   ]
+  },
+  {
+   "path": "rndReset.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "fn:random",
+    "let",
+    "loop",
+    "resetRandom"
+   ]
+  },
+  {
+   "path": "TestCaseInitialState.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3327,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "clock-col(C)",
+    "expr",
+    "let",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "TestCaseInitialState2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3203,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "clock-col(C)",
+    "end",
+    "expr",
+    "repeat",
+    "val:C",
+    "while"
+   ]
+  },
+  {
+   "path": "TwoTestCases.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3421,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "Test 2",
+    "Test 1"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "virtualTestSignal.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2766,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "declare",
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "74xx/74181-74182.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2733,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "fn:random",
+    "let",
+    "loop",
+    "num:hex"
+   ]
+  },
+  {
+   "path": "arith/FullSub.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2843,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "arith/FullSubRC.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2953,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "arith/HalfAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2608,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "arith/HalfSub.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2656,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "arith/subTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2781,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "num:hex",
+    "repeat"
+   ]
+  },
+  {
+   "path": "async/d_async.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2860,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "async/jk_async.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2485,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "counter/cascadeCounter.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2812,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "expr",
+    "num:hex",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "counter/overflow.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3125,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "directConnection/inner.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2952,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "directConnection/outer.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "directConnection/splitter.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2358,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "repeat"
+   ]
+  },
+  {
+   "path": "docu/fullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2453,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "docu/halfAdder.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "docu/rcAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2406,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "fet/burn_Error.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "failed",
+   "exit_code": 1,
+   "duration_ms": 1500,
+   "tests_passed": 0,
+   "tests_failed": 1,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [
+    "Failing: failed (33%)"
+   ],
+   "notes": "Failing: failed (33%) | 测试失败",
+   "features": [],
+   "raw_output_tail": [
+    "Failing: failed (33%)",
+    "测试失败"
+   ]
+  },
+  {
+   "path": "fet/cmos10TFullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2282,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/cmosGDIFullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2702,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/cmosMirrorFullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2610,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/cmosSERFFullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2734,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/d-ff.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2562,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/d-sram-ff.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2937,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/multiBit.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3233,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "n-chan",
+    "p-chan"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/nand.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3343,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/nchan.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3155,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "fet/pchan.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2656,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "fet/switchTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2593,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "fet/xor.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2531,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "generics/count.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "generics/countSplitter.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "generics/inverterConfig.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "generics/main.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2172,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "generics/mainNest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2437,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "generics/mainSplitter.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2452,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "generics/nest.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "inputInvert/invClock.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2485,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "inputInvert/simpleTest1.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2218,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "AND",
+    "XOR"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "inputInvert/simpleTest2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2391,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "net/chaining.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2562,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "net/inner.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2531,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "net/innerError.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "net/main.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "net/mainError.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "newRomManger/inner.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "newRomManger/main.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2139,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:bin"
+   ]
+  },
+  {
+   "path": "oldRomManager/inner.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "oldRomManager/main.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2234,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:bin"
+   ]
+  },
+  {
+   "path": "pinControl/simple.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2297,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "pinControl/uniTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2327,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "pld/DiodeBackward.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2203,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/DiodeForeward.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2125,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/GAL2v2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2139,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "Up-Down Counter"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "pld/PullDown.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/PullDown2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/PullUp.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2280,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/PullUp2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2218,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "pld/PullUpAndDownError.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "power/power.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "power/power1Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "power/power2Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "RAM/ram.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2187,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C",
+    "val:X",
+    "val:Z"
+   ]
+  },
+  {
+   "path": "romContent/rom-1-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "romContent/rom-2-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "romContent/rom.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "shapes/4BitAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2360,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "shapes/Adder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2422,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "splitter/BusSplitterHighZ.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2405,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "end",
+    "loop",
+    "val:Z"
+   ]
+  },
+  {
+   "path": "splitter/BusSplitterHighZ2.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2280,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "allEqual",
+    "high Z"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "splitter/BusSplitterHighZ3.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2187,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed",
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "splitter/splitter1.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "splitter/splitter1Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "splitter/splitter2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "splitter/splitter2Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "splitter/splitter3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "splitter/splitter3Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "splitter/splitter4.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "switch/burn2Error.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "failed",
+   "exit_code": 2,
+   "duration_ms": 1468,
+   "tests_passed": 0,
+   "tests_failed": 1,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [
+    "Failing: failed due to an error"
+   ],
+   "notes": "Failing: failed due to an error | Failing: 不能将上拉和下拉电阻连接到同一网络 | 测试失败",
+   "features": [],
+   "raw_output_tail": [
+    "Failing: failed due to an error",
+    "Failing: 不能将上拉和下拉电阻连接到同一网络",
+    "测试失败"
+   ]
+  },
+  {
+   "path": "switch/burnError.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "failed",
+   "exit_code": 2,
+   "duration_ms": 1672,
+   "tests_passed": 0,
+   "tests_failed": 1,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [
+    "Failing: failed due to an error"
+   ],
+   "notes": "Failing: failed due to an error | Failing: 在一条导线上存在多于一个输出信号导致短路。 | 测试失败",
+   "features": [],
+   "raw_output_tail": [
+    "Failing: failed due to an error",
+    "Failing: 在一条导线上存在多于一个输出信号导致短路。",
+    "测试失败"
+   ]
+  },
+  {
+   "path": "switch/const.dig",
+   "has_test": true,
+   "test_cases": 3,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2531,
+   "tests_passed": 3,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed",
+    "unnamed",
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/const2.dig",
+   "has_test": true,
+   "test_cases": 5,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2656,
+   "tests_passed": 5,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/const3.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2718,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed",
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/DmitryVyal1.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2593,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/DmitryVyal2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2187,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/DmitryVyal3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2452,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/DmitryVyal_bug480.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2516,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "comb",
+    "#480"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/FGNFETs.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2406,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed",
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/FGPFETs.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2234,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed",
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/GAL2v3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2188,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "Counter Up/Down"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "clock-col(C)",
+    "expr",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "switch/Heintz_A.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2483,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/Heintz_A_DT.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2500,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/Heintz_B.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2296,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/highZ-DT.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2233,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/highZ-DT2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/highZ-DT3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/highZ-DT4.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/highZ.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2172,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/inverter.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/no_net.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2343,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/no_net2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2358,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/no_net_Error.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/relayFullAdder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2233,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "let",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "switch/relayFullAdder2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2172,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "let",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "switch/selbsthaltung.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2328,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch1.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2516,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "switch/switch2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_highZ.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2202,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "norm. open",
+    "norm. closed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_pull.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2108,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_simple.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_xor.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2468,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_xor2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switch_xor3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/switchAsInput.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2110,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "switch/transGate.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2235,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/cross.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/crossE.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/crossTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2406,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/crossTestError.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "failed",
+   "exit_code": 1,
+   "duration_ms": 1578,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 1,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "unnamed: 管脚 'A' 在组件 'D:\\digital-ref\\Digital\\src\\test\\resources\\dig\\test\\transp\\crossE.dig' 中重复 | 测试失败",
+   "features": [],
+   "raw_output_tail": [
+    "unnamed: 管脚 'A' 在组件 'D:\\digital-ref\\Digital\\src\\test\\resources\\dig\\test\\transp\\crossE.dig' 中重复",
+    "测试失败"
+   ]
+  },
+  {
+   "path": "transp/double.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/doubleTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/pull.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2467,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/pulltest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2516,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "transp/pulltest2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2531,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "transp/trans.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2156,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:X"
+   ]
+  },
+  {
+   "path": "transp/trans2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2172,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:X"
+   ]
+  },
+  {
+   "path": "transp/trans3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:X"
+   ]
+  },
+  {
+   "path": "transp/transtest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2391,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/transtest2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/transtest3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2125,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "transp/transtestLabel.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/adder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2468,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "vhdl/bitExtend.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2389,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "num:hex"
+   ]
+  },
+  {
+   "path": "vhdl/bitExtend2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "vhdl/BitSelect.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2156,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/BitSelect2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2202,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/comp.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2297,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/compSig.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "fn:signExt",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/counter.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2187,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "expr",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/counterPre.dig",
+   "has_test": true,
+   "test_cases": 3,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2218,
+   "tests_passed": 3,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "simple",
+    "pre",
+    "dir"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "expr",
+    "num:hex",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/counterPre2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2280,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "dir"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "expr",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/counterPre3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/D-Default.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2312,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/D-DefaultBus.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2234,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "num:hex",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/d_async.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/debounce.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "loop",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/driver1.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2280,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/driver1inv.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/driver2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2218,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/driver2inv.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2203,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex",
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/dualPortRam.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2360,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/FullAdderCLA.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2327,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "vhdl/JK-Default.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2437,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/jk_async.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2437,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/lightChase.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2328,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "bits",
+    "bits()",
+    "clock-col(C)",
+    "expr",
+    "repeat",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/lut.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2312,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/lut2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/lut3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2264,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/multiply.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2296,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "vhdl/multiplySigned.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2328,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/multiPort.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2327,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/naming-inc.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2343,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/naming-main.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2328,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/neg.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/not.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2233,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/priorityEncoder.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/registerFile.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2233,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/reset.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2312,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/rom.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2297,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/rom2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2233,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "val:Z"
+   ]
+  },
+  {
+   "path": "vhdl/rom3.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "vhdl/simpleANDNAND.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/subtr.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2312,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "expr",
+    "repeat"
+   ]
+  },
+  {
+   "path": "vhdl/xorMulitInput.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2250,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/barrelShifter.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/shift-fixed-arith-right-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/shift-fixed-left-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/shift-fixed-right-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/shift-inc.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/barrelShifter/TestLeft32.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "left32"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/barrelShifter/TestLeft8.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2311,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "left8"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/barrelShifter/TestRight8.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2500,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "right8"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/barrelShifter/TestRightArith16.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2594,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "rightArith16"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "expr",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/generics/mainMem.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2546,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/generics/mainMem2.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2578,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "end",
+    "expr",
+    "loop",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/generics/memLeaf.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/memLeaf2.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/memNode.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/memNode2.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/Ram32BitTest.dig",
+   "has_test": true,
+   "test_cases": 2,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2859,
+   "tests_passed": 2,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "read",
+    "write"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "vhdl/generics/modify/genAllBitsSet.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/modify/genAllBitsSetTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 3015,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:hex"
+   ]
+  },
+  {
+   "path": "vhdl/generics/modify/genAnd.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/modify/genAndTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2828,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/modify/genReg.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/generics/modify/genRegTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2687,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "num:hex",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/ram/blockRAM.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2327,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "num:bin",
+    "num:hex",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/ram/blockRAM8.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2281,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "clock-col(C)",
+    "num:hex",
+    "val:C"
+   ]
+  },
+  {
+   "path": "vhdl/ram/RAMAsync.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2375,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "end",
+    "loop"
+   ]
+  },
+  {
+   "path": "vhdl/romPreload/lut.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "vhdl/romPreload/lutTest.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2266,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": [
+    "num:bin"
+   ]
+  },
+  {
+   "path": "weak/w1.dig",
+   "has_test": false,
+   "test_cases": 0,
+   "status": "no_test",
+   "exit_code": null,
+   "duration_ms": 0,
+   "tests_passed": 0,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  },
+  {
+   "path": "weak/weak.dig",
+   "has_test": true,
+   "test_cases": 1,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 2187,
+   "tests_passed": 1,
+   "tests_failed": 0,
+   "tests_other": 0,
+   "labels_passed": [
+    "unnamed"
+   ],
+   "failed_tests": [],
+   "notes": "",
+   "features": []
+  }
+ ]
+}

@@ -1,0 +1,107 @@
+# 对等矩阵（Parity Matrix）
+
+> 基线：Digital master `d4f2825`（2026-11-20）+ v0.31 发行包作为行为 oracle。
+> 目标：`digital-rs`（Rust / GPUI 0.3 / GPL-3.0）**功能对等——一个功能不落**；唯一有意功能性偏差为 [DEVIATION-01](#deviation-01-java-元件-jar--wasm-插件-abi)。
+> 明细见 [`feature-audit.md`](feature-audit.md)（146 个 ID）、[`components.csv`](components.csv)（241 行元件）、[`shortcuts.md`](shortcuts.md)、[`cli.md`](cli.md)、[`test-corpus.md`](test-corpus.md)；设计见 [`../design/design-brief.md`](../design/design-brief.md)。
+> 本文件是**进度总账**：每完成一项能力，更新 §1 的"状态"列与 §4 的证据；每出现一项偏差，在 §3 登记新条目（保持 ID 稳定）。
+
+## 0. 口径
+
+- **对等**：同一输入（`.dig`/`.fsm`/`.tru`/测试向量/CLI 参数）在 Digital 与 `digital-rs` 上得到**语义一致**的结果——电路双向可开且往返不丢信息；测试结论、失败行号与失败百分比一致；CLI 退出码与文本协议一致；图元/引脚/连接/仿真值一致。**不要求**像素级外观一致（UI 全面重设计）。
+- **优先级**：P0 = 缺了就不是 Digital（M1 必须）；P1 = 核心体验/主要功能；P2 = 进阶/长尾。
+- **里程碑**：M1（wk3–6）内核 + `.dig` + 编辑器 + 基础元件 + 四主题；M2（wk7–12）全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合；M3（wk13–18）HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例；M4（wk19–24）对拍/性能/三平台打包。
+- **状态**（截至 2026-12-22，M0 审计与设计阶段）：`未开始` / `进行中` / `已实现（待验收）` / `已验收`。M0 只交付设计与审计资产，**产品功能均为"未开始"**。
+
+## 1. 能力域总览矩阵
+
+| 能力域 | ID 范围 | 条目 | 对等目标（验收口径） | 里程碑 | 状态（2026-12-22） | 主要 crate / 依赖 |
+|---|---|---:|---|---|---|---|
+| 文件与格式（FILE） | FILE-01…15 | 15 | 727 个语料 `.dig` 全部可开；写出的 `.dig` 能被 Digital 打开且往返语义等价（未知属性原样保留）；`.fsm`/`.tru` 无损；ROM 导入（Logisim/Intel HEX/bin）字序一致；SVG/PNG/ZIP 导出与 CLI 同源；最近文件/启动参数/配置/文件关联可用 | M1（01/02/05/12–14）、M2（03/04/07/09）、M3（08/11）、M4（10/15） | 未开始 | `digital-formats`、`digital-scene`、`digital-app`；依赖 [test-corpus](test-corpus.md)、[cli](cli.md) |
+| 原理图编辑器（EDIT） | EDIT-01…21 | 21 | 画布/缩放/平移/网格/IEEE↔DIN；选择/放置/连线/折线/拆分/撤销/剪贴板/吸管/隧道/属性/标签编号/测量顺序/查找/视图/收藏/自定义图形/通用电路实例化/锁定模式/数据编辑器/文本格式 `~{}_^`/符号切换 | M1（01–14/17/18/21）、M2（15/16/19/20） | 未开始 | `digital-ui`、`digital-scene`；快捷键契约见 [shortcuts](shortcuts.md) |
+| 仿真内核（SIM） | SIM-01…12 | 12 | 多比特 0/1/X/Z 值模型；事件驱动稳定化；网络/总线/驱动/高阻/短路；交互控制与单步/微步/断点；导线电平标注；测量表/数据图；烧录/检查；速度测试与统计；异常诊断与定位；实时时钟；全局值 | M1（01–05/06/10 基础）、M2（07–09/11/12 完整） | 未开始 | `digital-core`、`digital-components`、`digital-analysis` |
+| 元件库（COMP） | COMP-01…15 | 15 | 109 个 Java 内置元件（108 在树 + 1 遗留 `Diode`）与 126 个库电路 + 6 个 include 片段全部可用、参数/符号/帮助等价；74xx/存储/CPU 示例可仿真并通过测试；元件帮助；IEEE/DIN 符号 | M1（01/04/05 基础/08/15 基础）、M2（全部内置 + 74xx/存储）、M3（13 WASM、14 帮助补全） | 未开始（13 为偏差） | `digital-components`、`digital-formats`、`digital-scene`、`digital-plugin-host`；清单见 [components.csv](components.csv) |
+| 显示与外设（PERIPH） | PERIPH-01…09 | 9 | Terminal/Console、Keyboard、VGA + GraphicCard、LedMatrix、Telnet、MIDI、RotEncoder/StepperMotor、数据图/示波器、Probe 窗口与窗口位置管理 | M2（01–04/07/08）、M3（05/06/09） | 未开始 | `digital-components`、`digital-ui`；Q5 见 feature-audit §17 |
+| 测试框架（TEST） | TEST-01…08 | 8 | 向量语言全语法（§4 test-corpus）；执行器逐行语义（C 三阶段、X 展开、位宽掩码、`_out`、`/pin`、`declare`、`init/memory/program`）；`F8` 结果表与状态恢复；`F11` 全目录测试；测试编辑器；向量/CSV 导出；FSM 联动；CLI `test` 输出与退出码 | M1 末（01 解析器）、M2（02–08） | 未开始 | `digital-core`（testing）、`digital-cli`、`digital-ui`、`digital-formats` |
+| 分析与综合（ANALYSE） | ANALYSE-01…11 | 11 | `F9` 分析；真值表编辑器（含 `.tru`）；Quine-McCluskey 与教学版；表达式生成/格式化；卡诺图；表达式输入；由表/表达式生成电路（通用门/NAND/NOR/JK/LUT）；GAL16v8/22v10 JEDEC+CUPL；ATF150x CUPL/CHN/PL/TT2 + fitter；其他分析；统计/速度测试 | M2（01–07/10/11）、M3（08/09） | 未开始 | `digital-analysis`、`digital-builder`（或归入 analysis）、`digital-ui` |
+| 状态机（FSM） | FSM-01…05 | 5 | 9 个 `.fsm` 示例及新建 FSM 的编辑/保存/导出/帮助；Moore/Mealy/Medwedew；生成迁移表/计数器/编号优化；运行中高亮；`Transitions` 测试生成 | M2 | 未开始 | `digital-fsm`、`digital-formats`、`digital-ui` |
+| 硬件描述语言（HDL） | HDL-01…09 | 9 | 电路 → VHDL/Verilog 模型（层级/位宽/命名）；单/多文件导出与 testbench；跳过子电路；时钟集成；HGS 脚本；External/ExternalFile；工具链 XML 与 IDE 集成；CodePrinter | M3 | 未开始 | `digital-hdl`、`digital-components`（External） |
+| 外部工具与扩展（EXT） | EXT-01…06 | 6 | GHDL/iverilog 协同仿真与导出验证；ATF fitter/ATMISP；通用外部程序；34 个 HDL 模板库文件；**WASM 插件 ABI** | M3 | 未开始（06 = 偏差落点） | `digital-hdl`、`digital-plugin-host`；外部工具可选（缺失时报可操作错误） |
+| 命令行（CLI） | CLI-01…06 | 6 | `test`/`svg`/`stats`/`run` 参数语法与怪癖、stdout 文本协议、退出码 0/N/100/101/104/105/106/200/203 逐项一致；纯无界面进程 | M1 骨架（05/06）、M2（01/03）、M3（02/04） | 未开始 | `digital-cli`；契约见 [cli.md](cli.md) |
+| GUI 外壳与对话框（GUI） | GUI-01…15 | 15 | 原版全部菜单动作/对话框/鼠标交互在新 UI 中均有对应入口（入口可按新设计迁移，见 design brief §10）；多窗口；教程；更新检查指向本仓库；远程控制 TCP 协议；文档/帮助入口；拖放/关闭确认/未保存提示 | M1 骨架（01/02/04/06 基础/14）、M2（03/07/08/12/15）、M3（09/10/11） | 未开始（13 由四主题取代，Q2） | `digital-ui`、`digital-scene`、`digital-app` |
+| 国际化与外观（I18N） | I18N-01…07 | 7 | 7 语言字符串（en/de/es/fr/it/pt/zh）；zh 补全 19 缺失键；中文优先新文案；四主题 token 化/即时切换/持久化/对比度通过；字体与 100–200% 缩放；文本格式引擎；数值格式 `IntFormat`/`ValueFormatter` | M1（01 zh/en、02、04、05）、M2（06/07）、M3（01 其余 5 语言、03） | 未开始（M0 已交付设计令牌与视觉稿） | `digital-ui`、`digital-core`、`digital-scene`；令牌见 `docs/design/tokens.json` |
+| 平台与发布（PLAT） | PLAT-01…07 | 7 | Windows NSIS 按用户安装包 + 便携 zip（release 无控制台）；macOS `.app`/签名说明；Linux 包；三平台 CI；随包 `examples/`+`lib/`+`docu/`；跨平台配置目录；SemVer 发布流程 | M1（lib、debug 自用）、M4（安装包/CI/发布） | 未开始（CI 草稿未验证；无远程 URL） | packaging、`.github/workflows/ci.yml`、`scripts/` |
+| **合计** | **146 个 ID** | **146** | | **M1–M4** | **0 / 146 已实现**（M0 为审计与设计） | 11 个 crate（见 feature-audit §0） |
+
+> 说明：`ANALYSE-08/09`（GAL/ATF）的计划落地 crate 是 `digital-analysis`（或后续拆出的 builder 子模块）；`digital-cli` 在 M1 先建骨架并接入 `--help`/`--version`（新增便捷入口，见 `cli.md` §0）。
+
+## 2. 里程碑出口条件（与 ID 对应）
+
+| 里程碑 | 主题 | 出口条件（Gate） | 对应 ID 示例 |
+|---|---|---|---|
+| **M0**（wk1–2） | 审计、设计、工程底座 | 功能审计/快捷键/CLI/元件清单/测试语料/对等矩阵完成；四主题令牌与 24 张视觉稿评审通过；仓库、许可证、CI 草稿、GPUI spike 可构建 | 本文档 + `docs/design/` + 已完成（2026-12-22） |
+| **M1**（wk3–6） | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 读写往返全部语料；元件库加载；事件驱动内核与基础元件（门/布线/IO/基础时序）；画布编辑与快捷键/鼠标主链路；四主题落地并持久化；`CLI test` 跑通 v0.31 `examples` 的 98 文件/414 用例（或明确列出未过项） | FILE-01/02/05/12–14、EDIT-01…14/17/18/21、SIM-01…06/10、COMP-01/04/05 基础/08/15、TEST-01（解析器）、CLI-05/06、GUI-01/02/04/06/14、I18N-01/02/04/05、PLAT-01（调试） |
+| **M2**（wk7–12） | 全元件/74xx/存储/CPU/波形/测试/FSM/分析 | 109 内置元件 + 126 库电路（含 74xx/存储）全部可用；CPU/Processor 示例通过；测试框架全链路（解析器/执行器/`F8`/`F11`/编辑器/导出）+ `dig/test` 176 通过 + 4 预期失败；波形/数据图；FSM 全链路；分析/真值表/最小化/卡诺图/生成电路；`cli test/stats` | COMP-02/03/05/06/07/09/11/12、SIM-07/08/09/11/12、TEST-01…08、FSM-01…05、ANALYSE-01…07/10/11、PERIPH-01…04/07/08、EDIT-15/16/19/20、GUI-03/07/08/12/15、CLI-01/03、I18N-06/07 |
+| **M3**（wk13–18） | HDL/GAL/ATF/SVG/TCP/通用/WASM/i18n/示例 | VHDL/Verilog 导出与 testbench、外部 HDL 协同仿真、HGS、工具链配置；GAL/ATF 导出；SVG/PNG/ZIP 导出；Telnet/MIDI；WASM 插件 ABI + 插件管理器；其余 5 语言；`cli svg/run`；随包示例补全 | HDL-01…09、EXT-01…06、COMP-13/14、ANALYSE-08/09、FILE-08/11、PERIPH-05/06/09、GUI-09/10/11、CLI-02/04、I18N-01/03 |
+| **M4**（wk19–24） | 对拍、性能、三平台打包 | 三个语料 + CLI 对拍全量通过（或差异清零）；真实 Windows 微软拼音 IME/原生对话框/剪贴板/快捷键/撤销链验收；5000/5000 元件 60 fps 实测；60 项以上性能/稳定性回归；Windows NSIS + zip、macOS、Linux 产物在 CI 出包并冒烟 | 全部 TEST/CLI/NFR 验收、FILE-10/15、PLAT-01…07、GUI-13（Q2） |
+
+> NFR（非功能需求）不在 146 个功能 ID 内，单列于 `feature-audit.md` 末尾或本文 §4 的性能/可访问性门槛：60 fps @ 5000/5000 元件、首窗 260 ms 可交互、文本对比度 ≥4.5:1、系统"减少动效"、100–200% 缩放、12 px 最小字号、IME 组合期间不触发单键快捷键。
+
+## 3. 有意偏差登记
+
+### DEVIATION-01：Java 元件 jar → WASM 插件 ABI
+
+| 项 | 内容 |
+|---|---|
+| 状态 | **已批准（计划内）**；M1 定义 ABI 草案，M3 实现宿主与插件管理器 UI |
+| 原版能力 | 用户用 Java 实现 `CustomElement`/`Element`，打包为 jar，经设置 `jarPath` 由 `JarComponentManager` 扫描加载（`FILE-06`、`COMP-13`、`EXT-06`；含 HDL 模板能力） |
+| 替代实现 | `.wasm` 插件（WASI 预览 1 子集 + 自定义 `digital:element` 接口）+ `plugin.toml` 清单；设置 → 插件 中安装/启用/卸载；能力声明 + 用户确认；沙箱执行，ABI 版本校验，失败/超时可由宿主终止；ABI 提供 `hdl_template(kind)` 导出 |
+| 受影响 ID | FILE-06、COMP-13、EXT-06（`HDL-04` 的跳过子电路与插件无直接冲突） |
+| 不兼容与缓解 | 现有 Java jar **不能直接加载**；提供迁移指南 + 1–2 个官方示例插件（自定义门、带 HDL 模板的元件）；内置元件全部 Rust 原生实现，不经插件层；未实现 HDL 能力的插件导出时给明确错误 |
+| 验收 | 插件管理器可安装/启用/卸载示例 `.wasm`；插件元件出现在"自定义 (WASM)"分类并可参与仿真与测试；ABI 不匹配/陷阱/超时被安全处理；迁移文档与示例插件随仓库提供 |
+| 跟踪 | 本条目为唯一功能性偏差；`feature-audit.md` §15 为同一登记 |
+
+### 不构成功能缺失的呈现层 / 工程层变化（非偏差，不计入 DEVIATION）
+
+1. **UI 全面重设计**：GPUI 原生、四主题、`Ctrl+K` 命令面板、统一设置对话框（`Ctrl+,` 为新增）、`[原理图 | 波形 | 测试]` 视图分段、动效规范、中文优先；原版全部功能在新 UI 有对应入口（`GUI-01…15`、`I18N-04`、设计 brief）。
+2. **配置格式**：不使用 Java `Preferences` 二进制与 `.digital.cfg`；改为纯文本跨平台配置（`FILE-14`、`PLAT-06`；可选的"导入 Java 设置"工具列 M3 低优先级，Q3）。
+3. **图标与视觉资产**重新绘制（不复制 Swing 图标）；报错文案重写（中文优先/英文同步），错误类别与定位信息等价。
+4. **更新检查**指向本仓库发布源（`GUI-09`），不再访问原版 GitHub 仓库。
+5. **配色方案**：原版 `ColorScheme` 预设/自定义编辑器（`GUI-13`）由四主题取代；SVG/PNG 导出的 `-highContrast`/`-monochrome` 保留（Q2 待确认，若用户要求可后补）。
+6. **CLI 增强**：新增 `digital-rs --help`/`--version`/`--lang`/`DIGITAL_LANG`；原版输入模式与退出码保持（`cli.md` §0）。
+7. **平台差异**：原版支持 MIDI（`javax.sound.midi`）与 Telnet；`digital-rs` 计划 Telnet 用纯 Rust 标准库、MIDI 用 `midir`（MIT）或延后到 M4（Q5，`PERIPH-05/06`）。
+
+## 4. 验收证据链
+
+| 能力域 | 对等证据（oracle / 语料） | 工具与资产 | 现有状态 |
+|---|---|---|---|
+| FILE | 727 个语料 `.dig` 全部可加载；随机抽样与全量往返后由 Digital 打开且语义相等；132 个 lib 与 v0.31 逐字节一致；`.fsm` 9 个示例无损 | `docs/parity/tools/inventory.json`、`lib_v031.tsv`、`v031_diff.txt`、`gen_components_csv.py` | 基线完成；实现待 M1 |
+| COMP | 241 行元件清单（109 内置 + 126 库 + 6 include）；每个元件有中英文名/帮助/示例使用次数；示例与 `dig/test` 回放 | [`components.csv`](components.csv)、`inventory.json` | 清单完成；实现待 M1–M2 |
+| TEST / CLI | v0.31 `examples` 98 文件/414 用例全过；master `dig/test` 176 文件过 + 4 预期失败；CLI 参数/退出码/样本实测 | `test_baseline.json/.csv`、`test_baseline_dig_test.json/.csv`、`test_run_baseline.py`、[`test-corpus.md`](test-corpus.md)、[`cli.md`](cli.md) | 基线完成；解析器/执行器/CLI 待 M1 末–M2 |
+| SIM / EDIT / PERIPH / ANALYSE / FSM / HDL / EXT | 245 个 Java 测试类与 `src/test/resources` 资源（390 `.dig`、`testGAL` 等）；对等移植关键测试用例；外部工具（GHDL/iverilog）可选安装 | `api_docs.txt`、`pkg_tree.txt`、`inventory.json`；feature-audit 各条"源码依据" | 审计完成；测试移植随各里程碑 |
+| GUI / I18N | 原版菜单/对话框/快捷键/鼠标交互逐项映射；四主题令牌对比度校验；24 张视觉稿；中文优先 + 7 语言键清单 | [`shortcuts.md`](shortcuts.md)、[`feature-audit.md`](feature-audit.md) §12–13、`docs/design/tokens.json`、`scripts/gen_tokens.py`、`docs/design/mockups/shots/`（24 PNG） | 设计与审计完成；实现待 M1 |
+| PLAT | Windows 干净机安装/卸载/便携运行冒烟；三平台 CI 出包；release 无控制台；文件关联可选 | `.github/workflows/ci.yml`、`scripts/dev.ps1`、`scripts/fetch-fxc.ps1`、`scripts/render-mockups.ps1`、`scripts/gen_tokens.py` | CI 草稿未验证；无远程仓库 URL（Q10）；M1 起持续 |
+
+## 5. 当前完成度快照（2026-12-22 · M0）
+
+| 资产 | 状态 | 位置 |
+|---|---|---|
+| 仓库/许可证/构建脚本/README | 完成 | `C:\digital-rs`（`main`，已提交 `f5499a1`、`1ad127b`） |
+| GPUI 0.3 spike（`digital-rs` 二进制可构建，`cargo test --workspace` 通过） | 完成（仅 spike；IME/对话框/剪贴板/60 fps 等真实环境验收**未做**） | `crates/app`、`crates/scene` |
+| 四主题令牌 + 对比度校验 | 完成 | `docs/design/tokens.json`、`tokens.css`、`scripts/gen_tokens.py` |
+| 24 张 HTML 视觉稿（4 主题 × 6 屏幕） | 完成并已目检 | `docs/design/mockups/shots/`、`design-brief.md` |
+| 功能审计（146 ID / 14 域） | 完成（配套修订见 `test-corpus.md`） | `docs/parity/feature-audit.md` |
+| 元件清单（241 行） | 完成（重新生成校验通过） | `docs/parity/components.csv` |
+| 快捷键/鼠标契约 | 完成 | `docs/parity/shortcuts.md` |
+| CLI 契约 + 实跑样本 | 完成 | `docs/parity/cli.md` |
+| 测试语料 + 向量语言规范 + 基线 | 完成 | `docs/parity/test-corpus.md`、`tools/test_baseline*.json/.csv` |
+| 对等矩阵（本文件）与 parity 索引 | 完成 | `docs/parity/parity-matrix.md`、`docs/parity/README.md` |
+| 项目交接/进度总文档 | 完成（每次任务后更新） | `docs/PROJECT.md` |
+| 产品功能实现（146 ID） | **0 / 146**（M1 尚未开始） | — |
+
+## 6. 维护约定
+
+1. **ID 稳定**：`feature-audit.md` 的 146 个 ID 不改号；新增能力追加新 ID 或子项（如 `TEST-01a`），同步更新本矩阵与 `components.csv`（若是元件）。
+2. **状态更新**：实现某 ID → 本文件 §1 对应行状态改为 `进行中/已实现（待验收）`；通过 §4 的证据 → 改为 `已验收`，并在 `docs/PROJECT.md` 进度日志记一行（日期、ID、提交号、证据）。
+3. **偏差控制**：任何新的功能性偏差必须先登记到 §3（编号 `DEVIATION-02…`）并经用户确认；呈现层/工程层差异只记入"非偏差"清单。
+4. **基线变更**：升级参考基线（目前 master `d4f2825`）时更新 `feature-audit.md` §16 与 `docs/PROJECT.md` 基线栏，并重跑 `test_scan_corpus.py` / `test_run_baseline.py` 刷新基线。
+5. **文档联动**：修改 `cli.md` 影响退出码/输出则同步 `test-corpus.md` §2/§5；修改设计令牌则重新运行 `python scripts/gen_tokens.py` 与 `scripts/render-mockups.ps1`。
