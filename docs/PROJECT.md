@@ -290,15 +290,15 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 |---|---|---|---|---|
 | 2026-12-20 | 仓库初始化：workspace、GPUI 0.3 spike、审计工具、Taste 设计技能、许可证/CI 草稿 | `Cargo.toml`、`crates/scene`、`crates/app`、`scripts/{dev,fetch-fxc}.ps1`、`.github/workflows/ci.yml`、`LICENSE`/`NOTICE`/`README.md`、`.opencode/skills/`、`docs/parity/tools/*` 初版 | `f5499a1` | `cargo test --workspace` 通过（scene 8 / app 0，~9 s） |
 | 2026-12-20 | 四主题令牌与对比度校验、HTML 视觉稿（24 张）、design brief | `docs/design/tokens.json`、`tokens.css`、`design-brief.md`、`mockups/*`、`scripts/gen_tokens.py`、`scripts/render-mockups.ps1` | `1ad127b` | 四主题对比度全部通过；24 张 PNG 已渲染并目检 |
-| 2026-12-20 | 测试基线采集与元件清单：v0.31 示例 + master `dig/test` 实跑；`components.csv` 生成 | `docs/parity/tools/test_baseline*`、`test_baseline_dig_test*`、`test_scan_corpus.py`、`test_run_baseline.py`、`gen_components_csv.py`、`docs/parity/components.csv` | `__COMMIT__` | v0.31：98/98 文件、414/414 用例通过；`dig/test`：176 过 + 4 预期失败；components 241 行（108+1+126+6） |
-| 2026-12-21 | 功能审计（146 ID / 14 域） | `docs/parity/feature-audit.md` | `__COMMIT__` | 表格校验 0 错行；ID 计数 146（FILE 15、EDIT 21、SIM 12、COMP 15、PERIPH 9、TEST 8、ANALYSE 11、FSM 5、HDL 9、EXT 6、CLI 6、GUI 15、I18N 7、PLAT 7） |
-| 2026-12-21 | 快捷键与鼠标交互契约 | `docs/parity/shortcuts.md` | `__COMMIT__` | 205 行；修正原版事实（无 `Ctrl+,`、无 `Ctrl+Shift+N`、无双击进子电路、`F11`=全部测试、`Ctrl+0..9`/`0..9` 视图收藏、`P` 锁定可用） |
-| 2026-12-21 | 命令行契约与 v0.31 实跑样本 | `docs/parity/cli.md` | `__COMMIT__` | 234 行，表格 0 错行；`test/svg/stats/run` 参数、输出、退出码 0/N/100/101/104/105/106/200/203 |
-| 2026-12-22 | 测试语料清单、基线核对、测试向量语言规范、对拍方案 | `docs/parity/test-corpus.md` | `__COMMIT__` | 441 行，表格 0 错行；逐文件核对 `Parser.java` 等源码；对账 199 vs 201、522 |
-| 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `__COMMIT__` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
-| 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `__COMMIT__` | `python scripts/check_docs.py` 通过 |
+| 2026-12-20 | 测试基线采集与元件清单：v0.31 示例 + master `dig/test` 实跑；`components.csv` 生成 | `docs/parity/tools/test_baseline*`、`test_baseline_dig_test*`、`test_scan_corpus.py`、`test_run_baseline.py`、`gen_components_csv.py`、`docs/parity/components.csv` | `499d774` | v0.31：98/98 文件、414/414 用例通过；`dig/test`：176 过 + 4 预期失败；components 241 行（108+1+126+6） |
+| 2026-12-21 | 功能审计（146 ID / 14 域） | `docs/parity/feature-audit.md` | `499d774` | 表格校验 0 错行；ID 计数 146（FILE 15、EDIT 21、SIM 12、COMP 15、PERIPH 9、TEST 8、ANALYSE 11、FSM 5、HDL 9、EXT 6、CLI 6、GUI 15、I18N 7、PLAT 7） |
+| 2026-12-21 | 快捷键与鼠标交互契约 | `docs/parity/shortcuts.md` | `499d774` | 205 行；修正原版事实（无 `Ctrl+,`、无 `Ctrl+Shift+N`、无双击进子电路、`F11`=全部测试、`Ctrl+0..9`/`0..9` 视图收藏、`P` 锁定可用） |
+| 2026-12-21 | 命令行契约与 v0.31 实跑样本 | `docs/parity/cli.md` | `499d774` | 234 行，表格 0 错行；`test/svg/stats/run` 参数、输出、退出码 0/N/100/101/104/105/106/200/203 |
+| 2026-12-22 | 测试语料清单、基线核对、测试向量语言规范、对拍方案 | `docs/parity/test-corpus.md` | `499d774` | 441 行，表格 0 错行；逐文件核对 `Parser.java` 等源码；对账 199 vs 201、522 |
+| 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `499d774` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
+| 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `499d774` | `python scripts/check_docs.py` 通过 |
 
-> 当前批次提交：`__COMMIT__`（9 条 2026-12-20～22 的未提交产出合并为一次提交；提交后回填哈希并 amend）。
+> 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
 ### 9.2 已验证 / 未验证
 
