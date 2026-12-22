@@ -244,4 +244,4 @@ digital-rs CLI run -dig <file.dig>
 ## 9. 切片 3 进度（2026-12-22）
 
 - `CLI test` 在 v0.31 `examples` 上 **86/98**（设置 `DIGITAL_RS_LIB` 指向参考 `lib` 目录或 exe 旁放 `lib/`；不带 lib 时 82/98，差的 4 个是 `74xx/74xx_xor/CrazySmallCPU/decimalCounter/hexCounter`）。
-- 剩余 12 个未过文件：Generic 电路 9 个（含 `processor/ProcessorHDLTest`）+ `CrazySmallCPU`（缺 `RAMSinglePortSel`）+ `HDLExample`/`ProcessorTest`（缺 `Mul` 及后续处理器元件）；均为未实现元件/特性，非结果不一致。
+- 剩余 12 个未过文件：Generic 电路 9 个（含 `processor/ProcessorHDLTest`）+ `HDLExample`/`ProcessorTest`（缺 `Mul` 及后续处理器元件）+ `CrazySmallCPU`（`a9af06a` 起已补 `RAMSinglePortSel`/`Terminal`，推进到模型运行后 `unnamed: failed (1%)`，仅 4 行输出不符，oracle PC 为 `1→2→3→…` 而 Rust PC 振荡，定位中）。前 11 个为未实现元件/特性；`CrazySmallCPU` 是首个结果不一致项。

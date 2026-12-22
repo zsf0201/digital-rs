@@ -448,5 +448,6 @@ python docs\parity\tools\test_run_baseline.py `
 
 ## 8. 切片 3 进度（2026-12-22）
 
-- 向量执行器已验证 86/98 个 v0.31 `examples` 文件（带参考 `lib`；不带 82/98）；`memory`/`program` 仍报 `err_noMemoryFound`/`err_noRomFound`（待 RAMSinglePortSel/Generic 与处理器路径补齐再验证）。
+- 向量执行器已验证 86/98 个 v0.31 `examples` 文件（带参考 `lib`；不带 82/98）；`memory`/`program` 仍报 `err_noMemoryFound`/`err_noRomFound`（待处理器 `program(...)` 与 Generic 路径补齐再验证）。
+- `a9af06a` 补 `RAMSinglePortSel`、`Terminal`、Ground/VDD 位宽与双向 `D` 引脚、非门元件 `inverterConfig`、预初始化同步后，86/98 无回归；`CrazySmallCPU.dig` 由"缺元件"转为 4 行输出不符（`E: 0x36/0x37/0x36/0x35` 对 `F: 0`），手动 clock stepping 对比 oracle PC 序列 `1→2→3→…` 与 Rust 振荡。
 - 开关网络（TransGate 非法控制、短路 burn）错误均在模型稳态（对应 Java STEP 事件）返回，与 `TestExecutor` 的异常计数语义一致；`diode` 上下拉缺失错误在模型构建阶段返回。

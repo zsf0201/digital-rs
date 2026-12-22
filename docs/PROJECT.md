@@ -313,6 +313,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | **M1 垂直切片 1**：新建 `digital-core`（Bits/Value/IntFormat、Attrs、扁平信号/节点的两阶段事件驱动 Model + Bus/Burn/振荡检测、测试向量 Tokenizer/Parser/AST/JavaRandom 与 TestExecutor/MatchedValue/ValueTable）、`digital-formats`（无损 XML DOM + `.dig` 视图 + XStream `reference=` 解析 + 库扫描；测试 `tests/corpus_roundtrip.rs`）、`digital-components`（DIN 引脚几何、网表/总线构建、门/IO/Tunnel/Const/Ground/VDD/Clock/PullUp/PullDown、测试与清理）、`digital-cli`（Muxer/BasicCommand 参数怪癖、`test` 子命令、帮助/退出码）、`crates/app` CLI 无窗口分流；新增 `scripts/check_cli_examples.py` + `docs/parity/tools/m1_cli_progress.json` | `crates/digital-core`、`crates/digital-formats`、`crates/digital-components`、`crates/digital-cli`、`crates/app/src/main.rs`、`Cargo.toml`、`scripts/check_cli_examples.py`、`docs/parity/tools/m1_cli_progress.json` | `3741670` | `cargo test --workspace` 42 个测试全过；`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过；`CLI test` 在 v0.31 `examples` 25/98 文件通过（13 个纯门组合 + 11 个门级时序 latch/触发器 + `Comp7485`）；`DIGITAL_REF_CORPUS=D:\digital-ref\Digital` 下 717 个 `.dig` 无损往返通过；`check_docs.py` / `gen_tokens.py --check` 通过 |
 | 2026-12-22 | **M1 切片 2（子电路扁平化 + 元件/几何修正）**：`pins.rs` 新增子电路端口提取与 CUSTOM/LAYOUT/DIL/默认形状几何、`*` 标签；`builder.rs` 重写为按实例命名空间展平 + 端口/导线并查集链接（保留 Top 电路行为）；`elements.rs` 修正 `Const` 默认值 1 并设为常量；`library.rs` 增加 `Library::merge`，`digital-cli` 支持 `DIGITAL_RS_LIB`/exe 旁 `lib/`；`check_cli_examples.py` 增 `--lib` | `crates/digital-components/src/{pins,builder,elements}.rs`、`crates/digital-formats/src/library.rs`、`crates/digital-cli/src/lib.rs`、`scripts/check_cli_examples.py`、`docs/parity/tools/m1_cli_progress.json` | `83b1a63` | `CLI test` v0.31 examples **38/98**（+13，逐用例标签与基线 0 差异）；`cargo test --workspace` 44 个全过；`cargo fmt --all -- --check`、`clippy -D warnings` 通过；`check_docs.py`、`gen_tokens.py --check` 通过；`74xx_xor` 在 `--lib` 下通过 DIL 定位阶段（停在未实现 `PowerSupply`） |
 | 2026-12-22 | **M1 切片 3（元件包 + 动态开关网络）**：新增/修复 38 类元件与几何（Add/Sub、Comparator、BitExtender、Mux/Demux/Decoder、Driver/DriverInvSel、Delay、Splitter、D_FF/D_FF_AS/JK_FF/T_FF、Counter、Register、ROM、PowerSupply、RAMDualPort/EEPROMDualPort/EEPROM、BusSplitter、Break、DiodeForward/Backward、NFET/PFET/FGNFET/FGPFET/TransGate/Switch/Fuse）；`switch_net.rs` 动态网段合并/单向 FET/稳态 burn 检查；修复 mirror+rotation 变换顺序与 `Const` 默认值 1；`WriteCtx::retrigger` + `Node::check_stable` 支撑 Delay/TransGate/开关 burn 检查 | `crates/digital-components/src/{switch_net,builder,elements,pins,lib}.rs`、`crates/digital-core/src/model.rs`、`docs/parity/tools/m1_cli_progress.json` | `72fc543` | `CLI test` v0.31 examples **86/98**（带 `--lib`；不带 82/98）；`cargo test --workspace` 45 测试全过；`fmt/clippy/check_docs/gen_tokens --check` 通过；新增 48 个通过文件，无回归 |
+| 2026-12-22 | **M1 切片 3 后续（CPU 调试与初始化对齐）**：新增 `RAMSinglePortSel`、`Terminal` 节点与引脚几何；修正 Ground/VDD 位宽规则（按 `Bits`、VDD=`mask(bits)`、两者置常量）与 EEPROM/RAMSinglePortSel 的 `D` 双向引脚；非门元件的 `inverterConfig` 独立反相节点；builder 初始化前 8 轮 `resync_buses()`/`resync_dynamic_nets()` 与反相信号预热；`Model::resync_buses/resync_dynamic_nets`；元件实例化错误附带元件名与坐标上下文 | `crates/digital-components/src/{pins,builder,elements}.rs`、`crates/digital-core/src/model.rs` | `a9af06a` | `CLI test` v0.31 examples 仍 **86/98**（无回归）：`74xx/CrazySmallCPU.dig` 从"缺 RAMSinglePortSel"推进到模型运行后 `unnamed: failed (1%)`（仅 4 行输出不符）；其余 11 个失败为 `Mul` ×2、Generic ×9；`cargo test --workspace` 45 全过；`fmt/clippy/check_docs/gen_tokens --check` 通过；临时调试例子 `dbg_cpu.rs` 已清理 |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -328,6 +329,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 原版缺陷研究：master `d4f2825` 源码 26 条证据（E01–E26）+ v0.31 本机实测基准（JVM `-version` 63 ms；CLI 帮助 612 ms；FullAdder test 1.997 s；Conway stats 2.358 s、SVG 3.056 s / 5.73 MB；examples 79.6 s；dig/test 110.1 s；见 `design/surpass.md` §2）。
 
 - `cargo test --workspace` 通过（2026-12-22 M1 切片 3 后）：`scene` 8、`digital-core` 18、`digital-formats` 6 + 语料集成 1（无 `DIGITAL_REF_CORPUS` 时跳过校验仅返回通过）、`digital-components` 6（含子电路扁平化与开关网络测试）、`digital-cli` 6（`app` 0），合计 45；`cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
+- **CPU 调试现状（`a9af06a`，2026-12-22）**：`74xx/CrazySmallCPU.dig` 已能完成建模、无缺失元件、无建模型错误，测试 1% 行失败（`E: 0x36 / F: 0`、`E: 0x37 / F: 0`、`E: 0x36 / F: 0`、`E: 0x35 / F: 0`）。手动 clock stepping 对比 v0.31 jar：oracle PC 序列 `1 → 2 → 3 → 4 → 5 → 6 → 7 → 8`，Rust 的 PC 出现 `0 → 0x55 → 0 → …` 类振荡；探针显示 EEPROM 数据位与 Control/Top 控制位不一致。已单独验证 wrapper 内嵌 28c64 与 74161 在 Rust 与 oracle 一致，因此问题更可能出在 CPU 顶层连接、初始状态或某条特殊网的求值顺序，尚未定位到单行代码。
 - **M1 切片验证（2026-12-22）**：
   - 无损 XML `.dig` 往返：`DIGITAL_REF_CORPUS=D:\digital-ref\Digital cargo test -p digital-formats --test corpus_roundtrip` 通过，覆盖 `src/main/dig` + `src/test/resources/dig` 全部 **717** 个 `.dig`（解析→`circuit()`→序列化→再解析树相等）。注意：这是"读取后原样写回"的无损树往返，不代表编辑后重写/外部未知类型语义已验证。
   - `CLI test` 基线对比（切片 3，2026-12-22）：`python scripts/check_cli_examples.py --examples D:/digital-ref/Digital-v0.31/Digital/examples --exe E:/digital-rs-target/debug/digital-rs.exe --lib D:/digital-ref/Digital-v0.31/Digital/lib` → **86/98 文件 `passed`、exit 0**（结果快照 `docs/parity/tools/m1_cli_progress.json`；不带 `--lib` 时 82/98，差 4 个依赖参考 lib 的 74xx/EPROM 示例）。相对切片 2 的 38/98 新增 48 个（含 74xx/CMOS/NMOS/PLD/时序/乘法器等）。剩余 12 个：`74xx/CrazySmallCPU.dig`（缺 `RAMSinglePortSel`）、`processor/HDLExample.dig` 与 `processor/ProcessorTest.dig`（缺 `Mul` 等）、`processor/ProcessorHDLTest.dig`（Generic `TestIO.dig`）、9 个 `generic/*`（Generic 电路解析未实现）；全部为未实现能力，不是结论不一致。切片 2 的 13 个新增（子电路扁平化）与全部通过文件的逐用例标签已与 `test_baseline.json` 核对一致。
@@ -350,14 +352,13 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.3 当前待办（下一步）
 
-1. **M1 继续（按剩余缺口推进）**：
-   - 元件（剩余 60 个文件的首因）：`Splitter`(4)、`Add`(1)/`Comparator`(1)/`BitExtender`(2)、`Multiplexer/Demultiplexer/Decoder/Driver`（含在其它失败文件内部）、`T_FF`(2)/`D_FF`(1)/`JK_FF`(1)/`Delay`(1)/`Counter`(1)、`ROM`(1)+`PowerSupply`/`RAM`/`Switch`(1)；模拟级 `NFET`(21)/`PFET`(4)/`DiodeForward`(1)/`DiodeBackward`(4)/`FGNFET`(1)/`TransGate`(1)。补完基础门类后 `74xx/*` 还需随包 `lib/`（`DIGITAL_RS_LIB` 仅用于本机参考验证）。
-   - 子电路（已完成切片 2）：CUSTOM/LAYOUT/DIL/默认形状、端口链接、嵌套与 `*` 标签；剩余 `MINIMIZED` 形状与 Generic 电路未做。
-   - 测试框架补全：`memory`/`program` 初始化、`_out` 双向回读（`SignalRef.reader`）、`/pin` 已有名称解析但缺真实语料验证。
-   - 测试之外：`svg`/`stats`/`run` 子命令、GUI（四主题落地 + 编辑器主链路，现有 `crates/app` 仍是 spike）、`.fsm`/`.tres` 等未动。
-   - v0.31 `dig/test` 基线（216 文件/201 用例 + 4 预期失败）尚未跑。
+1. **M1 继续（按剩余 12 个失败文件的缺口推进；已完成 86/98）**：
+   - ① `74xx/CrazySmallCPU.dig`（剩 4 行输出）：定位 PC 从 1→2→… 变成振荡的原因；重点排查 EEPROM 数据位/地址/片选、CPU 顶层连线、DIL 端口映射与预初始化求值顺序（28c64 与 74161 单独 wrapper 已验证一致）。
+   - ② `processor/HDLExample.dig`、`processor/ProcessorTest.dig`：实现处理器剩余元件与测试初始化——`Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard`、`Register.valueIsProbe`、`init <name>=...` 写 Register 内部状态、`program(...)` 预载程序内存。
+   - ③ `processor/ProcessorHDLTest.dig` 与 9 个 `generic/*`：实现 Generic 电路 HGS 子集解析（`ResolveGenerics`、`GenericCode`、`GenericInitCode`、`Args`、`addWire`、`addComponent`、`setCircuit`、`export`、`for`、`if`、T 型导线切分；`TestIO.dig` 为 Generic 子电路）。
+   - ④ 98/98 后转第二套基线 `dig/test`（216 文件/201 用例 + 4 个 `*Error` 预期失败），再进 GUI/主题/超越项；`svg`/`stats`/`run` 子命令与 `.fsm`/`.tres` 仍未动。
 2. **CI**：`origin` 已配置为 `github.com/zsf0201/digital-rs`；推后确认 GitHub Actions 首跑结果（`.github/workflows/ci.yml` 的 fmt/clippy/build/test 与本机一致）。
-3. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q10/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
+3. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 4. 早期待定项仍需尽早向用户索要：应用名/包名确认（Q1/Q13）、是否确认 D-01…D-04。
 
 ## 10. 关键事实与记忆（含坑）
@@ -397,6 +398,13 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - **CLI 对拍归一化**：路径分隔符、换行（CRLF→LF）、locale（建议固定 `en` 或分别做 zh/en 两套快照）、过滤 `CrazySmallCPU` 的 18 行旧日志；`err_testDataExpected…` 英文原文尾部带 4 个空格+换行须照搬。
 - **超越与"不修正怪癖"的边界**：`design/surpass.md` §5 的 D-01…D-04 是仅有的"改变旧可观察结果"候选（zh 缺 19 键补中文、启动不自动联网检查更新、自动保存/恢复默认开启、宽位宽 >64 位 opt-in），须用户确认后才改默认；其余 SUP 都是内部重实现（对拍证明等价）或默认关闭/纯增补，不触碰本节怪癖。
 - **原版源码缺陷快查（详见 `surpass.md` §2.2）**：`UndoManager.undo` 从初始态重放 O(历史)；`ValueTable.add` 用 `remove(0)` 为 O(n)；`DataPlotter.drawTo` 每次重绘克隆整表；`Circuit.save` 直接截断写入无原子性；`SettingsBase` 解析/写入异常静默吞掉并写注册表 Preferences；`CircuitTransferable` 只有文本 XML 且直接 `fromXML`；`JarComponentManager` 全信任 `URLClassLoader` 无卸载；`Main` 每电路一个 JFrame、强制 Metal LAF、0 处 `AccessibleContext`/`setMnemonic`、启动自动联网检查更新；`lang_zh.xml` 比 en 少 19 键。
+- **M1 切片 3 后续实跑确认的细节（`a9af06a`，2026-12-22）**：
+  - `Ground`/`VDD` 的输出位宽不是 1，而是按元素 `Bits`（未指定时由输出网推断）；`VDD` 输出 `mask(bits)`，两者均为常量（`is_constant = true`）。此前硬编码 1 位导致 `74157.dig` 的 Multiplexer at `(440,220)` 报 `There are 4 bits needed, but 1 bits found`。
+  - `EEPROM` 与 `RAMSinglePortSel` 的数据引脚 `D` 在 Java 中是 `setBidirectional()`，网表构建需作为 `PinDir::Both` 回读（否则 builder 把输入数少算 1，报 `index out of bounds: the len is 4 but the index is 4`）。
+  - `RAMSinglePortSel` 是电平写语义：`CS && WE` 写 `D` 到 `Addr`，`CS && OE && !WE` 输出存储值，否则 high-Z；`Terminal` 没有模型输出，只观察 `C`/`en`（GUI/console 侧消费）。
+  - `InverterConfig` 在门元件内由 `GateNode` 消化；其余元件需为被选中的输入引脚插入独立反相节点（`NodeWithoutDelay`）。
+  - 预初始化：Java 在 `Model.init()` 之前由构造函数/连线确定初值，Rust 需在 `build_into()` 末尾做 8 轮 `resync_buses()` + 反相信号同步 + `resync_dynamic_nets()`，否则开关网络/总线/反相输入在首个噪声微步前不一致。
+
 - **M1 切片 3 实跑确认的细节（2026-12-22）**：
   - 坐标变换：Java `VisualElement.getTransform` = `mirror * TransformRotate(pos,rot)`，即**先本地镜像再旋转**（我们此前写反，`DaddaMultiplier` 旋转+镜像的 Splitter 引脚全错）。
   - 开关/晶体管网络：开关端子为双向引脚（Java `Pin.Direction.both`，驱动信号即自身输出、读取值为所在网段解析值）；双驱/带 pull 的网段为弱总线，闭合双向开关把两侧网段合并成同一组驱动解析，单向 FET 统一为 **S→D**（NFET 引脚序 D,S 取 FROM2TO1；PFET 引脚序 S,D 取 FROM1TO2）；短路（burn）与上下拉冲突延迟到模型稳态（Java `STEP` 事件）抛错，TransGate 两控制端同为非高阻且相等时报 `The two control inputs of a transmission gate must be inverted!`。
@@ -446,7 +454,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | Q7 | macOS 签名/公证证书；Linux 发行格式 | **已确认（2026-12-22，评审消息第 5 问）：先只做 Windows**——macOS/Linux 打包、签名与 CI 暂缓，待用户后续指示恢复；恢复时再定证书与发行格式 | **已关闭（暂缓，非偏差）** |
 | Q8 | 是否随包分发原版 `docu/*.pdf` 与示例 | `lib/`（132）+ `examples/`（v0.31 189 + master 增补，按 GPL-3.0 保留 NOTICE）随包；PDF 许可证核对后再定，帮助中心提供中文重写版 | PLAT-05、GUI-11 |
 | Q9 | 四主题之外是否加高对比度主题 / 紧凑密度（行高 24） | 不做；四主题已含浅色/深色各二且对比度全过 | I18N-04 范围 |
-| Q10 | GitHub 仓库 URL（推送与 CI 实跑） | 待用户提供 | **阻塞 PLAT-04 实际运行与远程备份** |
+| Q10 | GitHub 仓库 URL（推送与 CI 实跑） | **已提供（2026-12-22）**：`origin=https://github.com/zsf0201/digital-rs.git`，已推送多次；GitHub Actions 首跑结果尚未核验 | **已关闭**（CI 实跑待核验） |
 | Q11 | 交接/进度文档的位置与格式偏好（当前 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`） | **已确认（2026-12-22，评审消息第 6 问）：合适**——保持现状：单一 `PROJECT.md` 总文档 + `parity/` 专项文档；每次任务追加进度日志 | **已关闭** |
 | Q12 | 四主题与视觉稿评审意见：首选主题/默认策略、是否调整布局或配色 | 首次启动跟随系统浅/深（映射墨线/石墨），之后以用户选择为准；四主题等权 | M1 主题落地 |
 | Q13 | 应用正式命名相关的中文名/字标写法（`Digital-RS` 或 `Digital RS`） | 标题栏 `Digital-RS`（`RS` 用强调色），安装包/关于页用 `Digital RS` | 同 Q1 |
@@ -456,7 +464,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 ### 12.1 开工检查清单
 
 1. 读 §9（当前进度）、§11（开放问题），再看 `parity/parity-matrix.md` §0/§1/§5。
-2. `git -C C:\digital-rs log --oneline -8` 与 `git status`（应干净；`main` 分支；无远程时不要 push）。
+2. `git -C C:\digital-rs log --oneline -8` 与 `git status`（应干净；`main` 分支；origin 已配置，推送走代理 `127.0.0.1:7897`）。
 3. 检查环境：`D:\digital-ref\Digital` 与 `D:\digital-ref\Digital-v0.31\Digital` 存在；`.tools/fxc/fxc.exe` 存在（否则 `powershell -ExecutionPolicy Bypass -File scripts/fetch-fxc.ps1`）；`E:\digital-rs-target` 可用。
 4. 跑基线：`python scripts/check_docs.py`；`python scripts/gen_tokens.py --check`；`cargo test --workspace`（按 §8.2 设置环境变量与日志重定向）。
 5. 如用户已给远程 URL：`git remote add origin <url> && git push -u origin main`，观察 GitHub Actions 首次运行（`.github/workflows/ci.yml` 未经实测，失败先修 CI）。
@@ -487,24 +495,31 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 ### 12.4 给新编辑/模型的续作提示词（可直接粘贴）
 
 ```text
-你在接手 C:\digital-rs 的 Digital-RS 项目：用 Rust + GPUI 0.3 原生重写 Helmut Neemann 的 Digital（逻辑电路设计与仿真器），GPL-3.0；用户要求功能对等“一个功能不落”（146 个审计 ID），唯一有意功能性偏差是 Java 元件 jar → WASM 插件 ABI；界面按四主题重设计（墨线/石墨/蓝图/荧光）。用户 2026-12-22 新要求：功能对等是下限，还要深入研究原版实现缺点并用 Rust/GPUI 换方式完全超越（docs/design/surpass.md 的 SUP-01…18）。
+你在接手 C:\digital-rs 的 Digital-RS 项目：用 Rust + GPUI 0.3 原生重写 Helmut Neemann 的 Digital（逻辑电路设计与仿真器），GPL-3.0；用户要求功能对等“一个功能不落”（146 个审计 ID），唯一有意功能性偏差是 Java 元件 jar → WASM 插件 ABI；界面按四主题重设计（墨线/石墨/蓝图/荧光）。用户 2026-12-22 新要求：功能对等是下限，还要深入研究原版实现缺点并用 Rust/GPUI 换方式完全超越（docs/design/surpass.md 的 SUP-01…18）。用户已明确要求你全面接手开发、测试、验证、文档与提交推送，且每次完成都要记录进度/记忆（多编辑器协作）。
 
 请先按顺序阅读（不要跳过）：
-1) docs/PROJECT.md —— 背景、需求、硬约束、决策、架构、环境与工具链坑、进度日志、原版怪癖、接手手册（§12）。
-2) docs/parity/README.md 与 docs/parity/parity-matrix.md（§0 口径、§1 能力域状态、§2 里程碑出口、§3 偏差、§5 当前完成度）。
-3) docs/design/design-brief.md 与 docs/design/tokens.json（四主题、版式、组件、动效、GPUI 视图树）。
-4) docs/design/surpass.md（原版缺陷证据 E01–E26、本机基准、SUP-01…18 与待确认 D-01…D-04）。
-5) 按当前任务读专项文档：docs/parity/feature-audit.md（对应 ID 的验收要点与源码依据）、shortcuts.md、cli.md、test-corpus.md、components.csv。
+1) docs/PROJECT.md —— 背景、需求、硬约束、决策、架构、环境与工具链坑、进度日志（§9.1）、原版怪癖与切片实跑确认（§10.2）、接手手册（§12）。
+2) docs/parity/README.md 与 docs/parity/parity-matrix.md（§0 口径、§1 能力域状态、§2 里程碑出口、§3 偏差、§5 当前完成度）；docs/parity/cli.md §9 与 test-corpus.md §8。
+3) 跨编辑器记忆：E:\software\WorkBuddy_project\2026-12-22-12-10-31\.workbuddy\memory\MEMORY.md 与 2026-12-22.md（包含未写入总文档的调试细节）。
+4) docs/design/design-brief.md 与 docs/design/tokens.json（四主题、版式、组件、动效、GPUI 视图树）；docs/design/surpass.md（E01–E26、SUP-01…18、D-01…D-04）。
+5) 按当前任务读专项文档：docs/parity/feature-audit.md、shortcuts.md、cli.md、test-corpus.md、components.csv，以及 Java 参考源码。
 
 环境和操作要点：
-- 仓库 C:\digital-rs（main，无远程，除非用户已给 URL）；参考树 D:\digital-ref\Digital（master d4f2825）与 D:\digital-ref\Digital-v0.31\Digital 只读。
-- 所有 cargo 命令：设置 CARGO_TARGET_DIR=E:\digital-rs-target，并重定向日志（见 PROJECT.md §8.2）；中文乱码/管道写法见 §8.5。
-- 不要“修正”原版怪癖（Div 除数为 0 按 1、测试 64 位掩码、CLI 位置参数覆盖等，见 PROJECT.md §10.2）；新功能偏差须登记并让用户确认。
+- 仓库 C:\digital-rs（main，origin=https://github.com/zsf0201/digital-rs.git，推送需走代理 127.0.0.1:7897）；参考树 D:\digital-ref\Digital（master d4f2825）与 D:\digital-ref\Digital-v0.31\Digital 只读；v0.31 的 examples/ 与 lib/ 是唯一对拍 oracle。
+- 所有 cargo 命令：设置 CARGO_TARGET_DIR=E:\digital-rs-target，PATH 含 C:\Users\zhang\.cargo\bin（见 PROJECT.md §8.2）；中文乱码/管道写法见 §8.5。
+- 98 文件 CLI 对拍复跑：
+  python scripts/check_cli_examples.py --examples "D:/digital-ref/Digital-v0.31/Digital/examples" --exe "E:/digital-rs-target/debug/digital-rs.exe" --baseline docs/parity/tools/test_baseline.json --lib "D:/digital-ref/Digital-v0.31/Digital/lib" --out docs/parity/tools/m1_cli_progress.json
+- 不要“修正”原版怪癖（Div 除数为 0 按 1、测试 64 位掩码、CLI 位置参数覆盖、mirror 后再 rotation、Const 默认值 1、NFET/PFET 单向均 S→D 等，见 PROJECT.md §10.2）；新功能偏差须登记并让用户确认。
 - 超越项三条边界：旧协议冻结（.dig/CLI/测试语义/旧快捷键）；内部重实现须以差分对拍证明等价；改变旧可观察结果须登记偏差并经用户确认（D-01…D-04 待确认，默认保持原版行为）。
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
 
-当前阶段与任务：<以 docs/PROJECT.md §9 的“当前阶段/下一步”为准；并在此写清本次具体任务>。
-完成定义：跑验证（cargo test --workspace、python scripts/check_docs.py 等）→ 在 docs/PROJECT.md §9.1 追加进度行 → 同步 parity-matrix 状态/证据 → 提交 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
+当前基线（2026-12-22，HEAD=a9af06a）：CLI test v0.31 examples 86/98（带 --lib；不带 82/98），cargo test --workspace 45 通过，fmt/clippy/check_docs/gen_tokens --check 全过。剩余 12 个失败按优先级：
+① 74xx/CrazySmallCPU.dig —— 已能建模，仅 4 行输出不符（E: 0x36/0x37/0x36/0x35 对 F: 0）；oracle PC 为 1→2→3→…，Rust PC 振荡（0→0x55→0…）；28c64 与 74161 单独 wrapper 已验证一致，排查 CPU 顶层连线/初始状态/求值顺序。
+② processor/HDLExample.dig、processor/ProcessorTest.dig —— 缺 Mul、Neg、Reset、RAMSinglePort、GraphicCard、Register.valueIsProbe、init <name>=...、program(...)。
+③ processor/ProcessorHDLTest.dig 与 9 个 generic/* —— 实现 Generic HGS 子集（ResolveGenerics、GenericCode、GenericInitCode、Args、addWire、addComponent、setCircuit、export、for、if、T 型导线切分）。
+98/98 后转第二套基线 master dig/test（216 文件/201 用例 + 4 个 *Error 预期失败），再进 GUI/主题/超越项。
+
+完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
 ```
 
 ## 13. 文件地图与术语表
