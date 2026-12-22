@@ -9,7 +9,7 @@
 
 - **对等**：同一输入（`.dig`/`.fsm`/`.tru`/测试向量/CLI 参数）在 Digital 与 `digital-rs` 上得到**语义一致**的结果——电路双向可开且往返不丢信息；测试结论、失败行号与失败百分比一致；CLI 退出码与文本协议一致；图元/引脚/连接/仿真值一致。**不要求**像素级外观一致（UI 全面重设计）。
 - **优先级**：P0 = 缺了就不是 Digital（M1 必须）；P1 = 核心体验/主要功能；P2 = 进阶/长尾。
-- **里程碑**：M1（wk3–6）内核 + `.dig` + 编辑器 + 基础元件 + 四主题；M2（wk7–12）全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合；M3（wk13–18）HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例；M4（wk19–24）对拍/性能/三平台打包。
+- **里程碑**：M1（wk3–6）内核 + `.dig` + 编辑器 + 基础元件 + 四主题；M2（wk7–12）全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合；M3（wk13–18）HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例；M4（wk19–24）对拍/性能/Windows 打包与发布（**用户 2026-12-22 决定：先只做 Windows**，macOS/Linux 暂缓）。
 - **状态**（截至 2026-12-22，M0 审计与设计阶段）：`未开始` / `进行中` / `已实现（待验收）` / `已验收`。M0 只交付设计与审计资产，**产品功能均为"未开始"**。
 
 ## 1. 能力域总览矩阵
@@ -29,7 +29,7 @@
 | 命令行（CLI） | CLI-01…06 | 6 | `test`/`svg`/`stats`/`run` 参数语法与怪癖、stdout 文本协议、退出码 0/N/100/101/104/105/106/200/203 逐项一致；纯无界面进程 | M1 骨架（05/06）、M2（01/03）、M3（02/04） | 未开始 | `digital-cli`；契约见 [cli.md](cli.md) |
 | GUI 外壳与对话框（GUI） | GUI-01…15 | 15 | 原版全部菜单动作/对话框/鼠标交互在新 UI 中均有对应入口（入口可按新设计迁移，见 design brief §10）；多窗口；教程；更新检查指向本仓库；远程控制 TCP 协议；文档/帮助入口；拖放/关闭确认/未保存提示 | M1 骨架（01/02/04/06 基础/14）、M2（03/07/08/12/15）、M3（09/10/11） | 未开始（13 由四主题取代，Q2） | `digital-ui`、`digital-scene`、`digital-app` |
 | 国际化与外观（I18N） | I18N-01…07 | 7 | 7 语言字符串（en/de/es/fr/it/pt/zh）；zh 补全 19 缺失键；中文优先新文案；四主题 token 化/即时切换/持久化/对比度通过；字体与 100–200% 缩放；文本格式引擎；数值格式 `IntFormat`/`ValueFormatter` | M1（01 zh/en、02、04、05）、M2（06/07）、M3（01 其余 5 语言、03） | 未开始（M0 已交付设计令牌与视觉稿） | `digital-ui`、`digital-core`、`digital-scene`；令牌见 `docs/design/tokens.json` |
-| 平台与发布（PLAT） | PLAT-01…07 | 7 | Windows NSIS 按用户安装包 + 便携 zip（release 无控制台）；macOS `.app`/签名说明；Linux 包；三平台 CI；随包 `examples/`+`lib/`+`docu/`；跨平台配置目录；SemVer 发布流程 | M1（lib、debug 自用）、M4（安装包/CI/发布） | 未开始（CI 草稿未验证；无远程 URL） | packaging、`.github/workflows/ci.yml`、`scripts/` |
+| 平台与发布（PLAT） | PLAT-01…07 | 7 | **当前范围：仅 Windows**（用户 2026-12-22）。Windows NSIS 按用户安装包 + 便携 zip（release 无控制台）；CI 仅 Windows 任务；随包 `examples/`+`lib/`+`docu/`；配置目录抽象（Windows `%APPDATA%`）；SemVer 发布流程。**PLAT-02（macOS）/PLAT-03（Linux）暂缓，非功能缺失**，待用户后续恢复 | M1（lib、debug 自用）、M4（Windows 安装包/CI/发布）；02/03 暂缓 | 未开始（CI 草稿未验证；无远程 URL） | packaging、`.github/workflows/ci.yml`、`scripts/` |
 | **合计** | **146 个 ID** | **146** | | **M1–M4** | **0 / 146 已实现**（M0 为审计与设计） | 11 个 crate（见 feature-audit §0） |
 
 > 说明：`ANALYSE-08/09`（GAL/ATF）的计划落地 crate 是 `digital-analysis`（或后续拆出的 builder 子模块）；`digital-cli` 在 M1 先建骨架并接入 `--help`/`--version`（新增便捷入口，见 `cli.md` §0）。
@@ -42,7 +42,7 @@
 | **M1**（wk3–6） | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 读写往返全部语料；元件库加载；事件驱动内核与基础元件（门/布线/IO/基础时序）；画布编辑与快捷键/鼠标主链路；四主题落地并持久化；`CLI test` 跑通 v0.31 `examples` 的 98 文件/414 用例（或明确列出未过项） | FILE-01/02/05/12–14、EDIT-01…14/17/18/21、SIM-01…06/10、COMP-01/04/05 基础/08/15、TEST-01（解析器）、CLI-05/06、GUI-01/02/04/06/14、I18N-01/02/04/05、PLAT-01（调试） |
 | **M2**（wk7–12） | 全元件/74xx/存储/CPU/波形/测试/FSM/分析 | 109 内置元件 + 126 库电路（含 74xx/存储）全部可用；CPU/Processor 示例通过；测试框架全链路（解析器/执行器/`F8`/`F11`/编辑器/导出）+ `dig/test` 176 通过 + 4 预期失败；波形/数据图；FSM 全链路；分析/真值表/最小化/卡诺图/生成电路；`cli test/stats` | COMP-02/03/05/06/07/09/11/12、SIM-07/08/09/11/12、TEST-01…08、FSM-01…05、ANALYSE-01…07/10/11、PERIPH-01…04/07/08、EDIT-15/16/19/20、GUI-03/07/08/12/15、CLI-01/03、I18N-06/07 |
 | **M3**（wk13–18） | HDL/GAL/ATF/SVG/TCP/通用/WASM/i18n/示例 | VHDL/Verilog 导出与 testbench、外部 HDL 协同仿真、HGS、工具链配置；GAL/ATF 导出；SVG/PNG/ZIP 导出；Telnet/MIDI；WASM 插件 ABI + 插件管理器；其余 5 语言；`cli svg/run`；随包示例补全 | HDL-01…09、EXT-01…06、COMP-13/14、ANALYSE-08/09、FILE-08/11、PERIPH-05/06/09、GUI-09/10/11、CLI-02/04、I18N-01/03 |
-| **M4**（wk19–24） | 对拍、性能、三平台打包 | 三个语料 + CLI 对拍全量通过（或差异清零）；真实 Windows 微软拼音 IME/原生对话框/剪贴板/快捷键/撤销链验收；5000/5000 元件 60 fps 实测；60 项以上性能/稳定性回归；Windows NSIS + zip、macOS、Linux 产物在 CI 出包并冒烟 | 全部 TEST/CLI/NFR 验收、FILE-10/15、PLAT-01…07、GUI-13（Q2） |
+| **M4**（wk19–24） | 对拍、性能、Windows 打包与发布 | 三个语料 + CLI 对拍全量通过（或差异清零）；真实 Windows 微软拼音 IME/原生对话框/剪贴板/快捷键/撤销链验收；5000/5000 元件 60 fps 实测；60 项以上性能/稳定性回归；Windows NSIS + zip 产物在 CI 出包并冒烟；**macOS/Linux 产物随用户"先只做 Windows"决定暂缓**（PLAT-02/03 恢复时补） | 全部 TEST/CLI/NFR 验收、FILE-10/15、PLAT-01/04/05/06/07（02/03 暂缓）、GUI-13（Q2） |
 
 > NFR（非功能需求）不在 146 个功能 ID 内，单列于 `feature-audit.md` 末尾或本文 §4 的性能/可访问性门槛：60 fps @ 5000/5000 元件、首窗 260 ms 可交互、文本对比度 ≥4.5:1、系统"减少动效"、100–200% 缩放、12 px 最小字号、IME 组合期间不触发单键快捷键。
 
@@ -69,6 +69,7 @@
 5. **配色方案**：原版 `ColorScheme` 预设/自定义编辑器（`GUI-13`）由四主题取代；SVG/PNG 导出的 `-highContrast`/`-monochrome` 保留（Q2 待确认，若用户要求可后补）。
 6. **CLI 增强**：新增 `digital-rs --help`/`--version`/`--lang`/`DIGITAL_LANG`；原版输入模式与退出码保持（`cli.md` §0）。
 7. **平台差异**：原版支持 MIDI（`javax.sound.midi`）与 Telnet；`digital-rs` 计划 Telnet 用纯 Rust 标准库、MIDI 用 `midir`（MIT）或延后到 M4（Q5，`PERIPH-05/06`）。
+8. **交付范围（暂缓而非缺失）**：用户 2026-12-22 明确"**先只做 Windows**"——macOS/Linux 打包、签名/公证与对应 CI 任务（`PLAT-02`/`PLAT-03`，以及 `PLAT-04` 的非 Windows 部分）暂缓，待用户后续指示再恢复；代码侧保留跨平台边界（路径/配置目录抽象），不因此删除任何原版功能。
 
 ## 4. 验收证据链
 
@@ -79,7 +80,7 @@
 | TEST / CLI | v0.31 `examples` 98 文件/414 用例全过；master `dig/test` 176 文件过 + 4 预期失败；CLI 参数/退出码/样本实测 | `test_baseline.json/.csv`、`test_baseline_dig_test.json/.csv`、`test_run_baseline.py`、[`test-corpus.md`](test-corpus.md)、[`cli.md`](cli.md) | 基线完成；解析器/执行器/CLI 待 M1 末–M2 |
 | SIM / EDIT / PERIPH / ANALYSE / FSM / HDL / EXT | 245 个 Java 测试类与 `src/test/resources` 资源（390 `.dig`、`testGAL` 等）；对等移植关键测试用例；外部工具（GHDL/iverilog）可选安装 | `api_docs.txt`、`pkg_tree.txt`、`inventory.json`；feature-audit 各条"源码依据" | 审计完成；测试移植随各里程碑 |
 | GUI / I18N | 原版菜单/对话框/快捷键/鼠标交互逐项映射；四主题令牌对比度校验；24 张视觉稿；中文优先 + 7 语言键清单 | [`shortcuts.md`](shortcuts.md)、[`feature-audit.md`](feature-audit.md) §12–13、`docs/design/tokens.json`、`scripts/gen_tokens.py`、`docs/design/mockups/shots/`（24 PNG） | 设计与审计完成；实现待 M1 |
-| PLAT | Windows 干净机安装/卸载/便携运行冒烟；三平台 CI 出包；release 无控制台；文件关联可选 | `.github/workflows/ci.yml`、`scripts/dev.ps1`、`scripts/fetch-fxc.ps1`、`scripts/render-mockups.ps1`、`scripts/gen_tokens.py` | CI 草稿未验证；无远程仓库 URL（Q10）；M1 起持续 |
+| PLAT | Windows 干净机安装/卸载/便携运行冒烟；CI（Windows 任务）出包；release 无控制台；文件关联可选；macOS/Linux 暂缓（用户 2026-12-22） | `.github/workflows/ci.yml`、`scripts/dev.ps1`、`scripts/fetch-fxc.ps1`、`scripts/render-mockups.ps1`、`scripts/gen_tokens.py` | CI 草稿未验证；无远程仓库 URL（Q10）；M1 起持续 |
 
 ## 5. 当前完成度快照（2026-12-22 · M0）
 

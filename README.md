@@ -70,6 +70,8 @@ Exact tokens live in `docs/design/tokens.*` and are mirrored in `digital-ui`.
 
 ## CI & packaging
 
-GitHub Actions (`.github/workflows/ci.yml`) builds and tests on Windows first, then macOS and
-Linux. Packaging: Windows NSIS installer + portable zip (per-user, no admin rights); macOS
-`.app`/`.dmg` and Linux AppImage/deb follow once signing and runners are available.
+Current release scope is **Windows only** (decided 2026-12-22): GitHub Actions
+(`.github/workflows/ci.yml`) builds and tests on `windows-latest`, and packaging is a Windows
+NSIS installer + portable zip (per-user, no admin rights). macOS/Linux packaging and CI are
+deferred until further notice; the code keeps cross-platform boundaries (config dir and paths
+abstracted, no hard-coded business paths) so they can be resumed later.

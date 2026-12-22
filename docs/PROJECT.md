@@ -4,7 +4,7 @@
 > 每完成一个任务（文档、设计、代码、构建、验收），**必须**在 §9「进度日志」加一行，并同步更新受影响的小节与 [`parity/parity-matrix.md`](parity/parity-matrix.md) 的状态列。
 > 目的：即使当前会话额度耗尽、换任何编辑/模型接手，只读本文档 + `parity/` + `design/` 就能无损继续。
 >
-> 最后更新：**2026-12-22** · 当前阶段：**M0 收尾（审计与设计完成，待用户评审；M1 未开始）** · 仓库：`C:\digital-rs`（`main`，无远程）
+> 最后更新：**2026-12-22** · 当前阶段：**M0 收尾（审计与设计完成，待用户评审；M1 未开始）** · 平台范围：**仅 Windows**（用户 2026-12-22 确认；macOS/Linux 暂缓）· 仓库：`C:\digital-rs`（`main`，无远程）
 
 ## 目录
 
@@ -26,7 +26,7 @@
 
 ## 1. 文档目的与维护规则
 
-**为什么有这份文档**：用户可能因 OpenCode 额度耗尽而把项目交给其他编辑/模型继续；接手者没有本会话的记忆。本文档承担"背景 + 需求 + 约束 + 决策 + 记忆 + 进度"的全部交接职责，并给出可直接粘贴的续作提示词（§12.5）。
+**为什么有这份文档**：用户可能因 OpenCode 额度耗尽而把项目交给其他编辑/模型继续；接手者没有本会话的记忆。本文档承担"背景 + 需求 + 约束 + 决策 + 记忆 + 进度"的全部交接职责，并给出可直接粘贴的续作提示词（§12.4）。
 
 **维护纪律（每次任务完成后执行）**：
 
@@ -44,7 +44,7 @@
 
 - **原版**：Helmut Neemann 的 **Digital**（Java + Swing 的逻辑电路设计与仿真器，GPL-3.0）。功能极多：原理图编辑与仿真、109 个内置元件、126 个库电路（74xx、EPROM、SRAM 等）、测试向量语言与测试运行器、数据图/示波器、真值表/Quine-McCluskey/卡诺图/电路生成、FSM 编辑器与状态机综合、VHDL/Verilog 导出与协同仿真、GAL/ATF150x PLD 导出、ROM/RAM 导入导出、命令行 `test/svg/stats/run`、7 种语言、丰富的快捷键与对话框。
 - **参考版本**：master `d4f2825`（2026-11-20，只读源码树 `D:\digital-ref\Digital`）为功能依据；v0.31 发行包（`D:\digital-ref\Digital-v0.31\Digital`，`Digital.jar` + `examples/` + `lib/` + `docu/`）为行为 oracle 与示例库。两者对比：v0.31→master 无新增功能类，132 个库 `.dig` 逐字节一致（见 feature-audit §16），因此 v0.31 实跑结果对 master 目标有效。
-- **目标**：用 **Rust** 完整重写为**纯原生 GPUI 0.3 桌面应用**（不使用 WebView、不依赖 JVM/Swing），界面全面重设计为现代桌面工具风格，提供四套主题；**功能对等——用户要求"一个功能不落"**（146 个审计 ID 全覆盖）；Windows 优先并最终支持 macOS/Linux 打包与 CI。
+- **目标**：用 **Rust** 完整重写为**纯原生 GPUI 0.3 桌面应用**（不使用 WebView、不依赖 JVM/Swing），界面全面重设计为现代桌面工具风格，提供四套主题；**功能对等——用户要求"一个功能不落"**（146 个审计 ID 全覆盖）；**平台范围：仅 Windows**（用户 2026-12-22 决定"先只做 Windows"；macOS/Linux 打包与 CI 暂缓，待用户后续指示再恢复，不算功能缺失）。
 - **唯一有意功能性偏差**：原版 Java 元件 jar 扩展机制 → **WASM 插件 ABI**（沙箱化，由 `digital-plugin-host` 承载；`DEVIATION-01`）。除此之外不允许功能缺失。
 - **许可**：GPL-3.0（与原版兼容；保留 NOTICE 与原作者致谢）。
 - **当前阶段**：M0（第 1–2 周）——原版对等审计文档 + 设计系统/视觉稿已完成，**等待用户评审**；评审通过后进入 M1（第 3–6 周）。
@@ -62,7 +62,7 @@
 | R5 | UI 重设计："仪器，而不是仪表盘"——平面不透明面板、1px 细线、圆角 2–8px、每主题一个强调色、等宽只给数据、文字 ≥12px、无渐变文字/玻璃拟态/霓虹光晕/KPI 卡片墙 | `design/design-brief.md` §1、§2、§6、§11 |
 | R6 | 新界面要素：`Ctrl+K` 命令面板、统一设置对话框 `Ctrl+,`（新增快捷键）、标题栏主题切换器、`[原理图 \| 波形 \| 测试]` 中心视图分段（FSM 用 `[状态机 \| HDL 代码]`）、状态栏、Toast、WASM 插件管理器、中文优先 i18n | design brief §4、§8、§10；`shortcuts.md` §8 |
 | R7 | 原版全部快捷键与鼠标手势可用；新快捷键只增补不冲突；IME 文本输入统一组件 | `shortcuts.md`；design brief §9；M4 真机验收 |
-| R8 | Windows 优先打包：NSIS 按用户安装包（无需管理员）+ 便携 zip；release 不弹控制台（`windows_subsystem`）；随后 macOS/Linux 经 GitHub Actions CI 出包 | PLAT-01…07；`.github/workflows/ci.yml` |
+| R8 | **Windows 打包与发布**：NSIS 按用户安装包（无需管理员）+ 便携 zip；release 不弹控制台（`windows_subsystem`）；GitHub Actions CI 仅 Windows 任务。~~随后 macOS/Linux 出包~~ → **暂缓**（用户 2026-12-22："先只做 Windows"；PLAT-02/03 暂缓，恢复时按 feature-audit 验收要点补） | PLAT-01/04/05/06/07；`.github/workflows/ci.yml` |
 | R9 | 设计先行：先令牌/视觉稿、后 GPUI 实现；实现中禁止在视图里写裸色值/魔法数 | design brief §3；`scripts/gen_tokens.py --check` |
 | R10 | 文档先行：审计/契约/交接文档齐全、每任务更新 | 本文档 §1；`parity/README.md` |
 
@@ -71,7 +71,7 @@
 - **性能**：5000 元件 / 5000 导线在真实显示器上 60 fps（M0 spike 未实测，M4 必须实测）；首个窗口 260 ms 内可交互；主题切换 260 ms 不重排/不闪白；大表/长测试可接受（测试基线见 `test-corpus.md` §2）。
 - **可访问性**：对比度（正文 ≥4.5:1，控件边界 ≥3:1，`gen_tokens.py` 校验）；不依赖颜色单独传信息；全键盘可达 + 焦点环；点击目标 ≥24×24；200% 缩放不重叠；遵循系统"减少动效"；最小字号 12px。
 - **健壮性**：配置文件损坏可恢复；外部工具（GHDL/iverilog/fitter）缺失时给可操作错误；插件沙箱隔离、ABI 校验、可终止。
-- **可移植**：Windows 10/11 x64 首目标；macOS（arm64+x86_64）；Linux x64（glibc 基线）。
+- **可移植**：**当前仅 Windows 10/11 x64**（用户 2026-12-22）。macOS/Linux 交付暂缓；代码侧仍保持跨平台边界（配置目录、路径、快捷键平台抽象，不写死 Windows 专属逻辑到核心 crate），便于日后恢复。
 
 ### 3.3 交付物状态
 
@@ -92,7 +92,7 @@
 | 唯一偏差 | Java 元件 jar → WASM 插件 ABI；其余"一个功能不落" | 新偏差必须登记并经用户确认 |
 | 纯原生 UI | Rust + **GPUI 0.3**（`gpui`/`gpui_platform` 0.3.0），不用 WebView、Electron、Tauri、Swing 或 Java 运行时 | HTML 只用于 M0 视觉稿；产品 UI 全部 GPUI |
 | 磁盘/路径 | Rust `target` 目录在 **`E:\digital-rs-target`**（`CARGO_TARGET_DIR`）；C: 盘仅约 10 GB 可用 | 所有 cargo 命令设置该环境变量；不要把构建产物放大到 C: |
-| 平台顺序 | Windows 第一优先；macOS/Linux 通过 GitHub Actions CI 构建（当前无远程 URL，CI 未验证） | 本机无 macOS；签名/公证需用户提供证书（Q7） |
+| 平台范围 | **仅 Windows**（用户 2026-12-22："先只做 Windows"）。CI 仅保留 `windows-latest` 任务；NSIS + 便携 zip。macOS/Linux 打包、签名与 CI 暂缓（PLAT-02/03 暂缓，非偏差） | 不要把时间花在非 Windows 产物上；核心/格式层保持跨平台可编译边界即可；恢复非 Windows 交付前先问用户 |
 | 并行母体 | 最多 **3–5 个子代理**并行；模块边界清晰；阶段性合并（staged merges） | 子代理免费额度可能耗尽（M0 已遇到）；耗尽了就自己顺序做 |
 | 设计先行 | 视觉稿/令牌先于 GPUI 实现；实现与视觉稿共用 `tokens.json` | 禁止在视图代码出现裸色值/魔法数；`python scripts/gen_tokens.py --check` 作 CI 门 |
 | 反 AI-slop | 不用渐变文字、玻璃拟态、霓虹光晕、无意义 KPI 卡片墙、成排胶囊标签、彩色 emoji、>2 级投影、循环装饰动画 | 评审时逐条对照 design brief §1/§6/§11 |
@@ -118,6 +118,8 @@
 | 2026-12-22 | 新增 `docs/PROJECT.md` 作为交接/进度总文档；新增 `scripts/check_docs.py` 校验表格/链接/ID 引用 | 用户要求"每次任务后记录进度"；本文件 |
 | 2026-12-22 | 修正 feature-audit GUI-05：原版设置仅菜单 Edit → Settings，无快捷键；`Ctrl+,` 属新增 | 与 `shortcuts.md` 一致 |
 | 2026-12-22 | 测试向量语言以源码为准并完整成文（含 64 位 mask=0 怪癖、随机种子、`C` 三阶段、X 展开顺序、错误键） | `test-corpus.md` §4 |
+| 2026-12-22 | **用户答复（对应评审消息第 5 问）**：平台范围"**先只做 Windows**"——macOS/Linux 打包、签名/公证与 CI 任务暂缓（原 Q7 关闭；PLAT-02/03 暂缓，非偏差）；CI 仅保留 `windows-latest`；核心/格式层仍保持跨平台边界 | 更新 `PROJECT.md` §2/§3/§4/§7/§9/§11、`parity-matrix.md` §0/§1/§2/§3/§4、`feature-audit.md` PLAT-02/03/04/Q7、`README.md` |
+| 2026-12-22 | **用户答复（对应评审消息第 6 问）**：交接/进度文档位置与格式"**合适**"——保持 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`，每次任务追加日志（原 Q11 关闭） | 同上，Q11 标记已确认 |
 
 ## 6. 架构蓝图
 
@@ -198,7 +200,7 @@ RootView (theme: Theme, app: AppState)
 | **M1** | wk3–6 | 核心 + `.dig` + 编辑器 + 基础元件 + 四主题 | `.dig` 全语料往返、元件库加载、事件驱动内核 + 基础元件、画布编辑主链路 + 快捷键/鼠标、四主题落地持久化、`CLI test` 跑通 v0.31 `examples` 98 文件/414 用例 | 未开始 |
 | **M2** | wk7–12 | 全元件/74xx/存储/CPU/波形/测试/FSM/分析综合 | 109 内置 + 126 库电路全可用；CPU 示例通过；测试全链路（`F8`/`F11`/编辑器/导出）+ `dig/test` 176 过 + 4 预期失败；数据图；FSM；分析与综合；`cli test/stats` | 未开始 |
 | **M3** | wk13–18 | HDL/GAL/ATF/SVG/TCP/通用电路/WASM/i18n/示例 | VHDL/Verilog + testbench、外部 HDL 协同仿真、HGS、工具链；GAL/ATF；SVG/PNG/ZIP；Telnet/MIDI；WASM 插件 ABI + 管理器；其余 5 语言；`cli svg/run` | 未开始 |
-| **M4** | wk19–24 | 对拍、性能、三平台打包 | 全部对拍通过；真机 IME/对话框/剪贴板/快捷键/撤销/60 fps @5000/5000 验收；Windows NSIS+zip、macOS、Linux 在 CI 出包并冒烟 | 未开始 |
+| **M4** | wk19–24 | 对拍、性能、Windows 打包与发布 | 全部对拍通过；真机 IME/对话框/剪贴板/快捷键/撤销/60 fps @5000/5000 验收；**Windows NSIS+zip 在 CI 出包并冒烟**；macOS/Linux 产物暂缓（用户 2026-12-22："先只做 Windows"；PLAT-02/03 恢复时补） | 未开始 |
 
 ### 7.2 并行工作流（A–E，子代理分工）
 
@@ -297,6 +299,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | 测试语料清单、基线核对、测试向量语言规范、对拍方案 | `docs/parity/test-corpus.md` | `499d774` | 441 行，表格 0 错行；逐文件核对 `Parser.java` 等源码；对账 199 vs 201、522 |
 | 2026-12-22 | 对等矩阵、parity 索引、清理 tools 草稿、文档自检脚本、修正 GUI-05 | `docs/parity/parity-matrix.md`、`docs/parity/README.md`、`scripts/check_docs.py`；更新 `feature-audit.md` §18/GUI-05 | `499d774` | `python scripts/check_docs.py` 通过；tools 只保留可复跑数据/脚本 |
 | 2026-12-22 | 交接与进度总文档（本文） | `docs/PROJECT.md` | `499d774` | `python scripts/check_docs.py` 通过 |
+| 2026-12-22 | 记录用户答复：平台范围"先只做 Windows"（macOS/Linux 暂缓）；文档位置/格式"合适" | `docs/PROJECT.md`、`docs/parity/parity-matrix.md`、`docs/parity/feature-audit.md`、`README.md` | `pending` | `python scripts/check_docs.py` 通过（9 文件 / 146 ID / 0 错误） |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -313,7 +316,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 **尚未验证（接手者注意）**：
 
 - GPUI spike 的**真实环境验收**全部未做：真实 Windows 微软拼音 IME 组合输入、原生打开/保存对话框点击、系统剪贴板往返、完整快捷键/撤销链、真实显示器上 5000/5000 元件 60 fps（M0 清单，M4 前必须补；M1 的 TextInput/画布也要真机试）。
-- `.github/workflows/ci.yml` 从未在 GitHub 上运行（无远程 URL；Q10）；macOS/Linux 构建、代码签名/公证（Q7）、NSIS 安装包均未做。
+- `.github/workflows/ci.yml` 从未在 GitHub 上运行（无远程 URL；Q10）；NSIS 安装包未做。macOS/Linux 打包/签名/公证已按用户 2026-12-22 决定**暂缓**（PLAT-02/03，不属于当前验收范围）。
 - release 构建下 `windows_subsystem = "windows"` 不弹控制台未实测。
 - master `src/main/dig` 的 198 个非 lib 示例未用 jar 跑基线（含 master 新增 10 个示例；其中 `test/CounterWithTest.dig` 有 `Failing` 标签）。
 - `docu/*.pdf` 随包分发的许可证核对（Q8）；`-LaTeX`/`-highContrast` 等 SVG 选项与 jar 的差异摘要未做。
@@ -321,7 +324,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.3 当前待办（下一步）
 
-1. **等待用户评审**：视觉稿（`docs/design/mockups/shots/` + `design-brief.md`）、对等文档（`docs/parity/`）、本文档；收集 §11 开放问题答复（应用名/包名、附加主题/紧凑密度、主题与布局反馈、文档位置偏好）。
+1. **等待用户评审**：视觉稿（`docs/design/mockups/shots/` + `design-brief.md`）、对等文档（`docs/parity/`）、本文档。**已答复（2026-12-22）**：平台范围=先只做 Windows（Q7 关闭）；文档位置/格式=合适（Q11 关闭）。**仍待答复**：应用名/包名与字标（Q1/Q13）、GitHub URL（Q10）、主题与视觉稿反馈/附加主题（Q12/Q9）、旧版设置与配色（Q2–Q4）、MIDI/Telnet（Q5）、oracle CI（Q6）、PDF 随包（Q8）。未答复项按 §11 临时默认推进，不阻塞 M1。
 2. 评审通过后启动 **M1**：先定接口（`digital-core` 值/模型/事件、`digital-formats` Circuit 读写、`digital-ui` 主题令牌加载）→ 拆分 `crates/app/src/main.rs` 为模块 → 建立 `digital-core`/`digital-formats`/`digital-ui` 等 crate 骨架 → 按 §7.2 启动工作流 A–E（3–5 个子代理，契约先行、阶段合并）。
 3. 尽早向用户索要 GitHub 仓库 URL（Q10）以便推送并验证 CI；打包相关在 M1 先做 debug 自用，M4 完成安装包。
 
@@ -367,7 +370,9 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ## 11. 开放问题（待用户确认）
 
-> 来源：`parity/feature-audit.md` §17（Q1–Q10）+ 本次设计与交接新增（Q11–Q13）。**未答复前按"当前建议"作为临时默认值**，不阻塞 M1 骨架；涉及对外发布的（Q1/Q7/Q10）在 M4 前必须确认。
+> 来源：`parity/feature-audit.md` §17（Q1–Q10）+ 本次设计与交接新增（Q11–Q13）。**未答复前按"当前建议"作为临时默认值**，不阻塞 M1 骨架；涉及对外发布的（Q1/Q10）在 M4 前必须确认。
+>
+> **用户答复记录（2026-12-22）**：对上一条评审消息（6 问）回答"**5.先只做windows 6.合适**"——即本表 **Q7 关闭**（先只做 Windows，macOS/Linux 暂缓，详见 §4/§7.1 与 parity-matrix §3 第 8 条）与 **Q11 关闭**（文档位置/格式保持现状）。其余问题仍待答复。
 
 | # | 问题 | 当前建议（临时默认） | 阻塞/影响 |
 |---|---|---|---|
@@ -377,11 +382,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | Q4 | `experimental` 模式（动画 GIF 导出）是否保留 | 保留隐藏开关/CLI 标志，M4 补齐 | FILE-10 排期 |
 | Q5 | MIDI / Telnet 后端优先级与许可 | Telnet 用纯 Rust 标准库；MIDI 用 `midir`（MIT）或延后到 M4 | PERIPH-05/06 |
 | Q6 | CI 是否安装 JRE + 下载 v0.31 `Digital.jar` 作对拍 oracle | jar 不进仓库；CI 可选 job 用 `DIGITAL_REF_JAR` secret/缓存；默认 `cargo test` 只跑内嵌黄金用例 | PLAT-04、test-corpus L4 |
-| Q7 | macOS 签名/公证证书；Linux 发行格式 | 先做 ad-hoc `.app` + `.dmg`、Linux `tar.gz` + AppImage（+ 可选 `.deb`） | M4 前需答复 |
+| Q7 | macOS 签名/公证证书；Linux 发行格式 | **已确认（2026-12-22，评审消息第 5 问）：先只做 Windows**——macOS/Linux 打包、签名与 CI 暂缓，待用户后续指示恢复；恢复时再定证书与发行格式 | **已关闭（暂缓，非偏差）** |
 | Q8 | 是否随包分发原版 `docu/*.pdf` 与示例 | `lib/`（132）+ `examples/`（v0.31 189 + master 增补，按 GPL-3.0 保留 NOTICE）随包；PDF 许可证核对后再定，帮助中心提供中文重写版 | PLAT-05、GUI-11 |
 | Q9 | 四主题之外是否加高对比度主题 / 紧凑密度（行高 24） | 不做；四主题已含浅色/深色各二且对比度全过 | I18N-04 范围 |
 | Q10 | GitHub 仓库 URL（推送与 CI 实跑） | 待用户提供 | **阻塞 PLAT-04 实际运行与远程备份** |
-| Q11 | 交接/进度文档的位置与格式偏好（当前 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`） | 保持现状：单一 `PROJECT.md` 总文档 + `parity/` 专项文档；每次任务追加进度日志 | 文档维护习惯 |
+| Q11 | 交接/进度文档的位置与格式偏好（当前 `docs/PROJECT.md` + `docs/parity/` + `docs/design/`） | **已确认（2026-12-22，评审消息第 6 问）：合适**——保持现状：单一 `PROJECT.md` 总文档 + `parity/` 专项文档；每次任务追加进度日志 | **已关闭** |
 | Q12 | 四主题与视觉稿评审意见：首选主题/默认策略、是否调整布局或配色 | 首次启动跟随系统浅/深（映射墨线/石墨），之后以用户选择为准；四主题等权 | M1 主题落地 |
 | Q13 | 应用正式命名相关的中文名/字标写法（`Digital-RS` 或 `Digital RS`） | 标题栏 `Digital-RS`（`RS` 用强调色），安装包/关于页用 `Digital RS` | 同 Q1 |
 

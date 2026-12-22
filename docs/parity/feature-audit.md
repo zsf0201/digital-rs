@@ -34,7 +34,7 @@
 **ID 约定**：`域-序号`。域：`FILE` 文件/格式、`EDIT` 编辑器、`SIM` 仿真、`COMP` 元件（细目见 `components.csv`）、`PERIPH` 显示与外设、`TEST` 测试、`ANALYSE` 分析与综合、`FSM` 状态机、`HDL` 硬件描述语言、`EXT` 外部工具、`CLI` 命令行、`GUI` 外壳与对话框、`I18N` 语言与外观、`PLAT` 平台发布、`NFR` 非功能。
 
 **优先级**：P0 = 缺了就不是 Digital（M1 必须）；P1 = 核心体验/主要功能（M2）；P2 = 进阶/长尾（M3，最迟 M4 收尾）。
-**里程碑**：M1（wk3–6 内核+`.dig`+编辑器+基础元件+四主题）、M2（wk7–12 全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合）、M3（wk13–18 HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例）、M4（wk19–24 对拍/性能/三平台打包）。
+**里程碑**：M1（wk3–6 内核+`.dig`+编辑器+基础元件+四主题）、M2（wk7–12 全元件/74xx/存储/CPU/波形/测试/FSM/分析与综合）、M3（wk13–18 HDL/JEDEC/GAL/ATF/SVG/TCP/通用电路/WASM 插件/i18n/示例）、M4（wk19–24 对拍/性能/Windows 打包与发布；macOS/Linux 暂缓，用户 2026-12-22）。
 **Crate**：`digital-core`、`digital-components`、`digital-analysis`、`digital-fsm`、`digital-hdl`、`digital-formats`、`digital-scene`、`digital-ui`、`digital-cli`、`digital-app`、`digital-plugin-host`（沿用已批准的 crate 划分；现有 `crates/scene` 渲染基础保持独立，不承载业务语义）。
 
 **"对等"的验收口径**：同一输入（`.dig`/`.fsm`/测试向量/CLI 参数）在 Digital 与 `digital-rs` 上产出**语义一致**的结果——电路文件可双向打开且往返不丢信息；测试向量通过/失败结论与失败行号一致（仅文案与视觉呈现按新设计）；CLI 退出码与文本协议一致；图元/引脚/连接语义与仿真值一致。像素级外观**不要求**一致（UI 全面重设计，见 `docs/design/design-brief.md`）。
@@ -282,9 +282,9 @@
 | ID | 功能 | 源码依据 | 验收要点 | 优先级 | 里程碑 | Crate |
 |---|---|---|---|---|---|---|
 | PLAT-01 | Windows：NSIS 按用户安装包（无需管理员）+ 便携 zip；release 版 `windows_subsystem = "windows"` 不弹控制台；应用图标、开始菜单、卸载、可选文件关联 | `.github/workflows/ci.yml`（草稿）、`crates/app/src/main.rs` | 在干净 Windows 10/11 x64 上：安装→首次启动→打开示例→仿真→卸载全流程通过；便携 zip 解压即用；双击 `.dig` 可打开（若启用关联）。 | P0 | M1（debug 自用）→ M4（安装包） | digital-app (packaging) |
-| PLAT-02 | macOS：`.app`（arm64 + x86_64，或 universal）、ad-hoc/开发者签名与公证说明 | 待建 | GitHub Actions `macos-latest` 构建 `.app`/`.dmg`；无签名时给 Gatekeeper 绕过说明，拿到证书后启用签名+公证。 | P1 | M4 | packaging |
-| PLAT-03 | Linux：`.tar.gz`/AppImage（+ 可选 `.deb`） | 待建 | `ubuntu-latest` 构建、在 glibc 基线发行版上冒烟通过。 | P1 | M4 | packaging |
-| PLAT-04 | GitHub Actions CI：fmt/clippy/test（workspace）+ 三平台打包 + 产物上传 | `.github/workflows/ci.yml` | 待用户提供仓库 URL 后推送验证；CI 使用默认 target 目录，Windows 任务通过 `scripts/fetch-fxc.ps1` 准备 `fxc.exe`。 | P0 | M1 起持续 | — |
+| PLAT-02 | macOS：`.app`（arm64 + x86_64，或 universal）、ad-hoc/开发者签名与公证说明 | 待建 | **暂缓（用户 2026-12-22：先只做 Windows）**——非功能缺失，待用户后续恢复 macOS 交付时按本行验收要点执行（原计划：GitHub Actions `macos-latest` 构建 `.app`/`.dmg`；无签名时给 Gatekeeper 绕过说明，拿到证书后启用签名+公证）。 | P1 | 暂缓（原 M4） | packaging |
+| PLAT-03 | Linux：`.tar.gz`/AppImage（+ 可选 `.deb`） | 待建 | **暂缓（用户 2026-12-22：先只做 Windows）**——非功能缺失，待用户后续恢复 Linux 交付时执行（原计划：`ubuntu-latest` 构建、在 glibc 基线发行版上冒烟通过）。 | P1 | 暂缓（原 M4） | packaging |
+| PLAT-04 | GitHub Actions CI：fmt/clippy/test（workspace）+ Windows 打包 + 产物上传 | `.github/workflows/ci.yml` | 当前仅 Windows 任务（`windows-latest`）；待用户提供仓库 URL 后推送验证；CI 使用默认 target 目录，Windows 任务通过 `scripts/fetch-fxc.ps1` 准备 `fxc.exe`。macOS/Linux 任务随 PLAT-02/03 暂缓。 | P0 | M1 起持续 | — |
 | PLAT-05 | 随包数据：`examples/`（v0.31 189 个示例 + master 增补 10 个 − `BASYS3_IOs.dig`，见 §16）、`lib/`（132 个库文件）、`docu/`（7 语言 PDF 105 页）、`LICENSE`/`NOTICE`/`README` | `D:\digital-ref\Digital-v0.31\Digital\*` | 首次启动即可在元件树看到全部库、在"打开示例"看到示例；GPL-3.0 许可证与 NOTICE 随包分发（原版文档 PDF 的许可证需核对后再决定是否随包，见 §17）。 | P1 | M1（lib）→ M4（完整） | digital-app |
 | PLAT-06 | 配置/缓存目录：Windows `%APPDATA%\digital-rs`、macOS `~/Library/Application Support/…`、Linux `$XDG_CONFIG_HOME`/`~/.config`；日志目录 | 原版 `Settings.java`、`XDG_CONFIG_HOME`（v0.31） | 配置可移植（纯文本）、损坏可恢复；不写入安装目录（便携模式 `--portable` 列为待确认项）。 | P1 | M1 | digital-app |
 | PLAT-07 | 发布流程：版本号（SemVer，GPL-3.0 声明、源代码归档）、Release Notes、变更日志、发布脚本（`cargo dist` 或自写脚本） | 待建 | 每个 M 里程碑打 tag 并出预发布包。 | P1 | M4 | — |
@@ -340,7 +340,7 @@
 | Q4 | `experimental` 模式（动画 GIF 导出）是否保留 | 保留在 CLI 标志/隐藏开关中，M4 补齐 | 影响 FILE-10 排期 |
 | Q5 | MIDI / Telnet 平台后端优先级与许可 | Telnet 用纯 Rust 标准库（无额外依赖）；MIDI 用 `midir`（MIT）或延后到 M4 | 影响 PERIPH-05/06 |
 | Q6 | 是否在 CI 中安装 JRE 下载 v0.31 `Digital.jar` 作为对拍 oracle | 不上传 jar 到仓库；CI 可选 job 用 `DIGITAL_REF_JAR` secret/缓存；默认 `cargo test` 只跑内嵌黄金用例 | 影响 PLAT-04 与 test-corpus 对拍 |
-| Q7 | macOS 签名/公证证书与 Linux 发行格式（AppImage / deb / tar.gz / rpm） | 先做 ad-hoc `.app` + `.dmg`、Linux `tar.gz` + AppImage | M4 前需答复 |
+| Q7 | macOS 签名/公证证书与 Linux 发行格式（AppImage / deb / tar.gz / rpm） | **已确认（用户 2026-12-22）：先只做 Windows**；macOS/Linux 打包与 CI 暂缓（PLAT-02/03），待用户后续指示再恢复，届时再定签名证书与发行格式 | 已关闭（暂缓，非偏差） |
 | Q8 | 是否随包分发原版 `docu/*.pdf`（许可证核对）与 189 个示例（GPL-3.0 数据） | 示例与 lib 随包（GPL-3.0，保留 NOTICE）；PDF 若许可证允许也随包，并在帮助中心提供中文重写版 | 影响 PLAT-05 与 GUI-11 |
 | Q9 | 高对比度/紧凑密度等附加主题是否在四主题之外另做 | 不做；四主题已含浅色/深色各二，对比度全部通过 | 影响 I18N-04 范围 |
 | Q10 | GitHub 仓库 URL（推送与 CI 验证用） | 待提供 | 阻塞 PLAT-04 实际运行 |
