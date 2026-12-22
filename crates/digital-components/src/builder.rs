@@ -12,9 +12,10 @@
 
 use crate::elements;
 use crate::pins::{
-    ElemPin, PinDir, custom_element_pins, element_pins, is_ignored_element, output_bits,
-    subcircuit_ports,
+    ElemPin, PinDir, custom_element_pins, element_pins, is_ignored_element, is_switch_element,
+    output_bits, subcircuit_ports,
 };
+use crate::switch_net::{SwitchKind, SwitchNetDef, SwitchNetworkNode, SwitchSpec};
 use digital_core::attrs::AttrValue;
 use digital_core::model::{CoreError, Model, Pull, Signal, SignalId};
 use digital_formats::{CircuitData, DigElement, DigFile, Library};
@@ -229,10 +230,15 @@ fn build_into(
 
     // Output signals are allocated for built-in elements only; subcircuit
     // ports are wires into the child namespace, not separate drivers.
+    // Bidirectional pins (diodes) get their own driver signal; switch
+    // terminals are resolved by the switch network instead.
     for fe in fl.elements.iter_mut() {
         fe.out_sig = vec![None; fe.pins.len()];
+        if is_switch_element(&fe.el.element_name) {
+            continue;
+        }
         for (pi, p) in fe.pins.iter().enumerate() {
-            if p.dir == PinDir::Output {
+            if p.dir != PinDir::Input {
                 let bits = output_bits(&fe.el, &p.name);
                 let mut sig = Signal::new(&p.name, bits);
                 sig.pull = p.pull;
@@ -301,66 +307,328 @@ fn build_into(
             pins_at.entry(id).or_default().push((ii, pi));
         }
     }
-
-    // collect pin groups by root
     let mut groups: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
     for (pid, list) in pins_at {
         let root = uf.find(pid);
         groups.entry(root).or_default().extend(list);
     }
 
-    let mut resolved: HashMap<(usize, usize), SignalId> = HashMap::new();
+    struct NetBuild {
+        resolved: SignalId,
+        pull: Pull,
+        is_bus: bool,
+        switch_idx: Option<usize>,
+    }
+    let mut net_info: Vec<NetBuild> = Vec::new();
+    let mut pin_net: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut switch_nets: Vec<SwitchNetDef> = Vec::new();
+
     let mut roots: Vec<usize> = groups.keys().copied().collect();
     roots.sort_unstable();
     for root in roots {
         let list = &groups[&root];
-        let mut outputs: Vec<(usize, usize, SignalId, Pull)> = Vec::new();
-        let mut inputs: Vec<(usize, usize)> = Vec::new();
+        let net_id = net_info.len();
+        let mut drivers: Vec<(SignalId, Pull)> = Vec::new();
+        let mut consumer_count = 0usize;
+        let mut has_switch = false;
+        let mut bits_hint: Option<u32> = None;
         for &(ii, pi) in list {
-            let pin = &fl.elements[ii].pins[pi];
-            match pin.dir {
-                PinDir::Input => inputs.push((ii, pi)),
-                PinDir::Output => {
-                    let sig = fl.elements[ii].out_sig[pi].expect("output pin has a signal");
-                    outputs.push((ii, pi, sig, pin.pull));
+            pin_net.insert((ii, pi), net_id);
+            let fe = &fl.elements[ii];
+            let pin = &fe.pins[pi];
+            if pin.dir == PinDir::Input {
+                consumer_count += 1;
+            } else if is_switch_element(&fe.el.element_name) {
+                if pin.dir == PinDir::Both {
+                    has_switch = true;
+                }
+            } else if let Some(sig) = fe.out_sig[pi] {
+                drivers.push((sig, pin.pull));
+            }
+            if pin.dir != PinDir::Input && bits_hint.is_none() {
+                bits_hint = Some(output_bits(&fe.el, &pin.name));
+            }
+        }
+        if has_switch {
+            // switch touched net: resolved dynamically by the switch network
+            let mut res = Pull::None;
+            for &(_, pull) in &drivers {
+                match pull {
+                    Pull::PullDown => {
+                        if res == Pull::PullUp {
+                            return Err(CoreError::new(
+                                "It's not allowed to connect a pull up and a pull down resistor to a single wire.",
+                            ));
+                        }
+                        res = Pull::PullDown;
+                    }
+                    Pull::PullUp => {
+                        if res == Pull::PullDown {
+                            return Err(CoreError::new(
+                                "It's not allowed to connect a pull up and a pull down resistor to a single wire.",
+                            ));
+                        }
+                        res = Pull::PullUp;
+                    }
+                    Pull::Both => res = Pull::Both,
+                    Pull::None => {}
+                }
+            }
+            let driver_bits = drivers.first().map(|(s, _)| model.signals[*s].bits);
+            if let Some(b) = driver_bits {
+                for &(s, _) in &drivers {
+                    if model.signals[s].bits != b {
+                        return Err(CoreError::new(
+                            "Not all connected outputs have the same bit count",
+                        ));
+                    }
+                }
+            }
+            let bits = driver_bits.or(bits_hint).unwrap_or(1);
+            let mut sig = Signal::new("net", bits);
+            sig.value = 0;
+            sig.high_z = if res == Pull::None { sig.mask } else { 0 };
+            let out = model.add_signal(sig);
+            let sidx = switch_nets.len();
+            switch_nets.push(SwitchNetDef {
+                bits,
+                pull: res,
+                out,
+                drivers: drivers.iter().map(|(s, _)| *s).collect(),
+            });
+            net_info.push(NetBuild {
+                resolved: out,
+                pull: res,
+                is_bus: true,
+                switch_idx: Some(sidx),
+            });
+        } else {
+            let outs: Vec<SignalId> = drivers.iter().map(|(s, _)| *s).collect();
+            if outs.is_empty() {
+                if consumer_count == 0 {
+                    continue;
+                }
+                return Err(CoreError::new(
+                    "No output connected to a wire (wire). The state of the wire is undefined.",
+                ));
+            }
+            if outs.len() == 1 && drivers[0].1 == Pull::None {
+                net_info.push(NetBuild {
+                    resolved: outs[0],
+                    pull: Pull::None,
+                    is_bus: false,
+                    switch_idx: None,
+                });
+            } else {
+                let out = model.add_bus(outs, "net")?;
+                let pull = model.buses.last().map(|b| b.resistor).unwrap_or(Pull::None);
+                net_info.push(NetBuild {
+                    resolved: out,
+                    pull,
+                    is_bus: true,
+                    switch_idx: None,
+                });
+            }
+        }
+    }
+
+    // Diodes need a pull resistor of the matching polarity at their output
+    // (Java DiodeForward/DiodeBackward.setInputs checks the CommonBusValue).
+    for (ii, fe) in fl.elements.iter().enumerate() {
+        let name = fe.el.element_name.as_str();
+        if name == "DiodeForward" || name == "DiodeBackward" {
+            for (pi, p) in fe.pins.iter().enumerate() {
+                if p.dir == PinDir::Both {
+                    let nid = pin_net[&(ii, pi)];
+                    let net = &net_info[nid];
+                    let required = if name == "DiodeForward" {
+                        Pull::PullDown
+                    } else {
+                        Pull::PullUp
+                    };
+                    if !net.is_bus || net.pull != required {
+                        return Err(CoreError::new(if name == "DiodeForward" {
+                            "Diode needs a pull down resistor at its output!"
+                        } else {
+                            "Diode needs a pull up resistor at its output!"
+                        }));
+                    }
                 }
             }
         }
-        if outputs.is_empty() {
-            if inputs.is_empty() {
-                continue;
-            }
-            return Err(CoreError::new(
-                "No output connected to a wire (wire). The state of the wire is undefined.",
-            ));
+    }
+
+    // Collect switch instances (NFET/PFET/FG/PFET, TransGate, Switch poles, Fuse)
+    let mut switch_specs: Vec<SwitchSpec> = Vec::new();
+    let check_one_bit = |sig: SignalId, model: &Model| -> Result<(), CoreError> {
+        let b = model.signals[sig].bits;
+        if b != 1 {
+            return Err(CoreError::new(format!(
+                "There are 1 bits needed, but {b} bits found"
+            )));
         }
-        let net_sig = if outputs.len() == 1 && outputs[0].3 == Pull::None {
-            outputs[0].2
-        } else {
-            let drivers: Vec<SignalId> = outputs.iter().map(|o| o.2).collect();
-            model.add_bus(drivers, "net")?
-        };
-        for &(ii, pi) in &inputs {
-            resolved.insert((ii, pi), net_sig);
+        Ok(())
+    };
+    let check_term_bits = |t: usize, bits: u32| -> Result<(), CoreError> {
+        let b = switch_nets[t].bits;
+        if b != bits {
+            return Err(CoreError::new(format!(
+                "There are {bits} bits needed, but {b} bits found"
+            )));
+        }
+        Ok(())
+    };
+    for (ii, fe) in fl.elements.iter().enumerate() {
+        let name = fe.el.element_name.as_str();
+        if !is_switch_element(name) {
+            continue;
+        }
+        let a = &fe.el.attributes;
+        let mut inputs: Vec<SignalId> = Vec::new();
+        let mut terms: Vec<usize> = Vec::new();
+        for (pi, p) in fe.pins.iter().enumerate() {
+            let nid = *pin_net
+                .get(&(ii, pi))
+                .ok_or_else(|| CoreError::new("switch pin is not connected to a net"))?;
+            match p.dir {
+                PinDir::Input => inputs.push(net_info[nid].resolved),
+                PinDir::Both => {
+                    let sidx = net_info[nid]
+                        .switch_idx
+                        .ok_or_else(|| CoreError::new("switch terminal on non switch net"))?;
+                    terms.push(sidx);
+                }
+                PinDir::Output => {}
+            }
+        }
+        let bits = a.bits();
+        match name {
+            "NFET" | "PFET" | "FGNFET" | "FGPFET" => {
+                if inputs.len() != 1 || terms.len() != 2 {
+                    return Err(CoreError::new(format!("{name} has an invalid pin count")));
+                }
+                check_one_bit(inputs[0], model)?;
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                let programmed = a.bool_or("Blown", false);
+                let kind = match name {
+                    "NFET" => SwitchKind::Nfet,
+                    "PFET" => SwitchKind::Pfet,
+                    "FGNFET" => SwitchKind::FgNfet { programmed },
+                    _ => SwitchKind::FgPfet { programmed },
+                };
+                let unidirectional = a.bool_or("unidirectional", false);
+                // Both NFET (PlainSwitch "D","S" + FROM2TO1) and PFET
+                // ("S","D" + FROM1TO2) copy the resolved source (S) value to
+                // the drain (D). For NFET the pins are ordered D, S.
+                let (left, right) = if unidirectional && matches!(name, "NFET" | "FGNFET") {
+                    (terms[1], terms[0])
+                } else {
+                    (terms[0], terms[1])
+                };
+                switch_specs.push(SwitchSpec {
+                    kind,
+                    controls: vec![inputs[0]],
+                    left,
+                    right,
+                    unidirectional,
+                });
+            }
+            "TransGate" => {
+                if inputs.len() != 2 || terms.len() != 2 {
+                    return Err(CoreError::new("TransGate has an invalid pin count"));
+                }
+                for &i in &inputs {
+                    check_one_bit(i, model)?;
+                }
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                switch_specs.push(SwitchSpec {
+                    kind: SwitchKind::TransGate,
+                    controls: vec![inputs[0], inputs[1]],
+                    left: terms[0],
+                    right: terms[1],
+                    unidirectional: false,
+                });
+            }
+            "Switch" => {
+                let closed = a.bool_or("Closed", false);
+                if terms.len() < 2 || !terms.len().is_multiple_of(2) {
+                    return Err(CoreError::new("Switch has an invalid pin count"));
+                }
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                let mut p = 0;
+                while p + 1 < terms.len() {
+                    switch_specs.push(SwitchSpec {
+                        kind: SwitchKind::Static { closed },
+                        controls: Vec::new(),
+                        left: terms[p],
+                        right: terms[p + 1],
+                        unidirectional: false,
+                    });
+                    p += 2;
+                }
+            }
+            "Fuse" => {
+                if terms.len() != 2 {
+                    return Err(CoreError::new("Fuse has an invalid pin count"));
+                }
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                let blown = a.bool_or("Blown", false);
+                switch_specs.push(SwitchSpec {
+                    kind: SwitchKind::Static { closed: !blown },
+                    controls: Vec::new(),
+                    left: terms[0],
+                    right: terms[1],
+                    unidirectional: false,
+                });
+            }
+            _ => {}
         }
     }
 
     // ---- element instantiation ----------------------------------------
     for (ii, fe) in fl.elements.iter().enumerate() {
+        if is_switch_element(&fe.el.element_name) {
+            continue;
+        }
         let mut in_sigs: Vec<SignalId> = Vec::new();
         for (pi, p) in fe.pins.iter().enumerate() {
             if p.dir == PinDir::Input {
-                let sig = resolved.get(&(ii, pi)).copied().ok_or_else(|| {
+                let nid = pin_net.get(&(ii, pi)).copied().ok_or_else(|| {
                     CoreError::new(format!(
                         "Pin {} of element {} at ({}, {}) is not connected",
                         p.name, fe.el.element_name, fe.el.pos.0, fe.el.pos.1
                     ))
                 })?;
-                in_sigs.push(sig);
+                in_sigs.push(net_info[nid].resolved);
+            }
+        }
+        // bidirectional readers are appended after the regular inputs
+        for (pi, _p) in fe.pins.iter().enumerate() {
+            if fe.pins[pi].dir == PinDir::Both {
+                let nid = pin_net.get(&(ii, pi)).copied().ok_or_else(|| {
+                    CoreError::new(format!(
+                        "Pin {} of element {} at ({}, {}) is not connected",
+                        fe.pins[pi].name, fe.el.element_name, fe.el.pos.0, fe.el.pos.1
+                    ))
+                })?;
+                in_sigs.push(net_info[nid].resolved);
             }
         }
         let out_sigs: Vec<SignalId> = fe.out_sig.iter().flatten().copied().collect();
         elements::instantiate(&fe.el, &in_sigs, &out_sigs, model)?;
+    }
+
+    if !switch_specs.is_empty() {
+        let node = SwitchNetworkNode::new(switch_nets, switch_specs);
+        node.register(model);
     }
     Ok(())
 }

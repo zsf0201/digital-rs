@@ -228,12 +228,23 @@ pub trait Node {
     fn has_state(&self) -> bool {
         false
     }
+    /// Whether the model should call [`Node::check_stable`] when all pending
+    /// updates are done (Java `ModelEvent.STEP` checks).
+    fn wants_stable_check(&self) -> bool {
+        false
+    }
+    /// Called when the model is stable; used for deferred burn/error checks
+    /// (short circuits, invalid transmission gate control states).
+    fn check_stable(&mut self) -> CoreResult<()> {
+        Ok(())
+    }
 }
 
 /// Collected output writes of the current micro step.
 pub struct WriteCtx {
     step: u32,
     changed: Vec<SignalId>,
+    retrigger: bool,
 }
 
 impl WriteCtx {
@@ -274,6 +285,12 @@ impl WriteCtx {
     pub fn step(&self) -> u32 {
         self.step
     }
+
+    /// Java `Node.hasChanged()` inside `writeOutputs`: schedules this node
+    /// for the next micro step even when no external input changed (Delay).
+    pub fn retrigger(&mut self) {
+        self.retrigger = true;
+    }
 }
 
 /// The model (Java `Model`): owns signals, nodes and buses.
@@ -281,6 +298,7 @@ pub struct Model {
     pub signals: Vec<Signal>,
     nodes: Vec<Option<Box<dyn Node>>>,
     node_version: Vec<u32>,
+    stable_nodes: Vec<NodeId>,
     next: Vec<NodeId>,
     act: Vec<NodeId>,
     pub buses: Vec<Bus>,
@@ -317,6 +335,7 @@ impl Model {
             signals: Vec::new(),
             nodes: Vec::new(),
             node_version: Vec::new(),
+            stable_nodes: Vec::new(),
             next: Vec::new(),
             act: Vec::new(),
             buses: Vec::new(),
@@ -351,6 +370,9 @@ impl Model {
     /// Registers a node and subscribes it to the given input signals.
     pub fn add_node(&mut self, inputs: &[SignalId], node: Box<dyn Node>) -> NodeId {
         let id = self.nodes.len();
+        if node.wants_stable_check() {
+            self.stable_nodes.push(id);
+        }
         self.nodes.push(Some(node));
         self.node_version.push(0);
         for &i in inputs {
@@ -712,8 +734,23 @@ impl Model {
             self.bus_version += 1;
             if let Err(e) = self.check_burn() {
                 self.error_occurred(e);
+            } else if let Err(e) = self.run_stable_checks() {
+                self.error_occurred(e);
             }
         }
+    }
+
+    fn run_stable_checks(&mut self) -> CoreResult<()> {
+        let ids = self.stable_nodes.clone();
+        for id in ids {
+            let Some(mut node) = self.nodes[id].take() else {
+                continue;
+            };
+            let r = node.check_stable();
+            self.nodes[id] = Some(node);
+            r?;
+        }
+        Ok(())
     }
 
     fn check_burn(&mut self) -> CoreResult<()> {
@@ -758,22 +795,26 @@ impl Model {
 
         let act = std::mem::take(&mut self.act);
         let mut changed: Vec<SignalId> = Vec::new();
+        let mut retriggered: Vec<NodeId> = Vec::new();
         if noise {
             // Java: shuffle, then each node reads and writes immediately.
             for &id in &act {
                 let Some(mut node) = self.nodes[id].take() else {
                     continue;
                 };
-                let r = node.read(&self.signals).and_then(|_| {
-                    let mut ctx = WriteCtx {
-                        step,
-                        changed: Vec::new(),
-                    };
-                    let w = node.write(&mut self.signals, &mut ctx);
-                    changed.extend(ctx.changed);
-                    w
-                });
+                let mut ctx = WriteCtx {
+                    step,
+                    changed: Vec::new(),
+                    retrigger: false,
+                };
+                let r = node
+                    .read(&self.signals)
+                    .and_then(|_| node.write(&mut self.signals, &mut ctx));
                 self.nodes[id] = Some(node);
+                changed.extend(ctx.changed);
+                if ctx.retrigger {
+                    retriggered.push(id);
+                }
                 if let Err(e) = r {
                     self.error_occurred(e);
                     return;
@@ -800,10 +841,14 @@ impl Model {
                 let mut ctx = WriteCtx {
                     step,
                     changed: Vec::new(),
+                    retrigger: false,
                 };
                 let r = node.write(&mut self.signals, &mut ctx);
                 self.nodes[id] = Some(node);
                 changed.extend(ctx.changed);
+                if ctx.retrigger {
+                    retriggered.push(id);
+                }
                 if let Err(e) = r {
                     self.error_occurred(e);
                     return;
@@ -811,12 +856,20 @@ impl Model {
             }
         }
         self.act = act;
+        for id in retriggered {
+            if self.node_version[id] != step {
+                self.node_version[id] = step;
+                self.next.push(id);
+            }
+        }
 
         self.notify_changed(changed, step);
 
         if self.next.is_empty() {
             self.bus_version += 1;
             if let Err(e) = self.check_burn() {
+                self.error_occurred(e);
+            } else if let Err(e) = self.run_stable_checks() {
                 self.error_occurred(e);
             }
         }

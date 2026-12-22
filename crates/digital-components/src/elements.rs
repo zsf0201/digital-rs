@@ -3,8 +3,12 @@
 //! Each entry transforms the already-resolved input signals and pre-allocated
 //! output signals into nodes / model metadata (port of `core/**` classes).
 
-use crate::pins::{in_default, output_bits};
-use digital_core::bits::mask;
+use crate::pins::{
+    SplitterPort, check_splitter_input_consistency, in_default, output_bits, parse_splitter_ports,
+    splitter_bits,
+};
+use digital_core::attrs::AttrValue;
+use digital_core::bits::{bits_up, mask, sign_extend, signed_flag_mask};
 use digital_core::model::{CoreError, CoreResult, Model, Node, Signal, SignalId, WriteCtx};
 use digital_formats::DigElement;
 
@@ -122,6 +126,803 @@ fn make_gate(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Arithmetic, multiplexing, sequential and memory elements
+// ---------------------------------------------------------------------------
+
+const LOWMASK: u64 = i64::MAX as u64;
+const CARRYMASK: u64 = 1u64 << 63;
+
+fn add_carry(x: u64, y: u64) -> bool {
+    let c = ((x & LOWMASK).wrapping_add(y & LOWMASK)) & CARRYMASK != 0;
+    let a = x & CARRYMASK != 0;
+    let b = y & CARRYMASK != 0;
+    (a && b) || ((a ^ b) && c)
+}
+
+fn sub_carry(x: u64, y: u64) -> bool {
+    let c = ((x & LOWMASK).wrapping_sub(y & LOWMASK)) & CARRYMASK != 0;
+    let a = x & CARRYMASK != 0;
+    let b = y & CARRYMASK != 0;
+    (!a && b) || ((a == b) && c)
+}
+
+struct AddNode {
+    is_sub: bool,
+    bits: u32,
+    a_in: SignalId,
+    b_in: SignalId,
+    ci_in: SignalId,
+    sum: SignalId,
+    c_out: SignalId,
+    a_val: u64,
+    b_val: u64,
+    c_val: u64,
+}
+
+impl Node for AddNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.a_val = signals[self.a_in].get_value();
+        self.b_val = signals[self.b_in].get_value();
+        self.c_val = signals[self.ci_in].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let (a, b, ci) = (self.a_val, self.b_val, self.c_val);
+        if self.bits < 64 {
+            let carry_bit = 1u64 << self.bits;
+            let value = if self.is_sub {
+                a.wrapping_sub(b).wrapping_sub(ci)
+            } else {
+                a.wrapping_add(b).wrapping_add(ci)
+            };
+            ctx.set(signals, self.sum, value)?;
+            ctx.set_bool(signals, self.c_out, (value & carry_bit) != 0)?;
+        } else if self.is_sub {
+            let sum_ab = a.wrapping_sub(b);
+            let value = sum_ab.wrapping_sub(ci);
+            let carry = sub_carry(a, b) | sub_carry(sum_ab, ci);
+            ctx.set(signals, self.sum, value)?;
+            ctx.set_bool(signals, self.c_out, carry)?;
+        } else {
+            let sum_ab = a.wrapping_add(b);
+            let value = sum_ab.wrapping_add(ci);
+            let carry = add_carry(a, b) | add_carry(sum_ab, ci);
+            ctx.set(signals, self.sum, value)?;
+            ctx.set_bool(signals, self.c_out, carry)?;
+        }
+        Ok(())
+    }
+}
+
+struct ComparatorNode {
+    signed: bool,
+    bits: u32,
+    a_in: SignalId,
+    b_in: SignalId,
+    gt: SignalId,
+    eq: SignalId,
+    lt: SignalId,
+    a_val: u64,
+    b_val: u64,
+}
+
+impl Node for ComparatorNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let raw_a = signals[self.a_in].get_value();
+        let raw_b = signals[self.b_in].get_value();
+        if self.signed {
+            self.a_val = sign_extend(raw_a, self.bits);
+            self.b_val = sign_extend(raw_b, self.bits);
+        } else {
+            self.a_val = raw_a;
+            self.b_val = raw_b;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let (a, b) = (self.a_val, self.b_val);
+        if a == b {
+            ctx.set(signals, self.eq, 1)?;
+            ctx.set(signals, self.lt, 0)?;
+            ctx.set(signals, self.gt, 0)?;
+        } else {
+            ctx.set(signals, self.eq, 0)?;
+            let less = if self.signed {
+                (a as i64) < (b as i64)
+            } else if self.bits < 64 {
+                a < b
+            } else {
+                let msb = CARRYMASK;
+                let lsb = !msb;
+                let am = (a & msb) != 0;
+                let bm = (b & msb) != 0;
+                if am == bm {
+                    (a & lsb) < (b & lsb)
+                } else {
+                    !am && bm
+                }
+            };
+            ctx.set_bool(signals, self.lt, less)?;
+            ctx.set_bool(signals, self.gt, !less)?;
+        }
+        Ok(())
+    }
+}
+
+struct BitExtenderNode {
+    in_sig: SignalId,
+    out_sig: SignalId,
+    in_bits: u32,
+    cached: u64,
+}
+
+impl Node for BitExtenderNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.cached = signals[self.in_sig].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let sign_mask = signed_flag_mask(self.in_bits);
+        let extend_mask = !mask(self.in_bits);
+        let v = if (self.cached & sign_mask) == 0 {
+            self.cached
+        } else {
+            self.cached | extend_mask
+        };
+        ctx.set(signals, self.out_sig, v)
+    }
+}
+
+struct MuxNode {
+    sel: SignalId,
+    data: Vec<SignalId>,
+    out: SignalId,
+    cached: u64,
+}
+
+impl Node for MuxNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let n = signals[self.sel].get_value() as usize;
+        let Some(&id) = self.data.get(n) else {
+            return Err(CoreError::new("selector value out of range"));
+        };
+        self.cached = signals[id].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.cached)
+    }
+}
+
+struct DemuxNode {
+    decoder: bool,
+    sel: SignalId,
+    input: Option<SignalId>,
+    outs: Vec<SignalId>,
+    default_val: u64,
+    old_sel: usize,
+    sel_val: usize,
+    value: u64,
+}
+
+impl Node for DemuxNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let n = signals[self.sel].get_value() as usize;
+        if n >= self.outs.len() {
+            return Err(CoreError::new("selector value out of range"));
+        }
+        self.sel_val = n;
+        self.value = match self.input {
+            Some(i) => signals[i].get_value(),
+            None => 0,
+        };
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let (off, on) = if self.decoder {
+            (0u64, 1u64)
+        } else {
+            (self.default_val, self.value)
+        };
+        ctx.set(signals, self.outs[self.old_sel], off)?;
+        ctx.set(signals, self.outs[self.sel_val], on)?;
+        self.old_sel = self.sel_val;
+        Ok(())
+    }
+}
+
+struct DriverNode {
+    input: SignalId,
+    sel: SignalId,
+    out: SignalId,
+    invert_out: bool,
+    inv_sel: bool,
+    value: u64,
+    sel_val: bool,
+}
+
+impl Node for DriverNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.value = signals[self.input].get_value();
+        self.sel_val = signals[self.sel].get_bool();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let high_z = if self.inv_sel {
+            self.sel_val
+        } else {
+            !self.sel_val
+        };
+        if high_z {
+            ctx.set_high_z(signals, self.out)
+        } else {
+            let v = if self.invert_out {
+                !self.value
+            } else {
+                self.value
+            };
+            ctx.set(signals, self.out, v)
+        }
+    }
+}
+
+struct DelayNode {
+    input: SignalId,
+    out: SignalId,
+    delay: usize,
+    buffer: Vec<u64>,
+    pos: usize,
+}
+
+impl Node for DelayNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.buffer[self.pos] = signals[self.input].get_value();
+        self.pos += 1;
+        if self.pos >= self.delay {
+            self.pos = 0;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.buffer[self.pos])?;
+        if self.delay > 1 {
+            let first = self.buffer[0];
+            if self.buffer.iter().any(|&v| v != first) {
+                // Java Delay.writeOutputs calls Node.hasChanged() to be
+                // evaluated again in the next micro step.
+                ctx.retrigger();
+            }
+        }
+        Ok(())
+    }
+}
+
+struct DffNode {
+    d: SignalId,
+    clk: SignalId,
+    q: SignalId,
+    qn: SignalId,
+    value: u64,
+    last_clock: bool,
+    async_set: Option<SignalId>,
+    async_clr: Option<SignalId>,
+}
+
+impl Node for DffNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        if clock && !self.last_clock {
+            self.value = signals[self.d].get_value();
+        }
+        self.last_clock = clock;
+        if let Some(s) = self.async_set {
+            if signals[s].get_bool() {
+                self.value = u64::MAX;
+            } else if let Some(c) = self.async_clr
+                && signals[c].get_bool()
+            {
+                self.value = 0;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.q, self.value)?;
+        ctx.set(signals, self.qn, !self.value)
+    }
+}
+
+enum FfBitInputs {
+    Jk { j: SignalId, k: SignalId },
+    Toggle { enable: Option<SignalId> },
+}
+
+struct FfBitNode {
+    inputs: FfBitInputs,
+    clk: SignalId,
+    q: SignalId,
+    qn: SignalId,
+    out: bool,
+    last_clock: bool,
+}
+
+impl Node for FfBitNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        if clock && !self.last_clock {
+            match &self.inputs {
+                FfBitInputs::Jk { j, k } => {
+                    let j = signals[*j].get_bool();
+                    let k = signals[*k].get_bool();
+                    if j && k {
+                        self.out = !self.out;
+                    } else if j {
+                        self.out = true;
+                    } else if k {
+                        self.out = false;
+                    }
+                }
+                FfBitInputs::Toggle { enable } => {
+                    let toggle = match enable {
+                        Some(e) => signals[*e].get_bool(),
+                        None => true,
+                    };
+                    if toggle {
+                        self.out = !self.out;
+                    }
+                }
+            }
+        }
+        self.last_clock = clock;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.q, self.out)?;
+        ctx.set_bool(signals, self.qn, !self.out)
+    }
+}
+
+struct CounterNode {
+    en: SignalId,
+    clk: SignalId,
+    clr: SignalId,
+    out: SignalId,
+    ovf: SignalId,
+    max_value: u64,
+    counter: u64,
+    last_clock: bool,
+    ovf_out: bool,
+}
+
+impl Node for CounterNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        let enable = signals[self.en].get_bool();
+        if clock && !self.last_clock {
+            if enable {
+                if self.counter == self.max_value {
+                    self.counter = 0;
+                } else {
+                    self.counter = self.counter.wrapping_add(1);
+                }
+            }
+            if signals[self.clr].get_bool() {
+                self.counter = 0;
+            }
+        }
+        self.last_clock = clock;
+        self.ovf_out = self.counter == self.max_value && enable;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.ovf, self.ovf_out)?;
+        ctx.set(signals, self.out, self.counter)
+    }
+}
+
+struct PowerSupplyNode {
+    vcc: SignalId,
+    gnd: SignalId,
+}
+
+impl Node for PowerSupplyNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let v = &signals[self.vcc];
+        if v.high_z != 0 || v.value != 1 {
+            return Err(CoreError::new("Error in wiring of power supply at VCC."));
+        }
+        let g = &signals[self.gnd];
+        if g.high_z != 0 || g.value != 0 {
+            return Err(CoreError::new("Error in wiring of power supply at GND."));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, _signals: &mut [Signal], _ctx: &mut WriteCtx) -> CoreResult<()> {
+        Ok(())
+    }
+}
+
+struct RamDualPortNode {
+    addr: SignalId,
+    din: SignalId,
+    str_in: SignalId,
+    clk: SignalId,
+    ld_in: SignalId,
+    out: SignalId,
+    memory: Vec<u64>,
+    mem_addr: usize,
+    last_clk: bool,
+    ld: bool,
+}
+
+impl Node for RamDualPortNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clk = signals[self.clk].get_bool();
+        let mut str_hi = false;
+        let mut data = 0u64;
+        if !self.last_clk && clk {
+            str_hi = signals[self.str_in].get_bool();
+            if str_hi {
+                data = signals[self.din].get_value();
+            }
+        }
+        let ld = signals[self.ld_in].get_bool();
+        if ld || str_hi {
+            self.mem_addr = signals[self.addr].get_value() as usize;
+        }
+        if str_hi {
+            if self.mem_addr >= self.memory.len() {
+                self.memory.resize(self.mem_addr + 1, 0);
+            }
+            self.memory[self.mem_addr] = data;
+        }
+        self.last_clk = clk;
+        self.ld = ld;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.ld {
+            let word = self.memory.get(self.mem_addr).copied().unwrap_or(0);
+            ctx.set(signals, self.out, word)
+        } else {
+            ctx.set_high_z(signals, self.out)
+        }
+    }
+}
+
+struct EepromNode {
+    addr: SignalId,
+    cs: SignalId,
+    we: SignalId,
+    oe: SignalId,
+    data_in: SignalId,
+    out: SignalId,
+    memory: Vec<u64>,
+    read_addr: usize,
+    write_addr: usize,
+    cs_val: bool,
+    oe_val: bool,
+    we_val: bool,
+    last_write: bool,
+}
+
+impl Node for EepromNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let cs = signals[self.cs].get_bool();
+        if cs {
+            self.read_addr = signals[self.addr].get_value() as usize;
+            self.oe_val = signals[self.oe].get_bool();
+        }
+        self.cs_val = cs;
+        let we = signals[self.we].get_bool();
+        self.we_val = we;
+        let writing = cs && we;
+        if writing && !self.last_write {
+            self.write_addr = signals[self.addr].get_value() as usize;
+        }
+        if !writing && self.last_write {
+            let data = signals[self.data_in].get_value();
+            if self.write_addr >= self.memory.len() {
+                self.memory.resize(self.write_addr + 1, 0);
+            }
+            self.memory[self.write_addr] = data;
+        }
+        self.last_write = writing;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.cs_val && self.oe_val && !self.we_val {
+            let word = self.memory.get(self.read_addr).copied().unwrap_or(0);
+            ctx.set(signals, self.out, word)
+        } else {
+            ctx.set_high_z(signals, self.out)
+        }
+    }
+}
+
+struct BusSplitterNode {
+    oe: SignalId,
+    common_in: SignalId,
+    ins: Vec<SignalId>,
+    common_out: SignalId,
+    outs: Vec<SignalId>,
+    oe_val: bool,
+    common_d: u64,
+    common_z: u64,
+}
+
+impl Node for BusSplitterNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let oe = signals[self.oe].get_bool();
+        self.oe_val = oe;
+        if oe {
+            let s = &signals[self.common_in];
+            self.common_d = s.value;
+            self.common_z = s.high_z;
+        } else {
+            let mut d = 0u64;
+            let mut z = 0u64;
+            for (i, &id) in self.ins.iter().enumerate() {
+                let s = &signals[id];
+                let bit = 1u64 << i;
+                if s.get_bool() {
+                    d |= bit;
+                }
+                if s.high_z != 0 {
+                    z |= bit;
+                }
+            }
+            self.common_d = d;
+            self.common_z = z;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.oe_val {
+            ctx.set_high_z(signals, self.common_out)?;
+            for (i, &out_id) in self.outs.iter().enumerate() {
+                let bit = 1u64 << i;
+                if (self.common_z & bit) != 0 {
+                    ctx.set_high_z(signals, out_id)?;
+                } else {
+                    ctx.set_bool(signals, out_id, (self.common_d & bit) != 0)?;
+                }
+            }
+        } else {
+            for &out_id in &self.outs {
+                ctx.set_high_z(signals, out_id)?;
+            }
+            ctx.set_raw(signals, self.common_out, self.common_d, self.common_z)?;
+        }
+        Ok(())
+    }
+}
+
+struct DiodeNode {
+    input: SignalId,
+    out: SignalId,
+    backward: bool,
+    blown: bool,
+    cached: (u64, u64),
+}
+
+impl Node for DiodeNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let s = &signals[self.input];
+        self.cached = (s.value, s.high_z);
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.blown {
+            return ctx.set_high_z(signals, self.out);
+        }
+        let (v, hz) = self.cached;
+        if hz != 0 {
+            return ctx.set_high_z(signals, self.out);
+        }
+        let high = v != 0;
+        if self.backward {
+            // DiodeBackward: in=1 => highZ (pulled up); in=0 => drive 0
+            if high {
+                ctx.set_high_z(signals, self.out)
+            } else {
+                ctx.set(signals, self.out, 0)
+            }
+        } else {
+            // DiodeForward: in=1 => drive 1; in=0 => highZ (pulled down)
+            if high {
+                ctx.set(signals, self.out, 1)
+            } else {
+                ctx.set_high_z(signals, self.out)
+            }
+        }
+    }
+}
+
+struct RegisterNode {
+    d: SignalId,
+    clk: SignalId,
+    en: SignalId,
+    q: SignalId,
+    value: u64,
+    last_clock: bool,
+}
+
+impl Node for RegisterNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        if clock && !self.last_clock && signals[self.en].get_bool() {
+            self.value = signals[self.d].get_value();
+        }
+        self.last_clock = clock;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.q, self.value)
+    }
+}
+
+struct RomNode {
+    addr: SignalId,
+    sel: SignalId,
+    out: SignalId,
+    data: Vec<u64>,
+    addr_val: usize,
+    sel_val: bool,
+}
+
+impl Node for RomNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.addr_val = signals[self.addr].get_value() as usize;
+        self.sel_val = signals[self.sel].get_bool();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.sel_val {
+            let word = self.data.get(self.addr_val).copied().unwrap_or(0);
+            ctx.set(signals, self.out, word)
+        } else {
+            ctx.set_high_z(signals, self.out)
+        }
+    }
+}
+
+struct SplitterNode {
+    inputs: Vec<SplitterPort>,
+    outputs: Vec<SplitterPort>,
+    in_sigs: Vec<SignalId>,
+    out_sigs: Vec<SignalId>,
+    cached: Vec<(u64, u64)>,
+}
+
+impl Node for SplitterNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.cached.clear();
+        for &id in &self.in_sigs {
+            self.cached.push((signals[id].value, signals[id].high_z));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        for (oi, out_port) in self.outputs.iter().enumerate() {
+            let out_pos = out_port.pos;
+            let out_bits = out_port.bits;
+            let mut value = 0u64;
+            let mut high_z = 0u64;
+            for (ii, in_port) in self.inputs.iter().enumerate() {
+                let in_pos = in_port.pos;
+                let in_bits = in_port.bits;
+                if in_pos + in_bits <= out_pos || out_pos + out_bits <= in_pos {
+                    continue;
+                }
+                let (in_v, in_hz) = self.cached[ii];
+                if out_pos >= in_pos && out_pos + out_bits <= in_pos + in_bits {
+                    let bit_pos = (out_pos - in_pos) as u32;
+                    value = in_v >> bit_pos;
+                    high_z = in_hz >> bit_pos;
+                    break;
+                }
+                if out_pos <= in_pos && in_pos + in_bits <= out_pos + out_bits {
+                    let bit_pos = (in_pos - out_pos) as u32;
+                    let m = !bits_up(mask(in_bits as u32), bit_pos);
+                    value = (value & m) | (in_v << bit_pos);
+                    high_z = (high_z & m) | (in_hz << bit_pos);
+                    continue;
+                }
+                if in_pos < out_pos {
+                    let bits_to_copy = (in_pos + in_bits - out_pos) as u32;
+                    let m = !mask(bits_to_copy);
+                    let shift = (out_pos - in_pos) as u32;
+                    value = (value & m) | (in_v >> shift);
+                    high_z = (high_z & m) | (in_hz >> shift);
+                    continue;
+                }
+                let bits_to_copy = (out_pos + out_bits - in_pos) as u32;
+                let shift = (in_pos - out_pos) as u32;
+                let m = !bits_up(mask(bits_to_copy), shift);
+                value = (value & m) | (in_v << shift);
+                high_z = (high_z & m) | (in_hz << shift);
+            }
+            ctx.set_raw(signals, self.out_sigs[oi], value, high_z)?;
+        }
+        Ok(())
+    }
+}
+
+fn parse_hex_digits(s: &str) -> CoreResult<u64> {
+    // Java `Bits.decode(str, 0, 16)`: every character is a radix-16 digit.
+    let mut val = 0u64;
+    for ch in s.chars() {
+        let Some(d) = ch.to_digit(16) else {
+            return Err(CoreError::new(format!("invalid data field value: {s}")));
+        };
+        val = val.wrapping_mul(16).wrapping_add(d as u64);
+    }
+    Ok(val)
+}
+
+/// Java `DataFieldConverter.unmarshal` (text format: comma separated hex
+/// numbers, `count*value` repeats; decoded into a field trimmed of trailing
+/// zeros).
+fn parse_data_field(v: Option<&AttrValue>) -> CoreResult<Vec<u64>> {
+    let Some(attr) = v else {
+        return Ok(Vec::new());
+    };
+    let text = attr.as_text().to_string();
+    let mut data: Vec<u64> = Vec::new();
+    let mut i = 0usize;
+    for tok in text.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(p) = t.find('*') {
+            let count: usize = t[..p]
+                .trim()
+                .parse()
+                .map_err(|_| CoreError::new(format!("invalid data field count: {t}")))?;
+            let val = parse_hex_digits(t[p + 1..].trim())?;
+            for _ in 0..count {
+                if i >= data.len() {
+                    data.resize(i + 1, 0);
+                }
+                data[i] = val;
+                i += 1;
+            }
+        } else {
+            let val = parse_hex_digits(t)?;
+            if i >= data.len() {
+                data.resize(i + 1, 0);
+            }
+            data[i] = val;
+            i += 1;
+        }
+    }
+    while data.last() == Some(&0) {
+        data.pop();
+    }
+    Ok(data)
+}
+
 /// Creates the element's model contribution. `inputs` and `outputs` are
 /// ordered by the pin declaration order from [`crate::pins::element_pins`].
 pub fn instantiate(
@@ -231,6 +1032,481 @@ pub fn instantiate(
             Ok(())
         }
         "Tunnel" => Ok(()),
+        "Add" | "Sub" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let node = AddNode {
+                is_sub: el.element_name == "Sub",
+                bits,
+                a_in: inputs[0],
+                b_in: inputs[1],
+                ci_in: inputs[2],
+                sum: outputs[0],
+                c_out: outputs[1],
+                a_val: 0,
+                b_val: 0,
+                c_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Comparator" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            let node = ComparatorNode {
+                signed: a.bool_or("Signed", false),
+                bits,
+                a_in: inputs[0],
+                b_in: inputs[1],
+                gt: outputs[0],
+                eq: outputs[1],
+                lt: outputs[2],
+                a_val: 0,
+                b_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "BitExtender" => {
+            let in_bits = a.int_or("inputBits", 8).clamp(0, 64) as u32;
+            let out_bits = a.int_or("outputBits", 16).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], in_bits)?;
+            if in_bits >= out_bits {
+                return Err(CoreError::new(
+                    "There must be more input bits than output bits!",
+                ));
+            }
+            let node = BitExtenderNode {
+                in_sig: inputs[0],
+                out_sig: outputs[0],
+                in_bits,
+                cached: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Multiplexer" => {
+            let bits = a.bits();
+            let selector_bits = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            let data_count = 1usize << selector_bits;
+            if inputs.len() - 1 != data_count {
+                return Err(CoreError::new(
+                    "Number of inputs does not match selector bit count",
+                ));
+            }
+            check_bits(&model.signals[inputs[0]], selector_bits)?;
+            for &d in &inputs[1..] {
+                check_bits(&model.signals[d], bits)?;
+            }
+            let node = MuxNode {
+                sel: inputs[0],
+                data: inputs[1..].to_vec(),
+                out: outputs[0],
+                cached: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Demultiplexer" => {
+            let bits = a.bits();
+            let selector_bits = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            let count = 1usize << selector_bits;
+            check_bits(&model.signals[inputs[0]], selector_bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            if outputs.len() != count {
+                return Err(CoreError::new(
+                    "Number of outputs does not match selector bit count",
+                ));
+            }
+            let default_val = a.int_or("Default", 0) as u64;
+            for &o in outputs {
+                let m = model.signals[o].mask;
+                model.signals[o].value = default_val & m;
+                model.signals[o].high_z = 0;
+            }
+            let node = DemuxNode {
+                decoder: false,
+                sel: inputs[0],
+                input: Some(inputs[1]),
+                outs: outputs.to_vec(),
+                default_val,
+                old_sel: 0,
+                sel_val: 0,
+                value: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Decoder" => {
+            let selector_bits = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            let count = 1usize << selector_bits;
+            check_bits(&model.signals[inputs[0]], selector_bits)?;
+            if outputs.len() != count {
+                return Err(CoreError::new(
+                    "Number of outputs does not match selector bit count",
+                ));
+            }
+            let node = DemuxNode {
+                decoder: true,
+                sel: inputs[0],
+                input: None,
+                outs: outputs.to_vec(),
+                default_val: 0,
+                old_sel: 0,
+                sel_val: 0,
+                value: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Driver" | "DriverInvSel" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = DriverNode {
+                input: inputs[0],
+                sel: inputs[1],
+                out: outputs[0],
+                invert_out: a.bool_or("invertDriverOutput", false),
+                inv_sel: el.element_name == "DriverInvSel",
+                value: 0,
+                sel_val: false,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Delay" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            let dt = a.int_or("delayTime", 1);
+            let delay = if dt < 1 { 1 } else { dt as usize };
+            let node = DelayNode {
+                input: inputs[0],
+                out: outputs[0],
+                delay,
+                buffer: vec![0u64; delay],
+                pos: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "D_FF" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            let default = a.int_or("Default", 0) as u64;
+            {
+                let m0 = model.signals[outputs[0]].mask;
+                let m1 = model.signals[outputs[1]].mask;
+                model.signals[outputs[0]].value = default & m0;
+                model.signals[outputs[0]].high_z = 0;
+                model.signals[outputs[1]].value = (!default) & m1;
+                model.signals[outputs[1]].high_z = 0;
+            }
+            let node = DffNode {
+                d: inputs[0],
+                clk: inputs[1],
+                q: outputs[0],
+                qn: outputs[1],
+                value: default,
+                last_clock: false,
+                async_set: None,
+                async_clr: None,
+            };
+            model.add_node(&inputs[1..2], Box::new(node));
+            Ok(())
+        }
+        "D_FF_AS" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            let default = a.int_or("Default", 0) as u64;
+            {
+                let m0 = model.signals[outputs[0]].mask;
+                let m1 = model.signals[outputs[1]].mask;
+                model.signals[outputs[0]].value = default & m0;
+                model.signals[outputs[0]].high_z = 0;
+                model.signals[outputs[1]].value = (!default) & m1;
+                model.signals[outputs[1]].high_z = 0;
+            }
+            let node = DffNode {
+                d: inputs[1],
+                clk: inputs[2],
+                q: outputs[0],
+                qn: outputs[1],
+                value: default,
+                last_clock: false,
+                async_set: Some(inputs[0]),
+                async_clr: Some(inputs[3]),
+            };
+            model.add_node(&[inputs[0], inputs[2], inputs[3]], Box::new(node));
+            Ok(())
+        }
+        "JK_FF" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let out = a.int_or("Default", 0) > 0;
+            model.signals[outputs[0]].value = out as u64;
+            model.signals[outputs[0]].high_z = 0;
+            model.signals[outputs[1]].value = (!out) as u64;
+            model.signals[outputs[1]].high_z = 0;
+            let node = FfBitNode {
+                inputs: FfBitInputs::Jk {
+                    j: inputs[0],
+                    k: inputs[2],
+                },
+                clk: inputs[1],
+                q: outputs[0],
+                qn: outputs[1],
+                out,
+                last_clock: false,
+            };
+            model.add_node(&inputs[1..2], Box::new(node));
+            Ok(())
+        }
+        "T_FF" => {
+            let with_enable = a.bool_or("withEnable", true);
+            let (toggle_inputs, clk) = if with_enable {
+                check_bits(&model.signals[inputs[0]], 1)?;
+                check_bits(&model.signals[inputs[1]], 1)?;
+                (
+                    FfBitInputs::Toggle {
+                        enable: Some(inputs[0]),
+                    },
+                    inputs[1],
+                )
+            } else {
+                check_bits(&model.signals[inputs[0]], 1)?;
+                (FfBitInputs::Toggle { enable: None }, inputs[0])
+            };
+            let out = a.int_or("Default", 0) > 0;
+            model.signals[outputs[0]].value = out as u64;
+            model.signals[outputs[0]].high_z = 0;
+            model.signals[outputs[1]].value = (!out) as u64;
+            model.signals[outputs[1]].high_z = 0;
+            let node = FfBitNode {
+                inputs: toggle_inputs,
+                clk,
+                q: outputs[0],
+                qn: outputs[1],
+                out,
+                last_clock: false,
+            };
+            model.add_node(&[clk], Box::new(node));
+            Ok(())
+        }
+        "Counter" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let node = CounterNode {
+                en: inputs[0],
+                clk: inputs[1],
+                clr: inputs[2],
+                out: outputs[0],
+                ovf: outputs[1],
+                max_value: mask(bits),
+                counter: 0,
+                last_clock: false,
+                ovf_out: false,
+            };
+            model.add_node(&inputs[0..2], Box::new(node));
+            Ok(())
+        }
+        "ROM" => {
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let data = parse_data_field(a.get("Data"))?;
+            let node = RomNode {
+                addr: inputs[0],
+                sel: inputs[1],
+                out: outputs[0],
+                data,
+                addr_val: 0,
+                sel_val: false,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Register" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let node = RegisterNode {
+                d: inputs[0],
+                clk: inputs[1],
+                en: inputs[2],
+                q: outputs[0],
+                value: 0,
+                last_clock: false,
+            };
+            model.add_node(&inputs[1..2], Box::new(node));
+            Ok(())
+        }
+        "Break" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            Ok(())
+        }
+        "DiodeForward" | "DiodeBackward" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = DiodeNode {
+                input: inputs[0],
+                out: outputs[0],
+                backward: el.element_name == "DiodeBackward",
+                blown: a.bool_or("Blown", false),
+                cached: (0, 0),
+            };
+            model.add_node(&inputs[0..1], Box::new(node));
+            Ok(())
+        }
+        "PowerSupply" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            let node = PowerSupplyNode {
+                vcc: inputs[0],
+                gnd: inputs[1],
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "RAMDualPort" | "EEPROMDualPort" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], 1)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let memory = if el.element_name == "EEPROMDualPort" {
+                parse_data_field(a.get("Data"))?
+            } else {
+                Vec::new()
+            };
+            let node = RamDualPortNode {
+                addr: inputs[0],
+                din: inputs[1],
+                str_in: inputs[2],
+                clk: inputs[3],
+                ld_in: inputs[4],
+                out: outputs[0],
+                memory,
+                mem_addr: 0,
+                last_clk: false,
+                ld: false,
+            };
+            model.add_node(&[inputs[0], inputs[3], inputs[4]], Box::new(node));
+            Ok(())
+        }
+        "EEPROM" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], bits)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let memory = parse_data_field(a.get("Data"))?;
+            let node = EepromNode {
+                addr: inputs[0],
+                cs: inputs[1],
+                we: inputs[2],
+                oe: inputs[3],
+                data_in: inputs[4],
+                out: outputs[0],
+                memory,
+                read_addr: 0,
+                write_addr: 0,
+                cs_val: false,
+                oe_val: false,
+                we_val: false,
+                last_write: false,
+            };
+            model.add_node(&inputs[0..4], Box::new(node));
+            Ok(())
+        }
+        "BusSplitter" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            for &i in &inputs[2..] {
+                check_bits(&model.signals[i], 1)?;
+            }
+            for &o in outputs {
+                let s = &mut model.signals[o];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = BusSplitterNode {
+                oe: inputs[0],
+                common_in: inputs[1],
+                ins: inputs[2..].to_vec(),
+                common_out: outputs[0],
+                outs: outputs[1..].to_vec(),
+                oe_val: false,
+                common_d: 0,
+                common_z: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Splitter" => {
+            let in_def = a.string_or("Input Splitting", "4,4");
+            let out_def = a.string_or("Output Splitting", "8");
+            let in_ports = parse_splitter_ports(&in_def).map_err(CoreError::new)?;
+            let out_ports = parse_splitter_ports(&out_def).map_err(CoreError::new)?;
+            check_splitter_input_consistency(&in_ports)?;
+            if splitter_bits(&in_ports) < splitter_bits(&out_ports) {
+                return Err(CoreError::new("Bit count of splitter is not matching"));
+            }
+            for (i, p) in in_ports.iter().enumerate() {
+                if model.signals[inputs[i]].bits as i64 != p.bits {
+                    return Err(CoreError::new("Bit count of splitter is not matching"));
+                }
+            }
+            let node = SplitterNode {
+                inputs: in_ports,
+                outputs: out_ports,
+                in_sigs: inputs.to_vec(),
+                out_sigs: outputs.to_vec(),
+                cached: Vec::new(),
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
         other => Err(CoreError::new(format!(
             "Element not supported yet: {other}"
         ))),

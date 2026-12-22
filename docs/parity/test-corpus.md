@@ -445,3 +445,8 @@ python docs\parity\tools\test_run_baseline.py `
 - 向量语言解析器（`crates/digital-core/src/testing_parser.rs`）与执行器（`testing_executor.rs`）已落地：`repeat`/`loop`/`while`/`let`/`declare`/`resetRandom`/`bits()`/三函数、`X` 展开、`C` 三阶段、64 位掩码怪癖、`MatchedValue`（`E: 期望 / F: 实际`）、`ValueTable`（含 `omitInTable` 时钟行）均已实现。
 - `memory`/`program` 初始化目前报 `err_noMemoryFound`/`err_noRomFound`（待 RAM/ROM 元件）；`_out` 回读依赖 `SignalRef.reader`（尚未接线）；`init` 已实现。
 - 通过文件：v0.31 `examples` 38/98（切片 2，含 `.dig` 子电路扁平化；见 `docs/PROJECT.md` §9.2 与 `tools/m1_cli_progress.json`）；v0.31 `dig/test` 尚未整目录回放。
+
+## 8. 切片 3 进度（2026-12-22）
+
+- 向量执行器已验证 86/98 个 v0.31 `examples` 文件（带参考 `lib`；不带 82/98）；`memory`/`program` 仍报 `err_noMemoryFound`/`err_noRomFound`（待 RAMSinglePortSel/Generic 与处理器路径补齐再验证）。
+- 开关网络（TransGate 非法控制、短路 burn）错误均在模型稳态（对应 Java STEP 事件）返回，与 `TestExecutor` 的异常计数语义一致；`diode` 上下拉缺失错误在模型构建阶段返回。

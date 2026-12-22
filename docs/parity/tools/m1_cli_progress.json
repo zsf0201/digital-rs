@@ -1,13 +1,36 @@
 {
   "total": 98,
-  "passed": 38,
-  "failed": 60,
+  "passed": 86,
+  "failed": 12,
   "passed_files": [
+    "74xx/74xx_xor.dig",
+    "74xx/decimalCounter.dig",
+    "74xx/hexCounter.dig",
+    "cmos/and.dig",
+    "cmos/d-tg-ff.dig",
+    "cmos/d-tg-ff2.dig",
+    "cmos/eprom.dig",
+    "cmos/inverter.dig",
+    "cmos/nand.dig",
+    "cmos/nand3.dig",
+    "cmos/nor.dig",
+    "cmos/nor3.dig",
+    "cmos/openDrainBus.dig",
+    "cmos/or.dig",
+    "cmos/prom.dig",
+    "cmos/rom.dig",
+    "cmos/sram.dig",
+    "cmos/sram_simple.dig",
+    "cmos/tristateOut.dig",
+    "cmos/xor.dig",
+    "combinatorial/Adder8bit.dig",
+    "combinatorial/Bus.dig",
     "combinatorial/Comp.dig",
     "combinatorial/Comp7485.dig",
     "combinatorial/Comp7485Parall.dig",
     "combinatorial/CompEN.dig",
     "combinatorial/CompRC.dig",
+    "combinatorial/DaddaMultiplier.dig",
     "combinatorial/demux.dig",
     "combinatorial/DemuxCas.dig",
     "combinatorial/FullAdder.dig",
@@ -22,197 +45,69 @@
     "combinatorial/FullSubRC.dig",
     "combinatorial/HalfAdder.dig",
     "combinatorial/HalfSub.dig",
+    "combinatorial/LUT.dig",
     "combinatorial/Multiply.dig",
+    "combinatorial/Multiply16Bit.dig",
+    "combinatorial/Multiply8Bit.dig",
+    "combinatorial/Multiply8BitTable.dig",
     "combinatorial/mux.dig",
     "combinatorial/Xor1.dig",
     "combinatorial/Xor2.dig",
     "combinatorial/Xor3.dig",
+    "hdl/BASYS3_lightchase.dig",
+    "nmos/andNmos.dig",
+    "nmos/inverterNmos.dig",
+    "nmos/nandNmos.dig",
+    "nmos/norNmos.dig",
+    "nmos/orNmos.dig",
+    "nmos/xnor.dig",
+    "nmos/xorNmos.dig",
+    "pld/GAL2v3.dig",
+    "pld/PAL.dig",
+    "pld/PAL2v3.dig",
+    "pld/PLA.dig",
+    "pld/WiredAnd.dig",
+    "pld/WiredOr.dig",
+    "processor/VGA/sync.dig",
+    "sequential/Counter-D.dig",
+    "sequential/Counter-JK.dig",
     "sequential/D-MS.dig",
     "sequential/D-T.dig",
     "sequential/D-T2.dig",
+    "sequential/D-TransmissionGate.dig",
     "sequential/D.dig",
     "sequential/D_NAND.dig",
     "sequential/JK-MS.dig",
+    "sequential/JK-T.dig",
     "sequential/multip_D_working.dig",
     "sequential/multip_D_working_detail.dig",
     "sequential/multip_D_working_T.dig",
+    "sequential/Prescaler.dig",
     "sequential/RS-C.dig",
     "sequential/RS-MS-Simp.dig",
     "sequential/RS-MS.dig",
     "sequential/RS-T.dig",
-    "sequential/RS.dig"
+    "sequential/RS.dig",
+    "sequential/async/muller-c.dig"
   ],
   "failure_reasons": {
-    "Element not supported yet: NFET": 21,
-    "Element not supported yet: PFET": 4,
-    "Element not supported yet: Splitter": 4,
-    "Element not supported yet: DiodeBackward": 4,
-    "Element not supported yet: BitExtender": 2,
-    "Element not supported yet: T_FF": 2,
-    "Element not found: 7400.dig": 1,
-    "Element not found: 28c64.dig": 1,
-    "Element not found: 74162.dig": 1,
-    "Element not found: 74163.dig": 1,
-    "Element not supported yet: ROM": 1,
-    "Element not supported yet: Switch": 1,
+    "Element not supported yet: Mul": 2,
+    "Element not supported yet: RAMSinglePortSel": 1,
     "Generic circuit not supported yet: shift-inc.dig": 1,
     "Generic circuit not supported yet: barrelShifter.dig": 1,
     "Generic circuit not supported yet: barrelShifter2.dig": 1,
+    "Generic circuit not supported yet: GrayFinal-inc.dig": 1,
     "Generic circuit not supported yet: GrayCounter.dig": 1,
     "Generic circuit not supported yet: genAllBitsSet.dig": 1,
     "Generic circuit not supported yet: genAnd.dig": 1,
     "Generic circuit not supported yet: genReg.dig": 1,
-    "Element not supported yet: Add": 1,
-    "Element not supported yet: FGNFET": 1,
-    "Element not supported yet: DiodeForward": 1,
-    "Element not supported yet: Comparator": 1,
-    "Generic circuit not supported yet: TestIO.dig": 1,
-    "Element not supported yet: Counter": 1,
-    "Element not supported yet: D_FF": 1,
-    "Element not supported yet: JK_FF": 1,
-    "Element not supported yet: TransGate": 1,
-    "Element not supported yet: Delay": 1
+    "Generic circuit not supported yet: TestIO.dig": 1
   },
   "failures": [
     {
-      "path": "74xx/74xx_xor.dig",
-      "exit": 1,
-      "first_line": "XOR: Element not found: 7400.dig"
-    },
-    {
       "path": "74xx/CrazySmallCPU.dig",
       "exit": 1,
-      "first_line": "unnamed: Element not found: 28c64.dig"
-    },
-    {
-      "path": "74xx/decimalCounter.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not found: 74162.dig"
-    },
-    {
-      "path": "74xx/hexCounter.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not found: 74163.dig"
-    },
-    {
-      "path": "cmos/and.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/d-tg-ff.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: PFET"
-    },
-    {
-      "path": "cmos/d-tg-ff2.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: PFET"
-    },
-    {
-      "path": "cmos/eprom.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/inverter.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/nand.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/nand3.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/nor.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/nor3.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/openDrainBus.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/or.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/prom.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/rom.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/sram.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/sram_simple.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/tristateOut.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "cmos/xor.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: PFET"
-    },
-    {
-      "path": "combinatorial/Adder8bit.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Splitter"
-    },
-    {
-      "path": "combinatorial/Bus.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: ROM"
-    },
-    {
-      "path": "combinatorial/DaddaMultiplier.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Splitter"
-    },
-    {
-      "path": "combinatorial/LUT.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Switch"
-    },
-    {
-      "path": "combinatorial/Multiply16Bit.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: BitExtender"
-    },
-    {
-      "path": "combinatorial/Multiply8Bit.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: BitExtender"
-    },
-    {
-      "path": "combinatorial/Multiply8BitTable.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Splitter"
+      "first_line": "unnamed: Element not supported yet: RAMSinglePortSel"
     },
     {
       "path": "generic/barrelShifter/barrelShifter.dig",
@@ -232,7 +127,7 @@
     {
       "path": "generic/gray/GrayCounter.dig",
       "exit": 3,
-      "first_line": "3 bits: Element not supported yet: T_FF"
+      "first_line": "3 bits: Generic circuit not supported yet: GrayFinal-inc.dig"
     },
     {
       "path": "generic/gray/TestGray.dig",
@@ -255,79 +150,9 @@
       "first_line": "unnamed: Generic circuit not supported yet: genReg.dig"
     },
     {
-      "path": "hdl/BASYS3_lightchase.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Add"
-    },
-    {
-      "path": "nmos/andNmos.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/inverterNmos.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/nandNmos.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/norNmos.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/orNmos.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/xnor.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "nmos/xorNmos.dig",
-      "exit": 2,
-      "first_line": "trans: Element not supported yet: NFET"
-    },
-    {
-      "path": "pld/GAL2v3.dig",
-      "exit": 1,
-      "first_line": "Counter: Element not supported yet: FGNFET"
-    },
-    {
-      "path": "pld/PAL.dig",
-      "exit": 2,
-      "first_line": "Y_0=A xor B: Element not supported yet: DiodeBackward"
-    },
-    {
-      "path": "pld/PAL2v3.dig",
-      "exit": 1,
-      "first_line": "Counter: Element not supported yet: DiodeBackward"
-    },
-    {
-      "path": "pld/PLA.dig",
-      "exit": 4,
-      "first_line": "Y_3 = A or C: Element not supported yet: DiodeBackward"
-    },
-    {
-      "path": "pld/WiredAnd.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: DiodeBackward"
-    },
-    {
-      "path": "pld/WiredOr.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: DiodeForward"
-    },
-    {
       "path": "processor/HDLExample.dig",
       "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Comparator"
+      "first_line": "unnamed: Element not supported yet: Mul"
     },
     {
       "path": "processor/ProcessorHDLTest.dig",
@@ -337,42 +162,7 @@
     {
       "path": "processor/ProcessorTest.dig",
       "exit": 146,
-      "first_line": "MOV: Element not supported yet: Splitter"
-    },
-    {
-      "path": "processor/VGA/sync.dig",
-      "exit": 2,
-      "first_line": "H-Sync: Element not supported yet: Counter"
-    },
-    {
-      "path": "sequential/Counter-D.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: D_FF"
-    },
-    {
-      "path": "sequential/Counter-JK.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: JK_FF"
-    },
-    {
-      "path": "sequential/D-TransmissionGate.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: TransGate"
-    },
-    {
-      "path": "sequential/JK-T.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Delay"
-    },
-    {
-      "path": "sequential/Prescaler.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: T_FF"
-    },
-    {
-      "path": "sequential/async/muller-c.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: PFET"
+      "first_line": "MOV: Element not supported yet: Mul"
     }
   ]
 }

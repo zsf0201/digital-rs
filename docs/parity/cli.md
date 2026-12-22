@@ -240,3 +240,8 @@ digital-rs CLI run -dig <file.dig>
 - 元素库根：当前电路父目录为主库，另合并环境变量 `DIGITAL_RS_LIB`（路径列表）与可执行文件旁 `lib/`（对应原版 jar 旁内置 `lib/`）。
 - `svg`/`stats`/`run` 目前仅实现参数解析与帮助文本，执行返回 200 并提示未实现。
 - 语言：CLI 文案当前固定英文（按 `lang_en.xml`），`--lang`/`DIGITAL_LANG` 与 7 语言表待接。
+
+## 9. 切片 3 进度（2026-12-22）
+
+- `CLI test` 在 v0.31 `examples` 上 **86/98**（设置 `DIGITAL_RS_LIB` 指向参考 `lib` 目录或 exe 旁放 `lib/`；不带 lib 时 82/98，差的 4 个是 `74xx/74xx_xor/CrazySmallCPU/decimalCounter/hexCounter`）。
+- 剩余 12 个未过文件：Generic 电路 9 个（含 `processor/ProcessorHDLTest`）+ `CrazySmallCPU`（缺 `RAMSinglePortSel`）+ `HDLExample`/`ProcessorTest`（缺 `Mul` 及后续处理器元件）；均为未实现元件/特性，非结果不一致。

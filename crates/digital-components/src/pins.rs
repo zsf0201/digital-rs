@@ -18,6 +18,19 @@ pub const SIZE: i64 = 20;
 pub enum PinDir {
     Input,
     Output,
+    /// Bidirectional pin (switch terminals, diodes): its element both drives
+    /// the pin and reads the resolved net value.
+    Both,
+}
+
+/// Elements whose bidirectional pins are switch terminals (PlainSwitch based
+/// pass elements). Their terminal nets are resolved dynamically by the
+/// builder's switch network node.
+pub fn is_switch_element(name: &str) -> bool {
+    matches!(
+        name,
+        "NFET" | "PFET" | "FGNFET" | "FGPFET" | "TransGate" | "Switch" | "Fuse"
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -74,14 +87,16 @@ pub fn is_ignored_element(name: &str) -> bool {
 }
 
 fn transform(p: (i64, i64), origin: (i64, i64), rotation: i64, mirror: bool) -> (i64, i64) {
-    let (x, y) = p;
+    // Java computes `mirror * TransformRotate(pos, rotation)` which applies
+    // the mirror in local coordinates first, then the rotation and origin
+    // translation (verified against rotated+mirrored elements in the corpus).
+    let (x, y) = if mirror { (p.0, -p.1) } else { p };
     let (rx, ry) = match rotation.rem_euclid(4) {
         0 => (x, y),
         1 => (y, -x),
         2 => (-x, -y),
         _ => (-y, x),
     };
-    let ry = if mirror { -ry } else { ry };
     (origin.0 + rx, origin.1 + ry)
 }
 
@@ -178,19 +193,193 @@ fn gate_pins(el: &DigElement) -> Vec<(String, PinDir, (i64, i64))> {
 pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
     let a = &el.attributes;
     match el.element_name.as_str() {
-        "Ground" | "VDD" | "Clock" => 1,
-        _ => {
-            let _ = pin_name;
-            a.bits()
+        "Ground" | "VDD" | "Clock" | "Comparator" | "Decoder" | "JK_FF" | "T_FF" => 1,
+        "Diode" | "DiodeForward" | "DiodeBackward" => 1,
+        "BusSplitter" => {
+            if pin_name == "D" {
+                a.bits()
+            } else {
+                1
+            }
+        }
+        "Add" | "Sub" => {
+            if pin_name == "c_o" {
+                1
+            } else {
+                a.bits()
+            }
+        }
+        "Counter" => {
+            if pin_name == "ovf" {
+                1
+            } else {
+                a.bits()
+            }
+        }
+        "BitExtender" => {
+            let v = a.int_or("outputBits", 16);
+            v.clamp(0, 64) as u32
+        }
+        "Splitter" => {
+            let def = a.string_or("Output Splitting", "8");
+            parse_splitter_ports(&def)
+                .ok()
+                .and_then(|ps| ps.into_iter().find(|p| p.name == pin_name))
+                .map(|p| p.bits.clamp(0, 64) as u32)
+                .unwrap_or(1)
+        }
+        _ => a.bits(),
+    }
+}
+
+/// One port of a splitter definition (Java `Splitter.Ports` / `Port`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitterPort {
+    pub pos: i64,
+    pub bits: i64,
+    pub name: String,
+}
+
+fn java_decode_int(s: &str) -> Option<i64> {
+    let t = s.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let (neg, rest) = match t.as_bytes()[0] {
+        b'-' => (true, &t[1..]),
+        b'+' => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let (radix, digits) = if rest.starts_with("0x") || rest.starts_with("0X") {
+        (16u32, &rest[2..])
+    } else if let Some(d) = rest.strip_prefix('#') {
+        (16u32, d)
+    } else if rest.starts_with('0') && rest.len() > 1 {
+        (8u32, &rest[1..])
+    } else {
+        (10u32, rest)
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let v = i64::from_str_radix(digits, radix).ok()?;
+    Some(if neg { -v } else { v })
+}
+
+fn splitter_port_name(pos: i64, bits: i64) -> String {
+    if bits == 1 {
+        format!("{pos}")
+    } else if bits == 2 {
+        format!("{},{}", pos, pos + 1)
+    } else {
+        format!("{}-{}", pos, pos + bits - 1)
+    }
+}
+
+/// Java `new Splitter.Ports(definition)`. `definition` is the raw attribute
+/// text (`Input Splitting` / `Output Splitting`).
+pub fn parse_splitter_ports(definition: &str) -> Result<Vec<SplitterPort>, String> {
+    fn add_port(ports: &mut Vec<SplitterPort>, bits: &mut i64, pos: i64, width: i64) {
+        ports.push(SplitterPort {
+            pos,
+            bits: width,
+            name: splitter_port_name(pos, width),
+        });
+        let b = pos + width;
+        if b > *bits {
+            *bits = b;
         }
     }
+    let syntax = || format!("Syntax error in splitter definition {definition}");
+    let mut ports: Vec<SplitterPort> = Vec::new();
+    let mut bits: i64 = 0;
+    for tok in definition.split(',').filter(|t| !t.is_empty()) {
+        let s = tok.trim();
+        if let Some(pos) = s.find('*') {
+            let b = java_decode_int(&s[..pos]).ok_or_else(syntax)?;
+            let count = java_decode_int(&s[pos + 1..]).ok_or_else(syntax)?;
+            let mut i = 0;
+            while i < count {
+                let pos = bits;
+                add_port(&mut ports, &mut bits, pos, b);
+                i += 1;
+            }
+        } else if let Some(pos) = s.find('-') {
+            let mut from = java_decode_int(&s[..pos]).ok_or_else(syntax)?;
+            let mut to = java_decode_int(&s[pos + 1..]).ok_or_else(syntax)?;
+            if to < from {
+                std::mem::swap(&mut from, &mut to);
+            }
+            add_port(&mut ports, &mut bits, from, to - from + 1);
+        } else {
+            let width = java_decode_int(s).ok_or_else(syntax)?;
+            let pos = bits;
+            add_port(&mut ports, &mut bits, pos, width);
+        }
+    }
+    if ports.is_empty() {
+        let pos = bits;
+        add_port(&mut ports, &mut bits, pos, 1);
+    }
+    if bits > 64 {
+        return Err("Only 64 bits allowed in splitter!".to_string());
+    }
+    Ok(ports)
+}
+
+/// Total bit span of a splitter port list (`Ports.getBits`).
+pub fn splitter_bits(ports: &[SplitterPort]) -> i64 {
+    ports.iter().map(|p| p.pos + p.bits).max().unwrap_or(0)
+}
+
+/// Java `Ports.checkInputConsistency`.
+pub fn check_splitter_input_consistency(ports: &[SplitterPort]) -> Result<(), CoreError> {
+    let total = splitter_bits(ports).clamp(0, 64) as u32;
+    let mut full_mask = digital_core::bits::mask(total);
+    for p in ports {
+        let width = p.bits.clamp(0, 64) as u32;
+        let pos = p.pos.clamp(0, 63) as u32;
+        let m = digital_core::bits::bits_up(digital_core::bits::mask(width), pos);
+        if (full_mask & m) != m {
+            return Err(CoreError::new("Input bits are defined several times!"));
+        }
+        full_mask &= !m;
+    }
+    if full_mask != 0 {
+        return Err(CoreError::new("Not all input bits are defined!"));
+    }
+    Ok(())
+}
+
+/// Raw pin declaration before transform: name, direction, local position.
+type RawPinDef = (String, PinDir, (i64, i64));
+
+fn splitter_pins(el: &DigElement) -> Result<Vec<RawPinDef>, CoreError> {
+    let a = &el.attributes;
+    let in_def = a.string_or("Input Splitting", "4,4");
+    let out_def = a.string_or("Output Splitting", "8");
+    let ins = parse_splitter_ports(&in_def).map_err(CoreError::new)?;
+    let outs = parse_splitter_ports(&out_def).map_err(CoreError::new)?;
+    let spread = a.int_or("splitterSpreading", 1);
+    let mut raw = Vec::new();
+    for (i, p) in ins.iter().enumerate() {
+        raw.push((p.name.clone(), PinDir::Input, (0, i as i64 * spread * SIZE)));
+    }
+    for (i, p) in outs.iter().enumerate() {
+        raw.push((
+            p.name.clone(),
+            PinDir::Output,
+            (SIZE, i as i64 * spread * SIZE),
+        ));
+    }
+    Ok(raw)
 }
 
 /// Returns the element's pins in declaration order (already transformed).
 pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
     let a = &el.attributes;
     let name = el.element_name.as_str();
-    let mut raw: Vec<(String, PinDir, (i64, i64))> = Vec::new();
+    let mut raw: Vec<RawPinDef> = Vec::new();
     let mut pull = Pull::None;
     match name {
         "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" | "Not" => raw = gate_pins(el),
@@ -213,6 +402,219 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
         }
         "Tunnel" => {
             raw.push(("in".into(), PinDir::Input, (0, 0)));
+        }
+        "Add" | "Sub" => {
+            let ins = vec!["a".into(), "b".into(), "c_i".into()];
+            let outs = vec!["s".into(), "c_o".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "Comparator" => {
+            let ins = vec!["a".into(), "b".into()];
+            let outs = vec![">".into(), "=".into(), "<".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "BitExtender" => {
+            let ins = vec!["in".into()];
+            let outs = vec!["out".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "D_FF" => {
+            let ins = vec!["D".into(), "C".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "D_FF_AS" => {
+            let ins = vec!["Set".into(), "D".into(), "C".into(), "Clr".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "JK_FF" => {
+            let ins = vec!["J".into(), "C".into(), "K".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "T_FF" => {
+            let with_enable = a.bool_or("withEnable", true);
+            let ins: Vec<String> = if with_enable {
+                vec!["T".into(), "C".into()]
+            } else {
+                vec!["C".into()]
+            };
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "Counter" => {
+            let ins = vec!["en".into(), "C".into(), "clr".into()];
+            let outs = vec!["out".into(), "ovf".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "ROM" => {
+            let ins = vec!["A".into(), "sel".into()];
+            let outs = vec!["D".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "Register" => {
+            let ins = vec!["D".into(), "C".into(), "en".into()];
+            let outs = vec!["Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "Break" => {
+            raw.push(("brk".into(), PinDir::Input, (0, 0)));
+        }
+        "NFET" | "FGNFET" => {
+            raw.push(("G".into(), PinDir::Input, (0, SIZE * 2)));
+            raw.push(("D".into(), PinDir::Both, (SIZE, 0)));
+            raw.push(("S".into(), PinDir::Both, (SIZE, SIZE * 2)));
+        }
+        "PFET" | "FGPFET" => {
+            raw.push(("G".into(), PinDir::Input, (0, 0)));
+            raw.push(("S".into(), PinDir::Both, (SIZE, 0)));
+            raw.push(("D".into(), PinDir::Both, (SIZE, SIZE * 2)));
+        }
+        "TransGate" => {
+            raw.push(("S".into(), PinDir::Input, (SIZE, -SIZE)));
+            raw.push(("~S".into(), PinDir::Input, (SIZE, SIZE)));
+            raw.push(("A".into(), PinDir::Both, (0, 0)));
+            raw.push(("B".into(), PinDir::Both, (SIZE * 2, 0)));
+        }
+        "Switch" => {
+            let poles = a.int_or("poles", 1).max(1);
+            for p in 0..poles {
+                raw.push((format!("A{}", p + 1), PinDir::Both, (0, SIZE * 2 * p)));
+                raw.push((
+                    format!("B{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p),
+                ));
+            }
+        }
+        "Fuse" => {
+            raw.push(("out1".into(), PinDir::Both, (0, 0)));
+            raw.push(("out2".into(), PinDir::Both, (SIZE, 0)));
+        }
+        "DiodeForward" => {
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
+            raw.push(("out".into(), PinDir::Both, (0, SIZE)));
+        }
+        "DiodeBackward" => {
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
+            raw.push(("out".into(), PinDir::Both, (0, -SIZE)));
+        }
+        "Diode" => {
+            raw.push(("cathode".into(), PinDir::Both, (0, 0)));
+            raw.push(("anode".into(), PinDir::Both, (0, -SIZE)));
+        }
+        "PowerSupply" => {
+            let ins = vec!["VDD".into(), "GND".into()];
+            raw = generic_pins(&ins, &[], false, false, &[], true, a.int_or("Width", 3));
+        }
+        "RAMDualPort" | "EEPROMDualPort" => {
+            let ins = vec![
+                "A".into(),
+                "Din".into(),
+                "str".into(),
+                "C".into(),
+                "ld".into(),
+            ];
+            let outs = vec!["D".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
+        }
+        "EEPROM" => {
+            let ins = vec!["A".into(), "CS".into(), "WE".into(), "OE".into()];
+            let outs = vec!["D".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+        }
+        "BusSplitter" => {
+            let bits = a.int_or("Bits", 1).clamp(0, 64);
+            let spread = a.int_or("splitterSpreading", 1);
+            raw.push(("D".into(), PinDir::Both, (0, 0)));
+            raw.push(("OE".into(), PinDir::Input, (0, SIZE)));
+            for i in 0..bits {
+                raw.push((format!("D{i}"), PinDir::Both, (SIZE, i * spread * SIZE)));
+            }
+        }
+        "Multiplexer" => {
+            let sb = a.int_or("Selector Bits", 1).clamp(0, 8);
+            let count = 1usize << sb;
+            let flip = a.bool_or("flipSelPos", false);
+            raw.push((
+                "sel".into(),
+                PinDir::Input,
+                (SIZE, if flip { 0 } else { count as i64 * SIZE }),
+            ));
+            if count == 2 {
+                raw.push(("in_0".into(), PinDir::Input, (0, 0)));
+                raw.push(("in_1".into(), PinDir::Input, (0, 2 * SIZE)));
+            } else {
+                for i in 0..count {
+                    raw.push((format!("in_{i}"), PinDir::Input, (0, i as i64 * SIZE)));
+                }
+            }
+            raw.push((
+                "out".into(),
+                PinDir::Output,
+                (SIZE * 2, (count as i64 / 2) * SIZE),
+            ));
+        }
+        "Demultiplexer" | "Decoder" => {
+            let is_demux = name == "Demultiplexer";
+            let sb = a.int_or("Selector Bits", 1).clamp(0, 8);
+            let count = 1usize << sb;
+            let flip = a.bool_or("flipSelPos", false);
+            let height = if is_demux || count <= 2 {
+                count as i64 * SIZE
+            } else {
+                (count as i64 - 1) * SIZE
+            };
+            raw.push((
+                "sel".into(),
+                PinDir::Input,
+                (SIZE, if flip { 0 } else { height }),
+            ));
+            if count == 2 {
+                raw.push(("out_0".into(), PinDir::Output, (2 * SIZE, 0)));
+                raw.push(("out_1".into(), PinDir::Output, (2 * SIZE, 2 * SIZE)));
+            } else {
+                for i in 0..count {
+                    raw.push((
+                        format!("out_{i}"),
+                        PinDir::Output,
+                        (2 * SIZE, i as i64 * SIZE),
+                    ));
+                }
+            }
+            if is_demux {
+                raw.push(("in".into(), PinDir::Input, (0, (count as i64 / 2) * SIZE)));
+            }
+        }
+        "Driver" | "DriverInvSel" => {
+            let flip = a.bool_or("flipSelPos", false);
+            let invert_out = a.bool_or("invertDriverOutput", false);
+            raw.push(("in".into(), PinDir::Input, (-SIZE, 0)));
+            raw.push((
+                "sel".into(),
+                PinDir::Input,
+                (0, if flip { SIZE } else { -SIZE }),
+            ));
+            raw.push((
+                "out".into(),
+                PinDir::Output,
+                (if invert_out { SIZE * 2 } else { SIZE }, 0),
+            ));
+        }
+        "Delay" => {
+            raw.push(("out".into(), PinDir::Output, (SIZE * 2, 0)));
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
+        }
+        "Splitter" => {
+            raw = splitter_pins(el)?;
         }
         other => {
             return Err(CoreError::new(format!(
