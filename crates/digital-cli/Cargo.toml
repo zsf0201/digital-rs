@@ -1,0 +1,10 @@
+[package]
+name = "digital-cli"
+version.workspace = true
+edition.workspace = true
+description = "Headless command line interface for Digital-RS (no GPU/window initialization)"
+
+[dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }
+digital-components = { path = "../digital-components" }

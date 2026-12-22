@@ -1,0 +1,9 @@
+[package]
+name = "digital-components"
+version.workspace = true
+edition.workspace = true
+description = "Element library: pin geometry, netlist building and built-in component behaviours"
+
+[dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }

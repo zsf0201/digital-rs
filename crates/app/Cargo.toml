@@ -12,5 +12,6 @@ path = "src/main.rs"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 scene = { path = "../scene" }
+digital-cli = { path = "../digital-cli" }
 unicode-segmentation = "1"
 rfd = "0.18"

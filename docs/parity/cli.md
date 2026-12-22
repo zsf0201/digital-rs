@@ -109,7 +109,7 @@ maybe.dig (The system cannot find the file specified)
 # exit 200
 ```
 
-**值表格式**（`out.println(tr.getValueTable())` → `data/ValueTable.toString()`，`-verbose` 且失败时）：首行是信号名列（`StringList` 空格分隔）；随后**每个测试行**一行，各列值为 `Value.toString()`：普通值输出数字/`X`/`Z`，**不匹配的输出列**输出 `E: <实际> / F: <期望>`（上例首行 `G=1`、`Y` 列为 `E: 0 / F: 1`，即实际 0、期望 1）。`TestResult` 只把不匹配行的失败输出替换为该形式，其余值照样打印。实现时与 `ValueTable.toString()` 逐字符对拍（见 `test-corpus.md`）。
+**值表格式**（`out.println(tr.getValueTable())` → `data/ValueTable.toString()`，`-verbose` 且失败时）：首行是信号名列（`StringList` 空格分隔）；随后**每个测试行**一行，各列值为 `Value.toString()`：普通值输出数字/`X`/`Z`，**不匹配的输出列**输出 `E: <期望> / F: <实际>`（`MatchedValue.toString` 先传 `expected`、再传实际值；v0.31 jar 实跑验证：`Y` 期望 0、实际 1 时为 `E: 0 / F: 1`；2026-12-22 已更正此前“实际/期望”的误读）。`TestResult` 只把不匹配行的失败输出替换为该形式，其余值照样打印。实现时与 `ValueTable.toString()` 逐字符对拍（见 `test-corpus.md`）。
 
 **测试向量语言**（`msg_testVectorHelp` 及 `testing/parser/*`）：详见 [`test-corpus.md`](test-corpus.md)。
 
@@ -232,3 +232,10 @@ digital-rs CLI run -dig <file.dig>
 5. **`stats`**：对 189 个示例比对 CSV 行集合（列顺序、计数）。
 6. **`run`**：用临时电路（单时钟 + 计数器 + Testcase/Probe）验证启动、预加载、`noClock`/多快速时钟错误；进程生命周期用超时终止。
 7. **本地化**：`zh`、`en` 两套帮助文本快照；确认 `--lang`/`DIGITAL_LANG` 生效且不影响退出码。
+
+## 8. 实现进度（2026-12-22）
+
+- `digital-rs CLI test -circ <file> [-tests <file>] [-allowMissingInputs] [-verbose]` 已实现（`crates/digital-cli`）；参数引擎复刻 `Muxer/BasicCommand` 的开关 toggle、位置参数覆盖、帮助 `(def: <current value>)`、退出码 100/101/104/105/200/N。
+- 验证：v0.31 `examples` 98 个带测试文件中 **25 个 `passed`（exit 0）**，其余 73 个为未实现元件/子电路（详见 `docs/parity/tools/m1_cli_progress.json` 与 `scripts/check_cli_examples.py`）；`HalfAdder` 错误期望对拍与 jar 输出逐行一致（含 `E: 0 / F: 1` 与退出码 1）。
+- `svg`/`stats`/`run` 目前仅实现参数解析与帮助文本，执行返回 200 并提示未实现。
+- 语言：CLI 文案当前固定英文（按 `lang_en.xml`），`--lang`/`DIGITAL_LANG` 与 7 语言表待接。

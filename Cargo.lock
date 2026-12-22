@@ -874,9 +874,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "digital-cli"
+version = "0.1.0"
+dependencies = [
+ "digital-components",
+ "digital-core",
+ "digital-formats",
+]
+
+[[package]]
+name = "digital-components"
+version = "0.1.0"
+dependencies = [
+ "digital-core",
+ "digital-formats",
+]
+
+[[package]]
+name = "digital-core"
+version = "0.1.0"
+
+[[package]]
+name = "digital-formats"
+version = "0.1.0"
+dependencies = [
+ "digital-core",
+]
+
+[[package]]
 name = "digital-rs"
 version = "0.1.0"
 dependencies = [
+ "digital-cli",
  "gpui",
  "gpui_platform",
  "rfd",

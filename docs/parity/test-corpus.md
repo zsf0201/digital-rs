@@ -230,7 +230,7 @@ expr        := 按 §4.5 优先级
 
 - 一元运算符在 `parseIdent` 中递归作用于下一个 ident（即数字、变量、函数调用、括号表达式或另一个一元），所以 `-a*b` 解析为 `(-a)*b`（一元优先于乘），`!a==b` 解析为 `(!a)==b`。
 - 函数名**区分大小写**且只认三个内置：`signExt`、`random`、`ite`。参数个数不符 → `err_wrongNumOfArgsIn_N0_InLine_N1_found_N2_expected_N3`；未知函数 → `err_function_N0_notFoundInLine_N1`。
-  - `signExt(bits, value)`：`bits` 必须 `0 ≤ bits ≤ 63`，否则 `err_invalidValue_N0_inFunction_N1`（函数名 `signExt`）。`value` 取低 `bits` 位；若符号位（第 `bits-1` 位）为 1，则高位补 1（返回 `value & mask | ~mask` 的有符号 64 位值），否则零扩展。`bits=0` 时 `mask=0`、符号位为 `1<<-1`（Java 移位取模 63，结果 0）→ 返回 0，按原版照搬。
+  - `signExt(bits, value)`：`bits` 必须 `0 ≤ bits ≤ 63`，否则 `err_invalidValue_N0_inFunction_N1`（函数名 `signExt`）。`value` 取低 `bits` 位；若符号位（第 `bits-1` 位）为 1，则高位补 1（返回 `value & mask | ~mask` 的有符号 64 位值），否则零扩展。`bits=0` 时 `mask=0`、符号位为 `1<<-1`（Java 移位取模 63 → 即第 63 位）：源码逻辑为 `(value & signBit)!=0 ? (value&0)|~0 : value&0`，即 `v<0` 返回 `-1`、否则 `0`（2026-12-22 按源码校正；此前误写为恒返回 0）。
   - `random(max)`：`java.util.Random.nextLong()` 的**无符号余数** `Long.remainderUnsigned(v, max)`。默认 seed 见 §4.1；`resetRandom;` 复位。若要逐位复现原版随机序列，需实现 Java `Random` 的 48 位 LCG（`seed = (seed ^ 0x5DEECE66D) & ((1<<48)-1)`；`next(32)` 返回 `seed >>> 16`；`nextLong() = ((long)next(32) << 32) + next(32)`）。`max == 0` 抛 `ArithmeticException`（执行期包装错误）；`max < 0` 按无符号数参与余数。
   - `ite(cond, then, else)`：`cond != 0` 取 `then`，否则取 `else`；**惰性求值**（只求所选分支）。
 - 表达式在两类时机求值：① 行发射期（`repeat`/`loop` 次数、`bits()`、`(expr)` 值、`let`、`while` 条件、`declare` 输出）；② 解析期仅对循环次数做常量求值（空上下文）。
@@ -439,3 +439,9 @@ python docs\parity\tools\test_run_baseline.py `
 
 
 
+
+## 7. 实现进度（2026-12-22）
+
+- 向量语言解析器（`crates/digital-core/src/testing_parser.rs`）与执行器（`testing_executor.rs`）已落地：`repeat`/`loop`/`while`/`let`/`declare`/`resetRandom`/`bits()`/三函数、`X` 展开、`C` 三阶段、64 位掩码怪癖、`MatchedValue`（`E: 期望 / F: 实际`）、`ValueTable`（含 `omitInTable` 时钟行）均已实现。
+- `memory`/`program` 初始化目前报 `err_noMemoryFound`/`err_noRomFound`（待 RAM/ROM 元件）；`_out` 回读依赖 `SignalRef.reader`（尚未接线）；`init` 已实现。
+- 通过文件：v0.31 `examples` 25/98（见 `docs/PROJECT.md` §9.2 与 `tools/m1_cli_progress.json`）；v0.31 `dig/test` 尚未整目录回放。

@@ -1,0 +1,8 @@
+[package]
+name = "digital-formats"
+version.workspace = true
+edition.workspace = true
+description = "Lossless .dig / XStream XML parsing, circuit model and element library scanning"
+
+[dependencies]
+digital-core = { path = "../digital-core" }

@@ -1,0 +1,947 @@
+//! Event-driven simulation kernel.
+//!
+//! Semantics follow `de.neemann.digital.core.Model` / `ObservableValue`:
+//! - every node stores its inputs, `read()` snapshots them and `write()`
+//!   publishes outputs (two-phase micro step, like the Java implementation);
+//! - changes mark observer nodes dirty for the next micro step (each node at
+//!   most once per step counter);
+//! - `do_step()` loops micro steps until stable, with optional random order
+//!   ("noise") and oscillation detection;
+//! - multiple drivers / pull resistors on one net are resolved by a `Bus`
+//!   that recalculates synchronously when a driver changes; a conflicting
+//!   drive is reported once the model is stable (`BurnException` semantics).
+
+use crate::bits::Value;
+use std::fmt;
+
+pub type SignalId = usize;
+pub type NodeId = usize;
+pub type BusId = usize;
+
+/// Metadata of a model input / output / test output (Java `Signal` wrapper).
+#[derive(Clone, Debug)]
+pub struct SignalRef {
+    pub id: SignalId,
+    pub name: String,
+    pub bits: u32,
+    pub pin_number: Option<String>,
+    /// For bidirectional inputs: the value read back from the net.
+    pub reader: Option<SignalId>,
+    /// True for switches that act as an input.
+    pub switch: bool,
+}
+
+/// Metadata of a clock (Java `Clock`).
+#[derive(Clone, Debug)]
+pub struct ClockRef {
+    pub id: SignalId,
+    pub label: String,
+    pub pin_number: Option<String>,
+    pub frequency: u32,
+    pub run_real_time: bool,
+}
+
+fn normalize_signal_name(name: &str) -> String {
+    name.trim().replace(' ', "_")
+}
+
+/// A simulation level error (Java `NodeException` / `BurnException` / `PinException`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoreError {
+    pub message: String,
+}
+
+impl CoreError {
+    pub fn new(message: impl Into<String>) -> Self {
+        CoreError {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+pub type CoreResult<T> = Result<T, CoreError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pull {
+    None,
+    PullUp,
+    PullDown,
+    Both,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurnState {
+    Ok,
+    Burn,
+    Both,
+}
+
+/// One observable value (Java `ObservableValue`).
+#[derive(Clone, Debug)]
+pub struct Signal {
+    pub name: String,
+    pub bits: u32,
+    pub value: u64,
+    pub high_z: u64,
+    pub mask: u64,
+    pub is_constant: bool,
+    pub pull: Pull,
+    pub bidirectional: bool,
+    pub pin_number: Option<String>,
+    pub test_output: bool,
+    pub show_in_graph: bool,
+    pub is_clock: bool,
+    pub observers: Vec<NodeId>,
+    pub bus: Option<BusId>,
+}
+
+impl Signal {
+    pub fn new(name: impl Into<String>, bits: u32) -> Self {
+        let mask = crate::bits::mask(bits);
+        Signal {
+            name: name.into(),
+            bits,
+            value: 0,
+            high_z: 0,
+            mask,
+            is_constant: false,
+            pull: Pull::None,
+            bidirectional: false,
+            pin_number: None,
+            test_output: false,
+            show_in_graph: true,
+            is_clock: false,
+            observers: Vec::new(),
+            bus: None,
+        }
+    }
+
+    pub fn constant(mut self) -> Self {
+        self.is_constant = true;
+        self
+    }
+
+    pub fn mask(&self) -> u64 {
+        self.mask
+    }
+
+    /// Applies value/high-Z with Java `ObservableValue.set` change detection.
+    /// Returns true if the effective value changed.
+    fn apply(&mut self, value: u64, high_z: u64) -> CoreResult<bool> {
+        let value = value & self.mask;
+        let high_z = high_z & self.mask;
+        if high_z != self.high_z || ((!high_z & (value ^ self.value)) != 0) {
+            if self.is_constant {
+                return Err(CoreError::new("tried to modify a constant value!"));
+            }
+            self.high_z = high_z;
+            self.value = value & !high_z;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn value_high_z_zero(&self) -> u64 {
+        self.value
+    }
+
+    pub fn high_z(&self) -> u64 {
+        self.high_z
+    }
+
+    pub fn is_high_z(&self) -> bool {
+        self.high_z != 0
+    }
+
+    /// Java `ObservableValue.getValue()`: high-Z bits are replaced by random
+    /// bits. We use a stable pseudo-random mix so runs remain reproducible.
+    pub fn get_value(&self) -> u64 {
+        if self.high_z == 0 {
+            self.value
+        } else {
+            self.value | (mix64(self.value ^ 0x9E37_79B9_7F4A_7C15) & self.high_z)
+        }
+    }
+
+    pub fn get_bool(&self) -> bool {
+        self.get_value() != 0
+    }
+
+    pub fn snapshot(&self) -> Value {
+        Value::from_parts(self.get_value(), self.high_z, self.bits)
+    }
+}
+
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// A bus resolves several outputs connected to the same net.
+#[derive(Clone, Debug)]
+pub struct Bus {
+    pub bits: u32,
+    pub drivers: Vec<SignalId>,
+    pub out: SignalId,
+    pub resistor: Pull,
+    pub burn: BurnState,
+    added_version: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelState {
+    Building,
+    Initializing,
+    Running,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelEventType {
+    Started,
+    Closed,
+    Step,
+    MicroStep,
+    CheckBurn,
+    ErrorOccurred,
+}
+
+/// A simulation node (Java `Node`).
+///
+/// `read` must only read inputs and cache values; `write` must only publish
+/// outputs via [`WriteCtx`].
+pub trait Node {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()>;
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()>;
+    fn has_state(&self) -> bool {
+        false
+    }
+}
+
+/// Collected output writes of the current micro step.
+pub struct WriteCtx {
+    step: u32,
+    changed: Vec<SignalId>,
+}
+
+impl WriteCtx {
+    pub fn set_raw(
+        &mut self,
+        signals: &mut [Signal],
+        id: SignalId,
+        value: u64,
+        high_z: u64,
+    ) -> CoreResult<()> {
+        if signals[id].apply(value, high_z)? {
+            self.changed.push(id);
+        }
+        Ok(())
+    }
+
+    pub fn set(&mut self, signals: &mut [Signal], id: SignalId, value: u64) -> CoreResult<()> {
+        self.set_raw(signals, id, value, 0)
+    }
+
+    pub fn set_value(
+        &mut self,
+        signals: &mut [Signal],
+        id: SignalId,
+        value: u64,
+    ) -> CoreResult<()> {
+        self.set(signals, id, value)
+    }
+
+    pub fn set_high_z(&mut self, signals: &mut [Signal], id: SignalId) -> CoreResult<()> {
+        self.set_raw(signals, id, 0, u64::MAX)
+    }
+
+    pub fn set_bool(&mut self, signals: &mut [Signal], id: SignalId, v: bool) -> CoreResult<()> {
+        self.set(signals, id, if v { 1 } else { 0 })
+    }
+
+    pub fn step(&self) -> u32 {
+        self.step
+    }
+}
+
+/// The model (Java `Model`): owns signals, nodes and buses.
+pub struct Model {
+    pub signals: Vec<Signal>,
+    nodes: Vec<Option<Box<dyn Node>>>,
+    node_version: Vec<u32>,
+    next: Vec<NodeId>,
+    act: Vec<NodeId>,
+    pub buses: Vec<Bus>,
+    bus_checks: Vec<BusId>,
+    bus_version: u64,
+    pub step_counter: u32,
+    state: ModelState,
+    pub oscillation_detection_counter: u32,
+    pub inputs: Vec<SignalRef>,
+    pub outputs: Vec<SignalRef>,
+    pub test_outputs: Vec<SignalRef>,
+    pub clocks: Vec<ClockRef>,
+    error: Option<CoreError>,
+    error_event: bool,
+    rng_state: u64,
+    pub closed_event: bool,
+    /// Optional noise seed (SUP-02): when set, shuffling is reproducible.
+    pub noise_seed: Option<u64>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Model {
+    pub fn new() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x1234_5678_9ABC_DEF0);
+        Model {
+            signals: Vec::new(),
+            nodes: Vec::new(),
+            node_version: Vec::new(),
+            next: Vec::new(),
+            act: Vec::new(),
+            buses: Vec::new(),
+            bus_checks: Vec::new(),
+            bus_version: 0,
+            step_counter: 0,
+            state: ModelState::Building,
+            oscillation_detection_counter: 1000,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            test_outputs: Vec::new(),
+            clocks: Vec::new(),
+            error: None,
+            error_event: false,
+            rng_state: nanos | 1,
+            closed_event: false,
+            noise_seed: None,
+        }
+    }
+
+    pub fn add_signal(&mut self, sig: Signal) -> SignalId {
+        let id = self.signals.len();
+        self.signals.push(sig);
+        id
+    }
+
+    /// Creates a plain `ObservableValue`-style signal.
+    pub fn new_signal(&mut self, name: &str, bits: u32) -> SignalId {
+        self.add_signal(Signal::new(name, bits))
+    }
+
+    /// Registers a node and subscribes it to the given input signals.
+    pub fn add_node(&mut self, inputs: &[SignalId], node: Box<dyn Node>) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(Some(node));
+        self.node_version.push(0);
+        for &i in inputs {
+            let obs = &mut self.signals[i].observers;
+            if !obs.contains(&id) {
+                obs.push(id);
+            }
+        }
+        id
+    }
+
+    pub fn start_node(&mut self, node: Box<dyn Node>) -> NodeId {
+        self.add_node(&[], node)
+    }
+
+    /// Registers an input signal (Java `Model.addInput`, ignores empty names).
+    pub fn add_input(&mut self, id: SignalId, name: &str, pin_number: Option<String>) {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return;
+        }
+        self.add_input_ref(SignalRef {
+            id,
+            name,
+            bits: self.signals[id].bits,
+            pin_number,
+            reader: None,
+            switch: false,
+        });
+    }
+
+    pub fn add_input_ref(&mut self, r: SignalRef) {
+        if !self.inputs.iter().any(|x| x.id == r.id) {
+            self.inputs.push(r);
+        }
+    }
+
+    /// Registers an output (Java `Model.addOutput`: also a test output).
+    pub fn add_output(&mut self, id: SignalId, name: &str, pin_number: Option<String>) {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return;
+        }
+        let r = SignalRef {
+            id,
+            name,
+            bits: self.signals[id].bits,
+            pin_number,
+            reader: None,
+            switch: false,
+        };
+        if !self
+            .outputs
+            .iter()
+            .any(|x| x.id == r.id && x.name == r.name)
+        {
+            self.outputs.push(r.clone());
+        }
+        if !self
+            .test_outputs
+            .iter()
+            .any(|x| x.id == r.id && x.name == r.name)
+        {
+            self.test_outputs.push(r);
+        }
+    }
+
+    /// Registers a test output without adding it to the display outputs (Probe).
+    pub fn add_test_output(&mut self, id: SignalId, name: &str, pin_number: Option<String>) {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return;
+        }
+        if !self
+            .test_outputs
+            .iter()
+            .any(|x| x.id == id && x.name == name)
+        {
+            self.test_outputs.push(SignalRef {
+                id,
+                name,
+                bits: self.signals[id].bits,
+                pin_number,
+                reader: None,
+                switch: false,
+            });
+        }
+    }
+
+    pub fn add_clock(
+        &mut self,
+        id: SignalId,
+        label: &str,
+        pin_number: Option<String>,
+        frequency: u32,
+        run_real_time: bool,
+    ) {
+        self.signals[id].is_clock = true;
+        if !self.clocks.iter().any(|c| c.id == id) {
+            self.clocks.push(ClockRef {
+                id,
+                label: label.to_string(),
+                pin_number,
+                frequency,
+                run_real_time,
+            });
+        }
+    }
+
+    /// Creates a bus for a multi-driver net (Java `DataBus`).
+    ///
+    /// The effective pull resistor is derived from the drivers themselves
+    /// (PullUp/PullDown elements carry a pull mode on their output signal).
+    pub fn add_bus(&mut self, drivers: Vec<SignalId>, name: &str) -> CoreResult<SignalId> {
+        if drivers.is_empty() {
+            return Err(CoreError::new("no driver connected to bus"));
+        }
+        let bits = self.signals[drivers[0]].bits;
+        let mut res = Pull::None;
+        for &d in &drivers {
+            let s = &self.signals[d];
+            if s.bits != bits {
+                return Err(CoreError::new(
+                    "Not all connected outputs have the same bit count",
+                ));
+            }
+            match s.pull {
+                Pull::PullDown => {
+                    if res == Pull::PullUp {
+                        return Err(CoreError::new(
+                            "It's not allowed to connect a pull up and a pull down resistor to a single wire.",
+                        ));
+                    }
+                    res = Pull::PullDown;
+                }
+                Pull::PullUp => {
+                    if res == Pull::PullDown {
+                        return Err(CoreError::new(
+                            "It's not allowed to connect a pull up and a pull down resistor to a single wire.",
+                        ));
+                    }
+                    res = Pull::PullUp;
+                }
+                Pull::Both => res = Pull::Both,
+                Pull::None => {}
+            }
+        }
+        let mut out = Signal::new(name, bits);
+        out.high_z = if res == Pull::None { out.mask } else { 0 };
+        let out_id = self.add_signal(out);
+        let bus_id = self.buses.len();
+        self.buses.push(Bus {
+            bits,
+            drivers: drivers.clone(),
+            out: out_id,
+            resistor: res,
+            burn: BurnState::Ok,
+            added_version: u64::MAX,
+        });
+        for &d in &drivers {
+            self.signals[d].bus = Some(bus_id);
+        }
+        // Recalculation immediately propagates the initial bus state.
+        self.recompute_bus(bus_id);
+        // Any node that already observes the bus output must be re-evaluated;
+        // during model construction nodes observe after nets are resolved, so
+        // only the initial init() list matters here.
+        Ok(out_id)
+    }
+
+    fn recompute_bus(&mut self, bus_id: BusId) {
+        let (drivers, resistor) = {
+            let b = &self.buses[bus_id];
+            (b.drivers.clone(), b.resistor)
+        };
+        let mut value = 0u64;
+        let mut high_z = u64::MAX;
+        for &d in &drivers {
+            let s = &self.signals[d];
+            high_z &= s.high_z;
+            value |= s.value;
+        }
+        high_z &= self.signals[drivers[0]].mask;
+        let mut burn = BurnState::Ok;
+        if resistor == Pull::Both {
+            burn = BurnState::Both;
+        } else {
+            for &d in &drivers {
+                let s = &self.signals[d];
+                let both_define = !(high_z | s.high_z);
+                if (value & both_define) != (s.value & both_define) {
+                    burn = BurnState::Burn;
+                    break;
+                }
+            }
+        }
+        let (v, hz) = match resistor {
+            Pull::Both => (0, u64::MAX),
+            Pull::PullUp => (value | high_z, 0),
+            Pull::PullDown => (value, 0),
+            Pull::None => (value, high_z),
+        };
+        let out = self.buses[bus_id].out;
+        // The common bus output is allowed to be written directly here.
+        let _ = self.signals[out].apply(v, hz);
+        self.buses[bus_id].burn = burn;
+        if burn != BurnState::Ok && self.buses[bus_id].added_version != self.bus_version {
+            self.buses[bus_id].added_version = self.bus_version;
+            self.bus_checks.push(bus_id);
+        }
+    }
+
+    /// Cheap bit-count and state accessors.
+    pub fn signal(&self, id: SignalId) -> &Signal {
+        &self.signals[id]
+    }
+
+    /// Drives a signal from outside the model (interactive input, test
+    /// vector or clock): updates the value, recalculates attached buses and
+    /// schedules observing nodes, like `ObservableValue.set` + `Node.hasChanged`.
+    pub fn drive(&mut self, id: SignalId, value: u64, high_z: u64) -> CoreResult<()> {
+        if self.signals[id].apply(value, high_z)? {
+            let step = self.step_counter;
+            self.notify_changed(vec![id], step);
+        }
+        Ok(())
+    }
+
+    /// Recalculates buses affected by changed driver signals and marks all
+    /// observing nodes dirty for the next micro step.
+    fn notify_changed(&mut self, changed: Vec<SignalId>, step: u32) {
+        let mut queue = changed;
+        let mut qi = 0;
+        let mut all_changed: Vec<SignalId> = Vec::new();
+        while qi < queue.len() {
+            let sid = queue[qi];
+            qi += 1;
+            all_changed.push(sid);
+            if let Some(bus_id) = self.signals[sid].bus {
+                let out = self.buses[bus_id].out;
+                let before = (self.signals[out].value, self.signals[out].high_z);
+                self.recompute_bus(bus_id);
+                if (self.signals[out].value, self.signals[out].high_z) != before {
+                    queue.push(out);
+                }
+            }
+        }
+        // filtered by node version, like Node.hasChanged
+        for sid in all_changed {
+            let obs = self.signals[sid].observers.clone();
+            for n in obs {
+                if self.node_version[n] != step {
+                    self.node_version[n] = step;
+                    self.next.push(n);
+                }
+            }
+        }
+    }
+
+    pub fn read_value(&self, id: SignalId) -> Value {
+        self.signals[id].snapshot()
+    }
+
+    /// Java `Model.init()` with noise enabled.
+    pub fn init(&mut self) {
+        self.init_noise(true)
+    }
+
+    pub fn init_noise(&mut self, noise: bool) {
+        // Registers initial bus state (Java DataBus ctor calls hasChanged()).
+        for bus_id in 0..self.buses.len() {
+            self.recompute_bus(bus_id);
+        }
+        self.next.clear();
+        self.next.extend(0..self.nodes.len());
+        self.state = ModelState::Initializing;
+        self.do_step_internal(noise);
+        if self.state != ModelState::Closed {
+            // Reset elements release their reset after the first step; this
+            // happens in `init_noise` of models that contain Reset nodes.
+            self.state = ModelState::Running;
+        }
+    }
+
+    pub fn close(&mut self) {
+        if self.state != ModelState::Closed {
+            self.state = ModelState::Closed;
+            self.closed_event = true;
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.state != ModelState::Closed
+    }
+
+    pub fn state(&self) -> ModelState {
+        self.state
+    }
+
+    pub fn needs_update(&self) -> bool {
+        !self.next.is_empty()
+    }
+
+    /// Java `Model.errorOccurred`.
+    pub fn error_occurred(&mut self, err: CoreError) {
+        if self.state != ModelState::Closed {
+            self.error = Some(err);
+            self.error_event = true;
+        }
+        self.close();
+    }
+
+    pub fn error(&self) -> Option<&CoreError> {
+        self.error.as_ref()
+    }
+
+    pub fn is_error_occurred(&self) -> bool {
+        self.error_event
+    }
+
+    /// Java `Model.doStep()`.
+    pub fn do_step(&mut self) {
+        self.do_step_internal(false);
+    }
+
+    fn do_step_internal(&mut self, noise: bool) {
+        if self.state == ModelState::Closed {
+            return;
+        }
+        if self.needs_update() {
+            let mut counter: i32 = 0;
+            let mut oscillating: Vec<NodeId> = Vec::new();
+            let mut collecting = false;
+            while self.needs_update() && self.state != ModelState::Closed {
+                let c = counter;
+                counter += 1;
+                if c > self.oscillation_detection_counter as i32 {
+                    if !collecting {
+                        collecting = true;
+                        oscillating.clear();
+                    }
+                    if counter > self.oscillation_detection_counter as i32 + 100 {
+                        let _ = oscillating;
+                        self.error_occurred(CoreError::new("Logic seems to oscillate."));
+                        return;
+                    }
+                    for &n in &self.next {
+                        if !oscillating.contains(&n) {
+                            oscillating.push(n);
+                        }
+                    }
+                    self.do_micro_step(noise);
+                } else {
+                    self.do_micro_step(noise);
+                }
+            }
+        } else if self.state != ModelState::Closed {
+            // Java fires CHECKBURN here to detect shorts on directly connected inputs.
+            self.bus_version += 1;
+            if let Err(e) = self.check_burn() {
+                self.error_occurred(e);
+            }
+        }
+    }
+
+    fn check_burn(&mut self) -> CoreResult<()> {
+        let checks = std::mem::take(&mut self.bus_checks);
+        for id in checks {
+            match self.buses[id].burn {
+                BurnState::Burn => {
+                    return Err(CoreError::new(
+                        "More than one output is active on a wire, causing a short circuit.",
+                    ));
+                }
+                BurnState::Both => {
+                    return Err(CoreError::new(
+                        "It is not allowed to connect a pull-up and pull-down resistor to the same net.",
+                    ));
+                }
+                BurnState::Ok => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Java `Model.doMicroStep(noise)`.
+    pub fn do_micro_step(&mut self, noise: bool) {
+        if self.state == ModelState::Closed {
+            return;
+        }
+        self.step_counter = self.step_counter.wrapping_add(1);
+        let step = self.step_counter;
+        // Swap the lists first, then clear the recycled buffer (Java order).
+        std::mem::swap(&mut self.next, &mut self.act);
+        self.next.clear();
+        if noise && self.act.len() > 1 {
+            // Fisher-Yates shuffle (Java Collections.shuffle).
+            let mut i = self.act.len();
+            while i > 1 {
+                i -= 1;
+                let j = (self.next_rand() % (i as u64 + 1)) as usize;
+                self.act.swap(i, j);
+            }
+        }
+
+        let act = std::mem::take(&mut self.act);
+        let mut changed: Vec<SignalId> = Vec::new();
+        if noise {
+            // Java: shuffle, then each node reads and writes immediately.
+            for &id in &act {
+                let Some(mut node) = self.nodes[id].take() else {
+                    continue;
+                };
+                let r = node.read(&self.signals).and_then(|_| {
+                    let mut ctx = WriteCtx {
+                        step,
+                        changed: Vec::new(),
+                    };
+                    let w = node.write(&mut self.signals, &mut ctx);
+                    changed.extend(ctx.changed);
+                    w
+                });
+                self.nodes[id] = Some(node);
+                if let Err(e) = r {
+                    self.error_occurred(e);
+                    return;
+                }
+            }
+        } else {
+            // read phase: all nodes snapshot their inputs before any output is written
+            for &id in &act {
+                let Some(mut node) = self.nodes[id].take() else {
+                    continue;
+                };
+                let r = node.read(&self.signals);
+                self.nodes[id] = Some(node);
+                if let Err(e) = r {
+                    self.error_occurred(e);
+                    return;
+                }
+            }
+            // write phase
+            for &id in &act {
+                let Some(mut node) = self.nodes[id].take() else {
+                    continue;
+                };
+                let mut ctx = WriteCtx {
+                    step,
+                    changed: Vec::new(),
+                };
+                let r = node.write(&mut self.signals, &mut ctx);
+                self.nodes[id] = Some(node);
+                changed.extend(ctx.changed);
+                if let Err(e) = r {
+                    self.error_occurred(e);
+                    return;
+                }
+            }
+        }
+        self.act = act;
+
+        self.notify_changed(changed, step);
+
+        if self.next.is_empty() {
+            self.bus_version += 1;
+            if let Err(e) = self.check_burn() {
+                self.error_occurred(e);
+            }
+        }
+    }
+
+    fn next_rand(&mut self) -> u64 {
+        // xorshift64*
+        let mut x = self.rng_state;
+        if let Some(seed) = self.noise_seed {
+            x = seed;
+        }
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng_state = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}
+
+/// Helper for nodes: test whether a signal is driven low/0.
+pub fn bit_is_one(v: u64, i: u32) -> bool {
+    (v >> i) & 1 != 0
+}
+
+/// Builds the error message of `NodeException` for a width mismatch.
+pub fn wrong_bits_message(input_bits: u32, expected: u32) -> CoreError {
+    CoreError::new(format!(
+        "The number of bits does not match: found {input_bits}, expected {expected}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NotNode {
+        input: SignalId,
+        output: SignalId,
+        cached: u64,
+    }
+    impl Node for NotNode {
+        fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+            self.cached = signals[self.input].get_value();
+            Ok(())
+        }
+        fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+            ctx.set(signals, self.output, !self.cached)
+        }
+    }
+
+    #[test]
+    fn propagates_and_stabilizes() {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 1);
+        let b = m.new_signal("b", 1);
+        let out = m.new_signal("out", 1);
+        let input = a;
+        let output = b;
+        let cached = 0;
+        m.add_node(
+            &[input],
+            Box::new(NotNode {
+                input,
+                output,
+                cached,
+            }),
+        );
+        let input = b;
+        let output = out;
+        m.add_node(
+            &[input],
+            Box::new(NotNode {
+                input,
+                output,
+                cached,
+            }),
+        );
+        m.add_input(a, "a", None);
+        m.signals[a].apply(1, 0).unwrap();
+        m.init();
+        assert_eq!(m.signals[out].get_value(), 1);
+        assert_eq!(m.step_counter, 1);
+    }
+
+    #[test]
+    fn oscillation_is_detected() {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 1);
+        let cached = 0;
+        m.add_node(
+            &[a],
+            Box::new(NotNode {
+                input: a,
+                output: a,
+                cached,
+            }),
+        );
+        m.signals[a].apply(1, 0).unwrap();
+        m.oscillation_detection_counter = 50;
+        m.init_noise(false);
+        assert!(m.error().is_some());
+        assert_eq!(m.error().unwrap().message, "Logic seems to oscillate.");
+    }
+
+    #[test]
+    fn bus_resolves_pull_and_reports_conflict() {
+        let mut m = Model::new();
+        let d1 = m.new_signal("d1", 1);
+        let d2 = m.new_signal("d2", 1);
+        let pu = m.new_signal("pu", 1);
+        m.signals[pu].pull = Pull::PullUp;
+        m.signals[pu].apply(0, u64::MAX).unwrap();
+        m.signals[d1].apply(1, 0).unwrap();
+        m.signals[d2].apply(0, u64::MAX).unwrap();
+        let out = m.add_bus(vec![d1, d2, pu], "net").unwrap();
+        assert_eq!(m.signals[out].get_value(), 1);
+        // both drivers drive low while pulldown...
+        let d3 = m.new_signal("d3", 1);
+        let d4 = m.new_signal("d4", 1);
+        m.signals[d3].apply(1, 0).unwrap();
+        m.signals[d4].apply(0, 0).unwrap();
+        m.add_bus(vec![d3, d4], "net2").unwrap();
+        // burn check happens on init/doStep
+        m.init_noise(false);
+        assert!(m.error().is_some());
+        assert!(m.error().unwrap().message.contains("short circuit"));
+    }
+}

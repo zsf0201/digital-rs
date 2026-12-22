@@ -2946,6 +2946,16 @@ fn parse_symbols_text(text: &str) -> Option<Vec<Symbol>> {
 // ---------------------------------------------------------------------------
 
 fn main() {
+    // Headless CLI path: never initialise GPUI / window / GPU (CLI-06).
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cli_args.first().map(|s| s == "CLI").is_some() {
+        let (code, text) = digital_cli::run_cli(&cli_args[1..]);
+        print!("{text}");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        std::process::exit(code);
+    }
+
     application().run(|cx: &mut App| {
         text_input::bind_text_input_keys(cx);
 
