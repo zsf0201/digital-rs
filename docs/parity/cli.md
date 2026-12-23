@@ -238,7 +238,7 @@ digital-rs CLI run -dig <file.dig>
 - `digital-rs CLI test -circ <file> [-tests <file>] [-allowMissingInputs] [-verbose]` 已实现（`crates/digital-cli`）；参数引擎复刻 `Muxer/BasicCommand` 的开关 toggle、位置参数覆盖、帮助 `(def: <current value>)`、退出码 100/101/104/105/200/N。
 - 验证：v0.31 `examples` 98 个带测试文件中 **38 个 `passed`（exit 0）**（切片 2 增加 `.dig` 子电路扁平化），其余 60 个为未实现元件/Generic/未随包 lib（详见 `docs/parity/tools/m1_cli_progress.json` 与 `scripts/check_cli_examples.py`，可加 `--lib <bundle-lib>` 指定参考 `lib/`）；`HalfAdder` 错误期望对拍与 jar 输出逐行一致（含 `E: 0 / F: 1` 与退出码 1）。
 - 元素库根：当前电路父目录为主库，另合并环境变量 `DIGITAL_RS_LIB`（路径列表）与可执行文件旁 `lib/`（对应原版 jar 旁内置 `lib/`）。
-- `svg`/`stats`/`run` 目前仅实现参数解析与帮助文本，执行返回 200 并提示未实现。
+- `svg`/`stats`/`run` 已实现（2026-12-23，`a1da6f5`），详见 §13。
 - 语言：CLI 文案当前固定英文（按 `lang_en.xml`），`--lang`/`DIGITAL_LANG` 与 7 语言表待接。
 
 ## 9. 切片 3 进度（2026-12-22）
@@ -264,3 +264,24 @@ digital-rs CLI run -dig <file.dig>
 - 为此补齐了 14 个缺失元件、`switchActsAsInput`、`In` high-Z 双向 `_out`、HGS `loadHex`/`loadFile`、ROM `FileLocator` 同名回退，以及 `Model::clear_init_error_notification`（复刻 Java `TestExecutor` 在 `init()` 后才挂 `ERROR_OCCURRED` 监听的时序，见 §5 退出码规则与 `TestResult.isErrorOccurred`）。
 - v0.31 `examples` 回归 **98/98**。快照：`docs/parity/tools/m1_dig_test_progress.json`（看 `exit_code_matches`，不要只看 `passed`）。
 - 下一步：CLI `svg`/`stats`/`run` 子命令真实实现与对拍。
+
+## 13. CLI 子命令 `svg`/`stats`/`run` 实现与对拍（2026-12-23，`a1da6f5`）
+
+- 代码：`crates/digital-cli/src/svg.rs`（SVG 导出管线：文本解析与 SVG/LaTeX 格式化、AWT 字体度量表 `svg_metrics.rs`、minmax、线合并、DIN/IEEE 门、IO/Const/Ground/VDD/Pull/Testcase/Text/Probe/Splitter/BusSplitter/Switch/Decoder/Mux/子电路 Generic 与 CUSTOM 形状）、`lib.rs` 的 `run_svg_command`/`run_stats_command`/`run_run_command`；`digital-core::StatsEntry`、`digital-components` 的 `element_stats`/`pull`/开关网统计与 `preload_program_memory`。
+- 对拍脚本：`scripts/check_cli_commands.py`（Java v0.31 vs Rust；快照 `docs/parity/tools/m1_cli_commands_progress.json`）。SVG 比较归一化：去掉 `<!-- created:` 行，并把 `<g stroke-linecap="square">` 后至首个 `<g>` 的合并线路径排序（Java `HashMap<Style,…>` identity 顺序不稳定）；其余行逐行比较。
+- `svg`：
+  - v0.31 `combinatorial/*.dig` 34 个默认模式 **33/34** 精确一致；唯一差异 `MultiplyTest.dig` 因未实现 `Seven-Seg-Hex` 图元（`viewBox` 与图元不同）。
+  - 11 个开关（`-ieee`、`-LaTeX`、`-pinsInMathMode`、`-hideTest`、`-noShapeFilling`、`-smallIO`、`-noPinMarker`、`-thinnerLines`、`-highContrast`、`-monochrome`）× 3 个电路（`FullAdder`/`Adder8bit`/`CompRC`）**30/30** 一致（`-LaTeX` 与 `-pinsInMathMode` 已按 v0.31 `LaTeXFormatter`/`TextFormatLaTeX` 实现）。
+  - 默认输出文件名 `<dig>.svg` 一致；写文件失败 exit 200 且错误文案归一化一致（Java 失败时会删除目标目录，脚本为两侧分别建目录）。
+  - 全语料 `*/*.dig` 探测 123 个中 52 个精确一致；其余主要为未实现图元：`Seven-Seg`/`Seven-Seg-Hex`、`LightBulb`、74xx 的 `DIL`/`LAYOUT` 芯片形状、`Counter`/`CounterPreset` 等（列为 M2/M3 形状补齐项，非 CLI 参数/退出码问题）。
+- `stats`：
+  - v0.31 `examples` 189 个 `.dig`：**169 精确一致**、19 个因未实现元件 Rust 返回 200（Java 成功）、1 个两边均非 0 且退出码一致、**0 个输出差异**；表头按中/英文归一化，行排序与计数逐行一致。
+  - `-csv` 在 `FullAdder`/`CompRC` 上文件内容 **2/2** 一致（换行/表头归一化）。
+  - 语义要点：`pullUp`/`pullDown` 仅当网存在真实 Java Node 驱动时计数；开关网仅含 NFET/PFET/FGNFET/FGPFET/TransGate/Relay/RelayDT 等节点时计数；`element_stats` 映射到 Java 节点类名与 Countable 元数据。
+- `run`：
+  - 夹具 6/6 一致：无时钟、时钟未 `runRealTime`、两个高频时钟（freq > 500 kHz）→ exit 200 且错误首两行（中/英归一化）一致；缺失文件 → exit 200；单高频时钟与实时时钟进程均持续运行且 stdout 为空。
+  - `preloadProgram` 通过 `preload_program_memory` 在 `init()` 前解析电路根属性 `preloadProgramFile`/`bigEndianSetting` 写入 `isProgramMemory` 标记的 ROM；尚未建立独立对拍夹具（0 个程序存储器报 `No program memory found! The program memory needs to be flagged as such.`，多个暂报错）。
+- 复跑命令：
+  ```text
+  python scripts/check_cli_commands.py --exe E:/digital-rs-target/debug/digital-rs.exe --jar D:/digital-ref/Digital-v0.31/Digital/Digital.jar --examples D:/digital-ref/Digital-v0.31/Digital/examples --lib D:/digital-ref/Digital-v0.31/Digital/lib --out docs/parity/tools/m1_cli_commands_progress.json
+  ```

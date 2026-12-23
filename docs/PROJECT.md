@@ -320,6 +320,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-23 | **M1 切片 4b：Generic 电路解析 + HGS 解释器（98/98 全过）**：新增 `digital-hgs` crate（词法/AST/语法/求值/内建/宿主对象与函数/语句缓存）；`digital-components` 新增 `generic.rs`（ResolveGenerics：GenericInitCode/父电路 args/Testcase args、GenericCode 阶段、`addWire`/`addComponent`/`setCircuit`、`global` 写锁、`args` 回退链、`export`、导线合并与 T 型端点切分）与 `keys.rs`（AllowSetAttributes 键元数据）；`builder.rs` 顶层/子电路接入 GenericResolver；`digital-cli` 传 Testcase generic；新增 64 个测试（hgs 58、generic 4、keys 3 等） | `crates/digital-hgs/`、`crates/digital-components/src/{generic,keys,builder,lib}.rs`、`crates/digital-cli/src/lib.rs`、`Cargo.toml`、`docs/parity/tools/m1_cli_progress.json` | `e0743d7` | `CLI test` v0.31 examples **98/98**（带 `--lib` 全过；`ProcessorTest`/`ProcessorHDLTest`/9 个 Generic 文件全通过）；`cargo test --workspace` **111** 全过；`fmt`/`clippy -D warnings`/`check_docs.py`/`gen_tokens.py --check` 通过 |
 | 2026-12-23 | **M1 切片 5：第二批元件 + master `dig/test` 基线对齐**：新增 `Relay`/`RelayDT`、`Monoflop`、`PRNG`、`PinControl`、`JK_FF_AS`、`CounterPreset`、`LookUpTable`、`RAMAsync`、`BlockRAMDualPort`、`RAMDualAccess`、`RegisterFile`、`BitSelector`、`PriorityEncoder`、`Probe`、`NotConnected`；`Switch` 支持 `switchActsAsInput`；`In` 支持 `isHighZ` 双向与 `_out` 列；HGS 支持 `loadHex`/`loadFile`；`keys.rs` 支持 `inverterConfig`/`Data`；ROM 文件 `FileLocator` 同名回退；`Model::clear_init_error_notification` 对齐 Java init 后挂 `ERROR_OCCURRED` 监听；`check_cli_examples.py` 增加退出码一致性统计；新增 14 个自包含集成测试 | `crates/digital-components/src/{builder,elements,generic,keys,pins,switch_net}.rs`、`crates/digital-components/tests/dig_test_components.rs`、`crates/digital-core/src/{model,testing_executor}.rs`、`crates/digital-hgs/src/eval.rs`、`scripts/check_cli_examples.py`、`docs/parity/tools/{m1_cli_progress,m1_dig_test_progress}.json` | `6fe1b2d` | `CLI test`：v0.31 `examples` **98/98**（退出码一致 98/98）；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败精确复现），36 个无测试文件全部退出码 1（`no test cases given`）；`cargo test --workspace` **126** 全过；fmt/clippy `-D warnings`/check_docs/gen_tokens 全过 |
 | 2026-12-23 | **完整接管提示词与进度评估**：按 24 周里程碑加权评估整体进度约 23%（正式验收 0/146，无头仿真+测试后端两套基线已对齐，GUI 编辑器主链路是最大缺口）；产出可整段复制给新编辑器的详细交接提示词，含真实状态、过时文档口径警告、精确对拍命令、第一轮 CLI `svg`/`stats`/`run` 与第二轮 M1 GUI 主链路的执行决策、实现陷阱、完成定义与开放问题 | `docs/HANDOFF_PROMPT.md`、`docs/PROJECT.md` | `471e571` | `python scripts/check_docs.py` 通过（无代码改动，沿用 `6fe1b2d`/`a0a8309` 验证基线） |
+| 2026-12-23 | **CLI 子命令 `svg`/`stats`/`run` 真实实现与 Java v0.31 对拍**：`digital-cli` 新增 `svg.rs`（DIN/IEEE 门、子电路 Generic/CUSTOM 形状、文本标记 `~{}_^`、AWT 字体度量表、线合并与 SVG 序列化、全部 11 个开关含 `-LaTeX`/`-pinsInMathMode`）、`stats`（`Model.stats_entries` + `Countable` 元数据聚合与 CSV）、`run`（时钟校验/实时循环/preloadProgram）；`digital-core` 增加 `StatsEntry`，`digital-components` 记录元件/上下拉/开关网统计并新增 `preload_program_memory`；新增 `scripts/check_cli_commands.py` 与快照 | `crates/digital-cli/src/{svg.rs,svg_metrics.rs,lib.rs}`、`crates/digital-core/src/model.rs`、`crates/digital-components/src/{elements,builder,lib}.rs`、`scripts/check_cli_commands.py`、`docs/parity/tools/m1_cli_commands_progress.json` | `a1da6f5` | `svg` combinatorial 33/34 精确一致（仅 `MultiplyTest.dig` 因未实现 Seven-Seg-Hex 图元）；10 个开关 × 3 个电路 30/30；默认输出名与写文件错误文案一致。`stats` 189 个示例：169 精确一致、19 未支持元件、1 个 Java/Rust 同错误、0 差异；`-csv` 2/2。`run` 6/6（无时钟/未实时/双高频/缺文件错误 + 单高频/实时超时行为）。`cargo test --workspace` 126 全过；fmt/clippy/check_docs/gen_tokens 全过；examples 98/98、dig/test 退出码 180/180 无回归 |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -367,6 +368,12 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - `scripts/check_cli_examples.py` 新增字段：`expected_failed`、`exit_code_matches`、`exit_code_mismatches`，`failures[]` 增加 `expected_exit`；原字段 `total/passed/failed/passed_files/failure_reasons` 保持不变。看第二套基线时请读「exit-code parity」，不要把 4 个预期失败当成未修复缺陷。
   - 关键实现与坑（详见 §10.2）：Java `TestExecutor` 在 `model.init()` **之后**才挂 `ERROR_OCCURRED` 监听和 CLI `ErrorDetector`，故 init 期 burn 只关闭模型、随后各行照常比对（`failed (N%)`、退出码 = 失败用例数）；init 后的步进 burn 才报 `failed due to an error` 并被 `ErrorDetector.check()` 二次计错（exit 2）。
 
+- **CLI 子命令验证（2026-12-23，`a1da6f5`）**：
+  - `svg`：v0.31 `combinatorial` 34 个示例默认模式 **33/34** 与 Java 归一化后逐行一致（差异仅 `MultiplyTest.dig`，因未实现 `Seven-Seg-Hex` 图元）；10 个开关（`-ieee`/`-LaTeX`/`-pinsInMathMode`/`-hideTest`/`-noShapeFilling`/`-smallIO`/`-noPinMarker`/`-thinnerLines`/`-highContrast`/`-monochrome`）× `FullAdder`/`Adder8bit`/`CompRC` = **30/30** 一致；省略 `-svg` 生成 `<dig>.svg` 一致；输出为已存在目录时退出码 200 与错误文案一致（注意 Java 失败时会删除该目录）。全语料 `*/*.dig` 探测中 52/123 精确一致，其余主要为未实现的 Seven-Seg/LightBulb/DIL/LAYOUT/Counter 等图元（见 `cli.md` §13）。
+  - `stats`：v0.31 `examples` 189 个 `.dig`：**169 精确一致**、19 个因未实现元件 Rust 返回 200（Java 成功）、1 个两边均非 0 且退出码一致、**0 个输出差异**；`-csv` 两个代表电路 2/2 一致。
+  - `run`：临时夹具 6/6 一致：无时钟/时钟未 `runRealTime`/两个高频时钟（>500 kHz）→ exit 200 且错误首两行归一化一致；缺失文件 → exit 200；单高频与实时时钟进程均保持运行、stdout 为空。`preloadProgram` 走 `preload_program_memory`（ROM 文件解析/`isProgramMemory` 标记），尚未建立独立对拍夹具。
+  - 关键实现/坑（详见 §10.2）：Java `GraphicLineCollector` 用 `HashMap<Style,...>`（Style 无 `equals/hashCode`，按 identity hash 迭代），不同 JVM 运行合并线路径顺序不稳定，对拍脚本将首段合并线路径排序归一化；SVG 字体宽度取自 JDK 27 AWT Dialog 字体度量（`svg_metrics.rs`）；`-LaTeX` 使用 v0.31 `LaTeXFormatter`/`TextFormatLaTeX` 语义（含 `\&`、`\geq\!\!{}`、字号包裹 `{\footnotesize …}` 与 `-pinsInMathMode`）；`-thinnerLines` 用 double 宽度（`6.0*0.7` 输出 `4.199999999999999`）；子电路 CUSTOM 形状解析 `customShape.drawables`/pins/label，Generic 形状使用 `subcircuit_ports` 端口与子电路 `Width`/`backgroundColor`；Decoder/Demultiplexer 使用 DemuxerShape 梯形、Multiplexer 使用 MuxerShape，Switch 区分 `Closed` 大小写，Splitter/BusSplitter 读 `splitterSpreading`；`stats` 的 pull 电阻仅在该网存在真实 Java Node 驱动时计数、开关网仅含 NFET/PFET/FG/TG/Relay 等节点时计数；`run` 在 `model.init()` 后若模型已关闭（如 init 期 burn）直接正常退出 0。
+
 **尚未验证（接手者注意）**：
 
 - SUP-01…18 的验收指标目前都是**目标值**，尚未实测（M4 同机实测后回填 `design/surpass.md` §3 与 §4；任何未达标项须记录实测值、差距原因与后续计划）。
@@ -375,14 +382,14 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - `.github/workflows/ci.yml` 从未在 GitHub 上运行（origin 已配置但 Actions 首跑未核验；Q10）；NSIS 安装包未做。macOS/Linux 打包/签名/公证已按用户 2026-12-22 决定**暂缓**（PLAT-02/03，不属于当前验收范围）。
 - release 构建下 `windows_subsystem = "windows"` 不弹控制台未实测。
 - master `src/main/dig` 的 198 个非 lib 示例未用 jar 跑基线（含 master 新增 10 个示例；其中 `test/CounterWithTest.dig` 有 `Failing` 标签）。
-- `docu/*.pdf` 随包分发的许可证核对（Q8）；`-LaTeX`/`-highContrast` 等 SVG 选项与 jar 的差异摘要未做。
-- 中文/英文之外语言的 CLI 文案未实跑（仅按 `lang_*.xml` 核对）。
+- `docu/*.pdf` 随包分发的许可证核对（Q8）；SVG 图元覆盖仍有长尾：`Seven-Seg`/`Seven-Seg-Hex`、`LightBulb`、74xx 的 `DIL`/`LAYOUT` 芯片形状、`Counter`/`CounterPreset` 等尚未实现（`svg` 全语料 123 个中 52 个精确一致；combinatorial 33/34）。
+- 中文/英文之外语言的 CLI 文案未实跑（仅按 `lang_*.xml` 核对）；CLI 当前文案仍固定英文。
 
 ### 9.3 当前待办（下一步）
 
 1. **两套测试基线均已完成对齐**：v0.31 `examples` `CLI test` **98/98** 通过；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 一致**（176 通过 + 4 预期失败），36 个无测试文件退出码均为 1（`6fe1b2d`）。
-2. **下一步：CLI 其余三个子命令 `svg` / `stats` / `run`**（目前仅解析参数、返回 200）：按 `docs/parity/cli.md` 与 `docs/design/surpass.md` 实现真实行为并建立与 Java 的 `(argv, exit, stdout/产物)` 对拍；同时补齐 4 个子命令的黄金 CLI 集成测试（`cli.md` §8）。
-3. GUI（四主题落地 + 编辑器主链路）：`crates/app` 仍是 GPUI spike；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
+2. **CLI 四个子命令已落地（`a1da6f5`）**：`test` 98/98 与 `dig/test` 退出码 180/180；`svg`/`stats`/`run` 已实现并有 `scripts/check_cli_commands.py` 快照（`svg` combinatorial 33/34、开关 30/30；`stats` 169/189 精确、19 未支持元件；`run` 6/6）。剩余为 SVG 形状覆盖长尾（Seven-Seg/Seven-Seg-Hex、DIL/LAYOUT 芯片、Counter 等）与 Rust 侧黄金 CLI 集成测试，随 M2/M3 补。
+3. **下一步：M1 GUI 主链路（第二轮）**：`crates/app` 仍是 GPUI spike，需接入 `digital-core`/`digital-formats`/`digital-components`、四主题、`.dig` 打开/保存、画布渲染/缩放/平移/网格/IEEE↔DIN、选择/放置/连线/撤销/剪贴板、`Ctrl+K` 命令面板、`Ctrl+,` 设置、快捷键与统一命令栈、中文优先与语言切换；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
 4. CI：推送后确认 GitHub Actions `.github/workflows/ci.yml` 运行结果。
 5. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 
@@ -500,12 +507,21 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - `Model.modify`/输入驱动：设置信号后观察者节点按 `Node.version != stepCounter` 去重加入下轮更新队列；外部驱动输入后需 `doStep()` 才会传播并稳定。
   - `SignExtend(bits=0, v)` 按源码实际为：`mask=0`、`signBit = 1L << -1 = 1<<63`，故 `v<0` 时返回 `-1`、否则 `0`（与 `test-corpus.md` §4.5 的"返回 0"描述不一致，以源码为准）。
 
+- **CLI `svg`/`stats`/`run` 实跑确认的细节（2026-12-23，`a1da6f5`）**：
+  - `GraphicLineCollector` 的合并线分组存于 `HashMap<Style, PolygonSet>`，v0.31 `Style` 未覆写 `equals/hashCode`（按对象 identity 哈希迭代），同一 SVG 两次 Java 运行合并线顺序可能不同；对拍必须把 `<g stroke-linecap="square">` 后到首个 `<g>` 之前的线路径排序归一化，不能要求逐字节同序。
+  - SVG 文本宽度依赖 AWT Dialog 字体度量（24/17.14/20/14.29/18/12.86/12/8.57/12.24 px × plain/italic ASCII 95 字符），已生成 `svg_metrics.rs`；`Index` 上下标宽度按基字号计算（不是 /1.4）；路径坐标为整数、圆/文本坐标为 Java float 格式（整数补 `.0`），`rotate(-90,x.0,y.0)` 用 float。
+  - 文本标记解析 `$` 数学/斜体、`_` 下标、`^` 上标、`~` 上划线、`\` 命令；`-LaTeX` 按 v0.31 `LaTeXFormatter`/`TextFormatLaTeX`：非数学 `&` → `\&`、数学 `&` → `\ &\ `、`≥` → `\geq\!\!{}`、下标/上标顺序先 `^` 后 `_`、字号不等于 24 时包 `{\footnotesize …}`（字号名按 `(raw*24)/63` 取最接近）；`-pinsInMathMode` 把 `SHAPE_PIN` 强制斜体、`INOUT` 在未开启时取消斜体。
+  - 子电路默认 Generic 形状端口取自 `pins::subcircuit_ports`（不是 `element_pins`），框宽取子电路 `Width`、背景取 `backgroundColor`（默认 `(255,255,180,200)`）；`shapeType=CUSTOM` 解析 `customShape.drawables` 的 poly/line/circle/text 与 pins/label；Decoder/Demultiplexer 画 DemuxerShape 梯形+右侧 `0`，Multiplexer 画 MuxerShape 梯形+左侧 `0`；Switch 的闭合键是 `Closed`（大写 C），打开时斜线 `(0,40i)→(36,40i-10)`、虚线 `(20,-y3+(poles-1)*40)→(20,-y3-20)`、细线 `(10,-y3-20)→(30,-y3-20)`；Splitter/BusSplitter 的展开键是 `splitterSpreading`（默认 1）。
+  - `stats` 复刻 Java `Statistics`：按 `(类名, inputs, bits, addrBits)` 排序，CSV 列 `Component,Inputs,Bits,Addr. Bits,Number`；`pullUp`/`pullDown` 行仅当对应网有真实 Java Node 驱动时才计数（`has_node_driver`），开关网仅当含 NFET/PFET/FGNFET/FGPFET/TransGate/Relay/RelayDT 等节点时计数；`element_stats` 映射元素到 Java 节点类名与 Countable 元数据（Multiplexer `inputs=1<<sel`、Decoder `bits=1`、GraphicCard `ceil(log2(w*h*2))` 等）。
+  - `run`：无时钟或时钟未 `runRealTime` → `No running clock found in circuit!`；`500000/freq < 1`（freq > 500 kHz）的时钟多于 1 个 → `Only one clock component with high frequency is allowed.`；`model.init()` 后模型已关闭（如 init 期 burn）则无 STARTED、正常退出 0；否则按实时时钟 toggle 并 `do_step()` 直到模型关闭。`preloadProgram` 在 init 前按电路根属性 `preloadProgramFile`/`bigEndianSetting` 解析 hex 写入程序存储器（0 个报 `No program memory found! The program memory needs to be flagged as such.`，多个暂报错未实现 MultiValueArray）。
+  - SVG 写文件失败时 Java 会**删除目标路径**（若传已存在目录则目录消失），Rust 仅报 `Error writing file {path}.` 不删除；对拍写错误需为两侧分别创建输出目录。
+
 ### 10.3 尚未实现的承诺（防止误以为已完成）
 
-- 146 个产品功能尚无一项完成验收（0/146）；M1 切片 1 只覆盖其中底层部分（`digital-core` 值模型/内核、`digital-formats` 无损读取、`digital-components` 基础门与 IO、`digital-cli` 的 `test`），现有 `crates/app` 其余部分仍是 spike（含 `text_input.rs`），不是 M1 架构。
+- 146 个产品功能尚无一项完成验收（0/146）；M1 切片 1–5 + CLI 子命令只覆盖底层与无头部分（`digital-core` 值模型/内核、`digital-formats` 无损读取、`digital-components` 元件/Generic/HGS、`digital-cli` 的 `test`/`svg`/`stats`/`run`），现有 `crates/app` 其余部分仍是 spike（含 `text_input.rs`），不是 M1 架构；SVG 形状覆盖仍有长尾（Seven-Seg、DIL/LAYOUT 等）。
 - `docs/design/mockups/index.html` 中数据（`count4.dig`、`traffic_fsm.dig`、`count4_tb.dig`）是设计示例，M1 起替换为真实 `.dig`/仿真结果。
 - 视觉稿未覆盖：HDL 编辑器、设置对话框、插件管理器、导入向导的详细稿（进入对应里程碑前按 design brief 补）。
-- `scripts/compare_cli.py`、Rust 侧黄金测试、NSIS/打包脚本、`digital-*` crate 均未创建。
+- 对拍脚本 `scripts/check_cli_examples.py`、`scripts/check_cli_commands.py` 已创建；`scripts/compare_cli.py`、Rust 侧黄金 CLI 集成测试、NSIS/打包脚本仍未创建。
 
 ## 11. 开放问题（待用户确认）
 
@@ -588,8 +604,8 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
 - **Git 提交信息必须使用中文描述**（保留 `feat(...):` / `docs(...):` 等约定式前缀，摘要与正文用中文；用户 2026-12-23 要求）。
 
-当前基线（2026-12-23，代码提交 HEAD=6fe1b2d，其后为 docs 提交）：CLI test v0.31 examples **98/98**（退出码一致 98/98），master dig/test 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败，注意 dig/test 下脚本输出的 `passed 176/180` 不含预期失败，看 `exit-code parity`），36 个无测试文件退出码均为 1。`cargo test --workspace` **126** 通过，fmt/clippy/check_docs/gen_tokens --check 全过。对拍快照：`docs/parity/tools/m1_cli_progress.json` 与 `m1_dig_test_progress.json`（均需带 `--lib D:/digital-ref/Digital-v0.31/Digital/lib`）。
-**下一步（按优先级）**：① CLI `svg`/`stats`/`run` 子命令真实实现与 Java 对拍（规格见 `docs/parity/cli.md`，`run` 需实时时钟与退出条件）；② GUI 四主题与编辑器主链路（`crates/app` 仍是 GPUI spike）；③ `.fsm`/`.tres`/HDL/分析/波形等 M2+；④ 超越项 SUP-01…18 的实现与实测回填。
+当前基线（2026-12-23，代码提交 HEAD=a1da6f5，其后为 docs 提交）：CLI test v0.31 examples **98/98**（退出码一致 98/98），master dig/test 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败，注意 dig/test 下脚本输出的 `passed 176/180` 不含预期失败，看 `exit-code parity`），36 个无测试文件退出码均为 1。`cargo test --workspace` **126** 通过，fmt/clippy/check_docs/gen_tokens --check 全过。CLI 子命令对拍：`svg` combinatorial 33/34、开关 30/30；`stats` 169/189 精确（19 未支持元件、0 差异）；`run` 6/6。对拍快照：`docs/parity/tools/m1_cli_progress.json`、`m1_dig_test_progress.json`、`m1_cli_commands_progress.json`（前两者需带 `--lib D:/digital-ref/Digital-v0.31/Digital/lib`）；复跑：`python scripts/check_cli_commands.py --exe E:/digital-rs-target/debug/digital-rs.exe --jar D:/digital-ref/Digital-v0.31/Digital/Digital.jar --examples D:/digital-ref/Digital-v0.31/Digital/examples --lib D:/digital-ref/Digital-v0.31/Digital/lib --out docs/parity/tools/m1_cli_commands_progress.json`。
+**下一步（按优先级）**：① M1 GUI 主链路（第二轮）：`crates/app` 接入 core/formats/components、四主题、`.dig` 打开/保存、画布渲染/缩放/平移/网格/IEEE↔DIN、选择/放置/连线/撤销/剪贴板、`Ctrl+K` 命令面板、`Ctrl+,` 设置、快捷键与统一命令栈、中文优先/语言切换；② SVG 形状覆盖长尾（Seven-Seg/Seven-Seg-Hex、DIL/LAYOUT 芯片、Counter 等）与 Rust 黄金 CLI 集成测试；③ `.fsm`/`.tres`/HDL/分析/波形等 M2+；④ 超越项 SUP-01…18 的实现与实测回填。
 **关键约束与陷阱**：Git 提交信息用中文（保留 `feat(m1):` 等前缀）；HGS `Host` 公共 API 冻结，宿主函数 id 用 `< 0x4000_0000`（`generic.rs` 已占宿主函数 id 0/1/2 = `addWire`/`addComponent`/`setCircuit`；HGS 内建 `loadHex`/`loadFile` 桥接占用 id 3/4；今后新增宿主函数请从 id 10 起分配避免混淆）；HGS `loadHex` 返回逗号分隔 hex 字符串供 `Data` 使用；`Model::clear_init_error_notification` 必须在 `run_test` 的 `model.init()` 后调用以对齐 Java 监听注册时机；ROM 文件路径走 `resolve_rom_file`（支持外部绝对路径回退到电路目录同名文件）。改开关元件/元件包时同步 `pins.rs`（几何/`is_switch_element`）与 `elements.rs`/`builder.rs`。
 
 完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、v0.31 examples 98 文件 sweep、dig/test sweep 及退出码核对）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/进度 json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。```
@@ -610,7 +626,7 @@ C:\digital-rs
 │  ├─ digital-formats/       无损 XML DOM、`.dig` 视图（含 XStream reference 解析）、库扫描（6 tests + corpus_roundtrip）
 │  ├─ digital-hgs/           HGS 脚本解释器（Generic 电路用；lexer/ast/parser/ops/eval，不依赖其他 crate）
 │  ├─ digital-components/    DIN 引脚几何、子电路形状/扁平化、Generic 解析（generic.rs）、Key 元数据（keys.rs）、网表/总线构建、元件行为
-│  └─ digital-cli/           Muxer/BasicCommand 参数引擎 + `CLI test`（含 Testcase generic 解析入口）
+│  └─ digital-cli/           Muxer/BasicCommand 参数引擎 + `CLI test`/`svg`/`stats`/`run`（含 Testcase generic 解析入口、SVG 导出与 AWT 字体度量表）
 ├─ docs/
 │  ├─ PROJECT.md             ★ 本文档（交接/进度总账）
 │  ├─ design/

@@ -48,26 +48,24 @@
 - `cargo test --workspace` **126 全过**；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`python scripts/check_docs.py`、`python scripts/gen_tokens.py --check`、`cargo build -p digital-rs` 全过。
 - 工作树仅有原有未跟踪 `.security/scan-config.json`，不要动它。
 
-**整体进度判断（2026-12-23）**：按 24 周计划加权约 **23%**（M0 100%、M1 ~55%、M2 ~18%、M3 ~4%、M4 0%）；按正式验收口径 **146 ID 中 0 个已验收**。核心结论：无头仿真与测试后端已接近成型，但作为可交付桌面软件只完成约四分之一，**最大缺口是 GUI 编辑器主链路与四主题落地（M1 的真正长板）**。
+**整体进度判断（2026-12-23）**：按 24 周计划加权约 **25%**（M0 100%、M1 ~60%、M2 ~18%、M3 ~4%、M4 0%）；按正式验收口径 **146 ID 中 0 个已验收**。CLI `svg`/`stats`/`run` 已在 `a1da6f5` 实现并对拍，无头仿真与测试后端已接近成型；**当前最大缺口与下一步唯一主战场是 GUI 编辑器主链路与四主题落地（M1 的真正长板）**。
 
 ## 4. 接下来该怎么做（明确决策，不要另起炉灶）
 
 **战略判断：停止继续零散补元件。** 再补元件不会缩短交付距离，因为两套 CLI 测试基线已对齐；真正阻塞交付的是「用户打不开、画不了、看不见」的 GUI。执行顺序：
 
-### 第一轮（先做，小步快跑）：补完 CLI `svg`/`stats`/`run`
-- 目标：把 `docs/parity/cli.md` 的 CLI-02/03/04 从“仅参数解析、执行报未实现”推到真实实现，与 Java v0.31 `CLI svg` / `CLI stats` / `CLI run` 对拍（argv、exit code、stdout/产物文件，含 `-highContrast`/`-monochrome` 等开关）。
-- 依据：改动集中在 `digital-cli` + 已有模型/元件，风险低、可立即用 Java oracle 穷举验证；同时会给后续 GUI 的导出和实时时钟复用打底。
-- 验收：新建 `scripts/check_cli_commands.py`（或扩展现有脚本）产出 JSON 快照；Java 实跑样本逐项一致；全套常规验证通过；两个 98/98 与 180/180 基线无回归。
-- 注意：`CLI run` 需要实时时钟与退出条件，先读 `docs/parity/cli.md` 与 Java `Start.java`/`Model` 的时钟步进逻辑，别凭猜实现。
+### 第一轮（已完成，`a1da6f5`）：补完 CLI `svg`/`stats`/`run`
+- 结果：`svg` combinatorial 33/34 精确（差 `MultiplyTest.dig` 的未实现 Seven-Seg-Hex 图元）、11 开关 × 3 电路 30/30；`stats` 189 示例 169 精确、19 未支持元件、0 差异、`-csv` 2/2；`run` 6/6；`scripts/check_cli_commands.py` 与 `docs/parity/tools/m1_cli_commands_progress.json` 已产出；examples 98/98、dig/test 180/180 无回归。详见 `PROJECT.md` §9.2、`cli.md` §13。
+- 遗留（随 M2/M3 补）：SVG 图元长尾（Seven-Seg/Seven-Seg-Hex、LightBulb、DIL/LAYOUT 芯片、Counter 等）与 Rust 侧黄金 CLI 集成测试；`run -preloadProgram` 独立对拍夹具。
 
-### 第二轮（主战场，集中全部主力）：M1 GUI 主链路收口
+### 第二轮（当前从这里开始，主战场，集中全部主力）：M1 GUI 主链路收口
 - 目标：让 `crates/app` 真正接入 `digital-core`/`digital-formats`/`digital-components`，而不是 spike。按 `docs/design/design-brief.md` §9 视图树和 `tokens.json` 落地四主题（令牌生成/切换/持久化/对比度）；完成 `.dig` 打开/保存（原子写，SUP-07 基础）、画布渲染/缩放/平移/网格/IEEE↔DIN、选择/放置/连线/撤销/剪贴板主链路、`Ctrl+K` 命令面板、`Ctrl+,` 设置、快捷键与鼠标手势（docs/parity/shortcuts.md）、统一命令栈（SUP-03）、中文优先与语言切换（SUP-13 门禁）。
 - 验收：真实 Windows 运行可打开并编辑样例 `.dig`、连线可仿真、可保存并被 Java 打开；截图/日志证明四主题切换不闪白；IME 组合期不触发单键快捷键；常规验证与两套基线无回归；M1 出口条件（parity-matrix.md §2）逐条核对。
 - 可并行分工（≤3–5 子代理）：A 主题令牌与 UI 基础组件（digital-ui/tokens）；B 画布几何/编辑命令栈（digital-scene + core 快照）；C 外壳菜单/对话框/命令面板/配置；主代理负责集成、对拍与文档。接口先冻结再并行，阶段性合并。
 
 ### 第三轮及以后：M2 → M3 → M4（按里程碑出口推进，不要跳着做）
-- M2：补齐剩余元件达 109 内置 + 126 库电路；`F8`/`F11` 测试全链路与编辑器/导出；波形/数据图；FSM-01…05；ANALYSE-01…07/10/11（真值表、Quine-McCluskey、卡诺图、表达式生成与电路生成）；PERIPH-01…04/07/08；`CLI stats`。
-- M3：HDL-01…09（VHDL/Verilog 导出 + testbench + 外部协同仿真）；GAL/ATF（ANALYSE-08/09）；FILE-08/11 SVG/PNG/ZIP 导出；PERIPH-05/06/09；WASM 插件 ABI 与管理器（DEVIATION-01）；其余 5 语言；`CLI svg/run` 完整化。
+- M2：补齐剩余元件达 109 内置 + 126 库电路；`F8`/`F11` 测试全链路与编辑器/导出；波形/数据图；FSM-01…05；ANALYSE-01…07/10/11（真值表、Quine-McCluskey、卡诺图、表达式生成与电路生成）；PERIPH-01…04/07/08；SVG 形状长尾（Seven-Seg/DIL/LAYOUT/Counter 等）与 Rust 黄金 CLI 测试。
+- M3：HDL-01…09（VHDL/Verilog 导出 + testbench + 外部协同仿真）；GAL/ATF（ANALYSE-08/09）；FILE-08/11 SVG/PNG/ZIP 导出；PERIPH-05/06/09；WASM 插件 ABI 与管理器（DEVIATION-01）；其余 5 语言；`CLI svg/run` 图元/预加载长尾完整化。
 - M4：全量对拍清零；真机微软拼音 IME、原生对话框、剪贴板、快捷键与撤销链验收；5000 元件/5000 导线 60 fps 与首窗 260 ms 实测；SUP-01…18 同机实测回填；Windows NSIS 安装包 + 便携 zip + GitHub Actions 仅 Windows 任务冒烟（release 无控制台）；D-01…D-04 先向用户确认再改默认行为。
 
 ## 5. 必须遵守的已踩实怪癖与实现陷阱（不要“修正”原版）
