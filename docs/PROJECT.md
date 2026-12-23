@@ -348,7 +348,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - SUP-01…18 的验收指标目前都是**目标值**，尚未实测（M4 同机实测后回填 `design/surpass.md` §3 与 §4；任何未达标项须记录实测值、差距原因与后续计划）。
 
 - GPUI spike 的**真实环境验收**全部未做：真实 Windows 微软拼音 IME 组合输入、原生打开/保存对话框点击、系统剪贴板往返、完整快捷键/撤销链、真实显示器上 5000/5000 元件 60 fps（M0 清单，M4 前必须补；M1 的 TextInput/画布也要真机试）。
-- `.github/workflows/ci.yml` 从未在 GitHub 上运行（无远程 URL；Q10）；NSIS 安装包未做。macOS/Linux 打包/签名/公证已按用户 2026-12-22 决定**暂缓**（PLAT-02/03，不属于当前验收范围）。
+- `.github/workflows/ci.yml` 从未在 GitHub 上运行（origin 已配置但 Actions 首跑未核验；Q10）；NSIS 安装包未做。macOS/Linux 打包/签名/公证已按用户 2026-12-22 决定**暂缓**（PLAT-02/03，不属于当前验收范围）。
 - release 构建下 `windows_subsystem = "windows"` 不弹控制台未实测。
 - master `src/main/dig` 的 198 个非 lib 示例未用 jar 跑基线（含 master 新增 10 个示例；其中 `test/CounterWithTest.dig` 有 `Failing` 标签）。
 - `docu/*.pdf` 随包分发的许可证核对（Q8）；`-LaTeX`/`-highContrast` 等 SVG 选项与 jar 的差异摘要未做。
@@ -357,12 +357,47 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 ### 9.3 当前待办（下一步）
 
 1. **M1 继续（按剩余 11 个失败文件的缺口推进；已完成 87/98）**：
-   - ① `processor/HDLExample.dig`、`processor/ProcessorTest.dig`：实现处理器剩余元件与测试初始化——`Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard`、`Register.valueIsProbe`、`init <name>=...` 写 Register 内部状态、`program(...)` 预载程序内存。
+   - ① `processor/HDLExample.dig`、`processor/ProcessorTest.dig`：实现处理器剩余元件与测试初始化——`Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard`、`Register.valueIsProbe`、`init <name>=...` 写 Register 内部状态、`program(...)` 预载程序内存。**已有一半 WIP 停在本地工作树（见 §9.4，当前不可编译），接手先从那里续。**
    - ② `processor/ProcessorHDLTest.dig` 与 9 个 `generic/*`：实现 Generic 电路 HGS 子集解析（`ResolveGenerics`、`GenericCode`、`GenericInitCode`、`Args`、`addWire`、`addComponent`、`setCircuit`、`export`、`for`、`if`、T 型导线切分；`TestIO.dig` 为 Generic 子电路）。
    - ③ 98/98 后转第二套基线 `dig/test`（216 文件/201 用例 + 4 个 `*Error` 预期失败），再进 GUI/主题/超越项；`svg`/`stats`/`run` 子命令与 `.fsm`/`.tres` 仍未动。
 2. **CI**：`origin` 已配置为 `github.com/zsf0201/digital-rs`；推后确认 GitHub Actions 首跑结果（`.github/workflows/ci.yml` 的 fmt/clippy/build/test 与本机一致）。
 3. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 4. 早期待定项仍需尽早向用户索要：应用名/包名确认（Q1/Q13）、是否确认 D-01…D-04。
+
+### 9.4 未完成工作树快照（2026-12-23 · 另一编辑器额度耗尽中断，接手必读）
+
+> **已提交部分干净**：`HEAD = origin/main = a954e77`，87/98 通过、47 测试全过。以下仅存在于本地工作树，**尚未提交、当前不可编译**；接手者先按本清单收尾，再跑验证、提交、推送。
+
+**工作树状态**
+- `M crates/digital-core/src/model.rs`（+218/-3）
+- `M crates/digital-components/src/elements.rs`（+94/-1）
+- `?? .security/scan-config.json`（内容仅 `{"scanTimeoutMinutes": 30}`，与功能无关，提交前确认是否忽略/保留）
+
+**WIP 已完成的代码（目标：解锁 `processor/HDLExample.dig`、`processor/ProcessorTest.dig` 的 `init`/`memory`/`program`/`valueIsProbe`/`Reset` 语义）**
+- `model.rs`：
+  - 新增 `SignalSetter`（`None`/`Drive`/`Node(NodeId)`）与 `SignalRegistration`（按注册顺序保存，Java `Model.getSignalSetter` 取首个同名信号）、`ResetRef { id, invert_out }`。
+  - `Signal::set_value_hz` 公开 `apply`，供 probe setter 发布输出。
+  - `Node` trait 新增 5 个默认方法：`is_program_memory()`、`set_program_memory(&[u64])`、`ram_label()`、`set_ram_word(addr, value)`、`set_probe_value(&mut [Signal], value, high_z) -> CoreResult<Vec<SignalId>>`（对应 Java `ProgramMemory`、`RAMInterface`、`Signal.Setter`）。
+  - `Model` 新增 `registered_signals`、`resets` 字段；`register_signal()`、`add_probe_signal()`、`add_reset()`；`set_signal_by_name()`（getName 不 trim、首个匹配只读则返 `Ok(false)`）、`program_memory_nodes()`、`set_program_memory()`、`ram_nodes()`、`set_ram_word()`；`add_input` 注册 `Drive`、`add_output`/`add_test_output`/`add_clock` 注册 `None`。
+  - `init_noise()` 在首个 `do_step_internal(noise)` 后释放 `resets`（按 `invert_out` 驱动一次并无噪声 `do_step_internal(false)`），对应 Java `Model.resets` / `Reset.clearReset`。
+- `elements.rs`：
+  - `DffNode`、`FfBitNode`、`CounterNode` 实现 `set_probe_value()`（更新内部状态并发布 Q/QN 或 out/ovf）。
+  - 新增辅助 `attr_is_program_memory(a)`（`label().contains("PROGRAM MEMORY") || bool_or("isProgramMemory", false)`）与 `data_field_set()`（扩容 `max(addr*2, 32)`，对齐 Java `DataField.setData`）。
+  - `RamDualPortNode` 增加 `label`/`is_program_memory` 字段，并实现 4 个 trait 方法（`is_program_memory`、`set_program_memory`、`ram_label`、`set_ram_word`）。
+  - `EepromNode` 结构体已增加 `label`/`is_program_memory` 字段，但**方法未实现**。
+
+**中断点（精确报错）**：`cargo check --workspace --all-targets` 报 2 个 `E0063`：
+- `crates/digital-components/src/elements.rs:1586` `RamDualPortNode` 初始化缺 `is_program_memory`、`label`
+- `crates/digital-components/src/elements.rs:1644` `EepromNode` 初始化缺 `is_program_memory`、`label`
+
+**尚未接线（全部新 `Model` 接口目前 0 个调用点）**：
+1. 补两处初始化字段，并给 `EepromNode` 补 4 个 trait 方法（以及 `RamSinglePortSelNode`/`RegisterNode` 的 `ram_label`/`set_ram_word`/`set_probe_value`）。
+2. `builder.rs`：创建 `Reset` 时调 `model.add_reset()`；为带 `Label` 的 `Register`/`D_FF`/`Counter` 按 Java `registerNodes` 调 `model.add_probe_signal()`；为 RAM/ROM 节点传入 `label` 与 `is_program_memory`。
+3. `testing_executor.rs`：`init <name>=...` 改调 `model.set_signal_by_name()`；`memory <label>(addr)=...` 调 `ram_nodes()` + `set_ram_word()`；`program(...)` 调 `program_memory_nodes()` + `set_program_memory()`，替换原先 `err_noMemoryFound`/`err_noRomFound` 占位。
+4. 元件缺口仍在：`Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard`（`pins.rs` + `elements.rs`）。
+5. Java 参考：`de/neemann/digital/core/{arithmetic/Mul.java,arithmetic/Neg.java,wiring/Reset.java,memory/ProgramMemory.java,memory/RAMInterface.java,memory/RAMSinglePort.java,memory/Register.java}`，GUI 侧 `gui/components/graphics/GraphicCard.java`；初始化语义见 `core/Model.java` 与测试向量执行器。
+
+**接手纪律**：先 `cargo check` 恢复可编译 → 补接线 → 跑 §9.3 的全套验证与 98 文件 sweep → 再提交；提交信息**必须用中文**（§1 第 6 条）。
 
 ## 10. 关键事实与记忆（含坑）
 
@@ -503,7 +538,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 请先按顺序阅读（不要跳过）：
 1) docs/PROJECT.md —— 背景、需求、硬约束、决策、架构、环境与工具链坑、进度日志（§9.1）、原版怪癖与切片实跑确认（§10.2）、接手手册（§12）。
 2) docs/parity/README.md 与 docs/parity/parity-matrix.md（§0 口径、§1 能力域状态、§2 里程碑出口、§3 偏差、§5 当前完成度）；docs/parity/cli.md §9 与 test-corpus.md §8。
-3) 跨编辑器记忆：E:\software\WorkBuddy_project\2026-12-22-12-10-31\.workbuddy\memory\MEMORY.md 与 2026-12-22.md（包含未写入总文档的调试细节）。
+3) 跨编辑器记忆：E:\software\WorkBuddy_project\2026-12-22-12-10-31\.workbuddy\memory\MEMORY.md 与 2026-12-22.md / 2026-12-23.md（包含未写入总文档的调试细节与工作树中断快照）。
 4) docs/design/design-brief.md 与 docs/design/tokens.json（四主题、版式、组件、动效、GPUI 视图树）；docs/design/surpass.md（E01–E26、SUP-01…18、D-01…D-04）。
 5) 按当前任务读专项文档：docs/parity/feature-audit.md、shortcuts.md、cli.md、test-corpus.md、components.csv，以及 Java 参考源码。
 
@@ -515,14 +550,16 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 不要“修正”原版怪癖（Div 除数为 0 按 1、测试 64 位掩码、CLI 位置参数覆盖、mirror 后再 rotation、Const 默认值 1、NFET/PFET 单向均 S→D 等，见 PROJECT.md §10.2）；新功能偏差须登记并让用户确认。
 - 超越项三条边界：旧协议冻结（.dig/CLI/测试语义/旧快捷键）；内部重实现须以差分对拍证明等价；改变旧可观察结果须登记偏差并经用户确认（D-01…D-04 待确认，默认保持原版行为）。
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
+- **Git 提交信息必须使用中文描述**（保留 `feat(...):` / `docs(...):` 等约定式前缀，摘要与正文用中文；用户 2026-12-23 要求）。
 
-当前基线（2026-12-22，HEAD=a9af06a）：CLI test v0.31 examples 86/98（带 --lib；不带 82/98），cargo test --workspace 45 通过，fmt/clippy/check_docs/gen_tokens --check 全过。剩余 12 个失败按优先级：
-① 74xx/CrazySmallCPU.dig —— 已能建模，仅 4 行输出不符（E: 0x36/0x37/0x36/0x35 对 F: 0）；oracle PC 为 1→2→3→…，Rust PC 振荡（0→0x55→0…）；28c64 与 74161 单独 wrapper 已验证一致，排查 CPU 顶层连线/初始状态/求值顺序。
-② processor/HDLExample.dig、processor/ProcessorTest.dig —— 缺 Mul、Neg、Reset、RAMSinglePort、GraphicCard、Register.valueIsProbe、init <name>=...、program(...)。
-③ processor/ProcessorHDLTest.dig 与 9 个 generic/* —— 实现 Generic HGS 子集（ResolveGenerics、GenericCode、GenericInitCode、Args、addWire、addComponent、setCircuit、export、for、if、T 型导线切分）。
+当前基线（2026-12-23，HEAD=origin/main=a954e77）：CLI test v0.31 examples **87/98**（带 --lib；不带 83/98），`74xx/CrazySmallCPU.dig` 已通过（根因 `romContent` 内嵌 ROM 数据未应用，见 §9.2），`cargo test --workspace` 47 通过，fmt/clippy/check_docs/gen_tokens --check 全过。
+**重要：本地工作树有未提交 WIP（`model.rs` +218 行、`elements.rs` +94 行，还有一个未跟踪 `.security/scan-config.json`），因另一编辑器额度耗尽中断，当前 `cargo check` 报 2 个 E0063 不可编译；先读 docs/PROJECT.md §9.4 的精确中断点、未完成接线清单与 Java 参考路径，恢复可编译后再继续。**
+剩余 11 个失败按优先级：
+① `processor/HDLExample.dig`、`processor/ProcessorTest.dig` —— 缺 Mul、Neg、Reset、RAMSinglePort、GraphicCard、Register.valueIsProbe、init <name>=...、memory/program；§9.4 的 WIP 正在做这一块。
+② `processor/ProcessorHDLTest.dig` 与 9 个 generic/* —— 实现 Generic HGS 子集（ResolveGenerics、GenericCode、GenericInitCode、Args、addWire、addComponent、setCircuit、export、for、if、T 型导线切分）。
 98/98 后转第二套基线 master dig/test（216 文件/201 用例 + 4 个 *Error 预期失败），再进 GUI/主题/超越项。
 
-完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
+完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
 ```
 
 ## 13. 文件地图与术语表
