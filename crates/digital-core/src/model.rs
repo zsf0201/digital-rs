@@ -41,6 +41,39 @@ pub struct ClockRef {
     pub run_real_time: bool,
 }
 
+/// How a named signal can be set by a test initializer (`init X=value;`),
+/// mirroring the optional `Signal.Setter` of the Java implementation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalSetter {
+    /// The signal exists but is read-only (Probe, Out, Clock, ...): Java
+    /// returns a `Signal` with a null setter, which is reported as
+    /// "not found" by the initializer.
+    None,
+    /// `In` port: `output::set`, i.e. drive the signal directly.
+    Drive,
+    /// A node registered a probe signal with a setter callback
+    /// (`Register`, `D_FF`, `Counter`, ...).
+    Node(NodeId),
+}
+
+/// One named signal registered on the model (Java `Model.signals` list).
+/// Kept in registration order because `Model.getSignalSetter(name)` returns
+/// the setter of the first matching signal (which may be read-only).
+#[derive(Clone, Debug)]
+pub struct SignalRegistration {
+    pub name: String,
+    pub id: SignalId,
+    pub setter: SignalSetter,
+}
+
+/// A `Reset` element: its output is cleared to `invert_out` once the model
+/// has stabilized during `init()` (Java `Model.resets` / `Reset.clearReset`).
+#[derive(Clone, Debug)]
+pub struct ResetRef {
+    pub id: SignalId,
+    pub invert_out: bool,
+}
+
 fn normalize_signal_name(name: &str) -> String {
     name.trim().replace(' ', "_")
 }
@@ -150,6 +183,12 @@ impl Signal {
         }
     }
 
+    /// Public variant of [`Signal::apply`] for node-owned probe setters
+    /// (Java `ObservableValue.set(value, highZ)` called from a `Signal.Setter`).
+    pub fn set_value_hz(&mut self, value: u64, high_z: u64) -> CoreResult<bool> {
+        self.apply(value, high_z)
+    }
+
     pub fn value_high_z_zero(&self) -> u64 {
         self.value
     }
@@ -238,6 +277,38 @@ pub trait Node {
     fn check_stable(&mut self) -> CoreResult<()> {
         Ok(())
     }
+
+    /// Java `ProgramMemory.isProgramMemory`: whether `program(...)` may
+    /// replace this node's memory contents.
+    fn is_program_memory(&self) -> bool {
+        false
+    }
+
+    /// Java `ProgramMemory.setProgramMemory(DataField)` / `DataField.setDataFrom`.
+    fn set_program_memory(&mut self, _data: &[u64]) {}
+
+    /// Java `RAMInterface.getLabel()`: `Some(label)` for RAM-like nodes that
+    /// can be addressed by `memory <label>(addr) = value;` initializers.
+    fn ram_label(&self) -> Option<&str> {
+        None
+    }
+
+    /// Java `RAMInterface.getMemory().setData(addr, value)`.
+    fn set_ram_word(&mut self, _addr: usize, _value: u64) {}
+
+    /// Java `Signal.Setter.set(value, highZ)` for probe signals
+    /// (`valueIsProbe` on `Register`, `D_FF`, `Counter`, ...). The node
+    /// updates its internal state and publishes its outputs through
+    /// [`Signal::set_value_hz`]; the returned signal ids are the changed
+    /// outputs whose observers are notified by the model.
+    fn set_probe_value(
+        &mut self,
+        _signals: &mut [Signal],
+        _value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Collected output writes of the current micro step.
@@ -311,6 +382,10 @@ pub struct Model {
     pub outputs: Vec<SignalRef>,
     pub test_outputs: Vec<SignalRef>,
     pub clocks: Vec<ClockRef>,
+    /// All named signals in registration order (Java `Model.signals`).
+    pub registered_signals: Vec<SignalRegistration>,
+    /// `Reset` elements whose output is released after the first init step.
+    pub resets: Vec<ResetRef>,
     error: Option<CoreError>,
     error_event: bool,
     rng_state: u64,
@@ -348,6 +423,8 @@ impl Model {
             outputs: Vec::new(),
             test_outputs: Vec::new(),
             clocks: Vec::new(),
+            registered_signals: Vec::new(),
+            resets: Vec::new(),
             error: None,
             error_event: false,
             rng_state: nanos | 1,
@@ -388,12 +465,26 @@ impl Model {
         self.add_node(&[], node)
     }
 
+    /// Adds an entry to the named signal list (Java `Model.signals`).
+    pub fn register_signal(&mut self, id: SignalId, name: &str, setter: SignalSetter) -> bool {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return false;
+        }
+        self.registered_signals
+            .push(SignalRegistration { name, id, setter });
+        true
+    }
+
     /// Registers an input signal (Java `Model.addInput`, ignores empty names).
+    /// The `In` element passes `output::set` as setter, so test initializers
+    /// may set input signals by name.
     pub fn add_input(&mut self, id: SignalId, name: &str, pin_number: Option<String>) {
         let name = normalize_signal_name(name);
         if name.is_empty() {
             return;
         }
+        self.register_signal(id, &name, SignalSetter::Drive);
         self.add_input_ref(SignalRef {
             id,
             name,
@@ -416,6 +507,7 @@ impl Model {
         if name.is_empty() {
             return;
         }
+        self.register_signal(id, &name, SignalSetter::None);
         let r = SignalRef {
             id,
             name,
@@ -446,6 +538,7 @@ impl Model {
         if name.is_empty() {
             return;
         }
+        self.register_signal(id, &name, SignalSetter::None);
         if !self
             .test_outputs
             .iter()
@@ -462,6 +555,42 @@ impl Model {
         }
     }
 
+    /// Registers a probe signal with a node setter (Java
+    /// `Register`/`D_FF`/`Counter` `registerNodes`: `new Signal(label, q,
+    /// setter).setTestOutput()`).
+    pub fn add_probe_signal(
+        &mut self,
+        id: SignalId,
+        name: &str,
+        node: NodeId,
+        pin_number: Option<String>,
+    ) {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return;
+        }
+        self.register_signal(id, &name, SignalSetter::Node(node));
+        if !self
+            .test_outputs
+            .iter()
+            .any(|x| x.id == id && x.name == name)
+        {
+            self.test_outputs.push(SignalRef {
+                id,
+                name,
+                bits: self.signals[id].bits,
+                pin_number,
+                reader: None,
+                switch: false,
+            });
+        }
+    }
+
+    /// Registers a `Reset` element (Java `Model.addReset`).
+    pub fn add_reset(&mut self, id: SignalId, invert_out: bool) {
+        self.resets.push(ResetRef { id, invert_out });
+    }
+
     pub fn add_clock(
         &mut self,
         id: SignalId,
@@ -471,6 +600,7 @@ impl Model {
         run_real_time: bool,
     ) {
         self.signals[id].is_clock = true;
+        self.register_signal(id, label, SignalSetter::None);
         if !self.clocks.iter().any(|c| c.id == id) {
             self.clocks.push(ClockRef {
                 id,
@@ -479,6 +609,79 @@ impl Model {
                 frequency,
                 run_real_time,
             });
+        }
+    }
+
+    /// Java `Model.getSignalSetter(name)` + `Signal.Setter.set(value, highZ)`.
+    /// Returns `Ok(false)` when no signal with that name exists or the first
+    /// matching signal has no setter.
+    pub fn set_signal_by_name(&mut self, name: &str, value: u64, high_z: u64) -> CoreResult<bool> {
+        // Java `Model.getSignalSetter(name)` compares the query with the
+        // stored (already normalized) signal name; the query is not trimmed.
+        let Some(reg) = self
+            .registered_signals
+            .iter()
+            .find(|r| r.name == name)
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        match reg.setter {
+            SignalSetter::None => Ok(false),
+            SignalSetter::Drive => {
+                self.drive(reg.id, value, high_z)?;
+                Ok(true)
+            }
+            SignalSetter::Node(nid) => {
+                let Some(mut node) = self.nodes[nid].take() else {
+                    return Ok(false);
+                };
+                let changed = node.set_probe_value(&mut self.signals, value, high_z);
+                self.nodes[nid] = Some(node);
+                let changed = changed?;
+                let step = self.step_counter;
+                for sid in changed {
+                    self.notify_changed(vec![sid], step);
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Nodes flagged as program memory (Java `findNode(n -> n instanceof
+    /// ProgramMemory && isProgramMemory())`).
+    pub fn program_memory_nodes(&self) -> Vec<NodeId> {
+        (0..self.nodes.len())
+            .filter(|&i| {
+                self.nodes[i]
+                    .as_ref()
+                    .is_some_and(|n| n.is_program_memory())
+            })
+            .collect()
+    }
+
+    pub fn set_program_memory(&mut self, node: NodeId, data: &[u64]) {
+        if let Some(n) = self.nodes[node].as_mut() {
+            n.set_program_memory(data);
+        }
+    }
+
+    /// RAM nodes whose label equals `label` (Java `findNode(n -> n
+    /// instanceof RAMInterface && getLabel().equals(label))`).
+    pub fn ram_nodes(&self, label: &str) -> Vec<NodeId> {
+        (0..self.nodes.len())
+            .filter(|&i| {
+                self.nodes[i]
+                    .as_ref()
+                    .and_then(|n| n.ram_label())
+                    .is_some_and(|l| l == label)
+            })
+            .collect()
+    }
+
+    pub fn set_ram_word(&mut self, node: NodeId, addr: usize, value: u64) {
+        if let Some(n) = self.nodes[node].as_mut() {
+            n.set_ram_word(addr, value);
         }
     }
 
@@ -677,9 +880,16 @@ impl Model {
         self.next.extend(0..self.nodes.len());
         self.state = ModelState::Initializing;
         self.do_step_internal(noise);
+        // state is CLOSED if an error during the first doStep has occurred
         if self.state != ModelState::Closed {
-            // Reset elements release their reset after the first step; this
-            // happens in `init_noise` of models that contain Reset nodes.
+            if !self.resets.is_empty() {
+                let resets = self.resets.clone();
+                for reset in resets {
+                    let value = u64::from(reset.invert_out);
+                    let _ = self.drive(reset.id, value, 0);
+                }
+                self.do_step_internal(false);
+            }
             self.state = ModelState::Running;
         }
     }

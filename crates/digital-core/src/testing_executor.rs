@@ -457,23 +457,43 @@ fn apply_initializer(model: &mut Model, inits: &[InitAction]) -> PResult<()> {
     for init in inits {
         match init {
             InitAction::Signal { name, value } => {
-                let found = model.inputs.iter().find(|s| s.name == *name).map(|s| s.id);
-                match found {
-                    Some(id) => {
-                        model
-                            .drive(id, *value as u64, 0)
-                            .map_err(|e| TestError::Runtime(e.message))?;
-                    }
-                    None => return perr(format!("Test signal {name} not found in the circuit!")),
+                // Java `ModelInitializer.InitSignal`: `getSignalSetter(name)`
+                // returns null both for unknown names and read-only signals.
+                let found = model
+                    .set_signal_by_name(name, *value as u64, 0)
+                    .map_err(|e| TestError::Runtime(e.message))?;
+                if !found {
+                    return perr(format!("Test signal {name} not found in the circuit!"));
                 }
             }
-            InitAction::Memory { name, .. } => {
-                return perr(format!("No memory \"{name}\" found in the model!"));
+            InitAction::Memory { name, addr, value } => {
+                let nodes = model.ram_nodes(name);
+                match nodes.len() {
+                    0 => return perr(format!("No memory \"{name}\" found in the model!")),
+                    1 => model.set_ram_word(nodes[0], *addr as usize, *value as u64),
+                    _ => {
+                        return perr(format!("Multiple memories \"{name}\" found in the model!"));
+                    }
+                }
             }
-            InitAction::Program(_) => {
-                return perr(
-                    "No program memory found! The program memory needs to be flagged as such.",
-                );
+            InitAction::Program(words) => {
+                let nodes = model.program_memory_nodes();
+                match nodes.len() {
+                    0 => {
+                        return perr(
+                            "No program memory found! The program memory needs to be flagged as such.",
+                        );
+                    }
+                    1 => {
+                        let data: Vec<u64> = words.iter().map(|v| *v as u64).collect();
+                        model.set_program_memory(nodes[0], &data);
+                    }
+                    _ => {
+                        return perr(
+                            "Multiple program memories found! Only one program memory is allowed.",
+                        );
+                    }
+                }
             }
         }
     }

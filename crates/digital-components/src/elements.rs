@@ -7,7 +7,7 @@ use crate::pins::{
     SplitterPort, check_splitter_input_consistency, in_default, output_bits, parse_splitter_ports,
     splitter_bits,
 };
-use digital_core::attrs::AttrValue;
+use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::bits::{bits_up, mask, sign_extend, signed_flag_mask};
 use digital_core::model::{CoreError, CoreResult, Model, Node, Signal, SignalId, WriteCtx};
 use digital_formats::DigElement;
@@ -193,6 +193,55 @@ impl Node for AddNode {
             ctx.set_bool(signals, self.c_out, carry)?;
         }
         Ok(())
+    }
+}
+
+/// Java `Mul`: `a * b`, optionally signed; output width is `bits * 2`
+/// (capped at 64). Java rejects inputs wider than 32 bits.
+struct MulNode {
+    bits: u32,
+    signed: bool,
+    a_in: SignalId,
+    b_in: SignalId,
+    out: SignalId,
+    a_val: u64,
+    b_val: u64,
+}
+
+impl Node for MulNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.a_val = signals[self.a_in].get_value();
+        self.b_val = signals[self.b_in].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let product = if self.signed {
+            let a = sign_extend(self.a_val, self.bits) as i64;
+            let b = sign_extend(self.b_val, self.bits) as i64;
+            a.wrapping_mul(b) as u64
+        } else {
+            self.a_val.wrapping_mul(self.b_val)
+        };
+        ctx.set(signals, self.out, product)
+    }
+}
+
+/// Java `Neg`: two's complement negation (`-value`).
+struct NegNode {
+    input: SignalId,
+    out: SignalId,
+    value: u64,
+}
+
+impl Node for NegNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.value = signals[self.input].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.value.wrapping_neg())
     }
 }
 
@@ -439,6 +488,24 @@ impl Node for DffNode {
         ctx.set(signals, self.q, self.value)?;
         ctx.set(signals, self.qn, !self.value)
     }
+
+    /// Java `FlipflopD.registerNodes` probe setter.
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.value = value;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(self.value, 0)? {
+            changed.push(self.q);
+        }
+        if signals[self.qn].set_value_hz(!self.value, 0)? {
+            changed.push(self.qn);
+        }
+        Ok(changed)
+    }
 }
 
 enum FfBitInputs {
@@ -490,6 +557,24 @@ impl Node for FfBitNode {
         ctx.set_bool(signals, self.q, self.out)?;
         ctx.set_bool(signals, self.qn, !self.out)
     }
+
+    /// Java `FlipflopBit.registerNodes` probe setter.
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.out = value != 0;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(u64::from(self.out), 0)? {
+            changed.push(self.q);
+        }
+        if signals[self.qn].set_value_hz(u64::from(!self.out), 0)? {
+            changed.push(self.qn);
+        }
+        Ok(changed)
+    }
 }
 
 struct CounterNode {
@@ -528,6 +613,26 @@ impl Node for CounterNode {
     fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
         ctx.set_bool(signals, self.ovf, self.ovf_out)?;
         ctx.set(signals, self.out, self.counter)
+    }
+
+    /// Java `Counter.registerNodes` probe setter.
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.counter = value;
+        let enable = signals[self.en].get_bool();
+        self.ovf_out = self.counter == self.max_value && enable;
+        let mut changed = Vec::new();
+        if signals[self.out].set_value_hz(self.counter, 0)? {
+            changed.push(self.out);
+        }
+        if signals[self.ovf].set_value_hz(u64::from(self.ovf_out), 0)? {
+            changed.push(self.ovf);
+        }
+        Ok(changed)
     }
 }
 
@@ -577,6 +682,21 @@ impl Node for PowerSupplyNode {
     }
 }
 
+/// Java `ElementAttributes.isProgramMemory()`.
+fn attr_is_program_memory(a: &Attrs) -> bool {
+    a.label().contains("PROGRAM MEMORY") || a.bool_or("isProgramMemory", false)
+}
+
+/// Java `DataField.setData(addr, value)`: grows the field like the original
+/// (`max(addr * 2, 32)` entries).
+fn data_field_set(memory: &mut Vec<u64>, addr: usize, value: u64) {
+    if addr >= memory.len() {
+        let new_len = addr.saturating_mul(2).max(32);
+        memory.resize(new_len, 0);
+    }
+    memory[addr] = value;
+}
+
 struct RamDualPortNode {
     addr: SignalId,
     din: SignalId,
@@ -588,6 +708,8 @@ struct RamDualPortNode {
     mem_addr: usize,
     last_clk: bool,
     ld: bool,
+    label: String,
+    is_program_memory: bool,
 }
 
 impl Node for RamDualPortNode {
@@ -624,6 +746,89 @@ impl Node for RamDualPortNode {
             ctx.set_high_z(signals, self.out)
         }
     }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        // Java `DataField.setDataFrom`: replace the stored array by a copy.
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
+}
+
+/// Java `GraphicCard`: a RAM with a bank-select input and an automatic
+/// address width derived from `2 * graphicWidth * graphicHeight`.
+struct GraphicCardNode {
+    addr: SignalId,
+    str_in: SignalId,
+    clk: SignalId,
+    ld_in: SignalId,
+    bank_in: SignalId,
+    data_in: SignalId,
+    out: SignalId,
+    memory: Vec<u64>,
+    mem_addr: usize,
+    last_clk: bool,
+    ld: bool,
+    label: String,
+}
+
+impl Node for GraphicCardNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clk = signals[self.clk].get_bool();
+        let mut str = false;
+        let mut data = 0u64;
+        if !self.last_clk && clk {
+            str = signals[self.str_in].get_bool();
+            if str {
+                data = signals[self.data_in].get_value();
+            }
+        }
+        let ld = signals[self.ld_in].get_bool();
+        if ld || str {
+            self.mem_addr = signals[self.addr].get_value() as usize;
+        }
+        let _ = signals[self.bank_in].get_bool();
+        if str {
+            if self.mem_addr >= self.memory.len() {
+                self.memory.resize(self.mem_addr + 1, 0);
+            }
+            self.memory[self.mem_addr] = data;
+        }
+        self.ld = ld;
+        self.last_clk = clk;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.ld {
+            let word = self.memory.get(self.mem_addr).copied().unwrap_or(0);
+            ctx.set(signals, self.out, word)
+        } else {
+            ctx.set_high_z(signals, self.out)
+        }
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
 }
 
 struct EepromNode {
@@ -640,6 +845,8 @@ struct EepromNode {
     oe_val: bool,
     we_val: bool,
     last_write: bool,
+    label: String,
+    is_program_memory: bool,
 }
 
 impl Node for EepromNode {
@@ -675,6 +882,22 @@ impl Node for EepromNode {
             ctx.set_high_z(signals, self.out)
         }
     }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
 }
 
 struct RamSinglePortSelNode {
@@ -689,6 +912,8 @@ struct RamSinglePortSelNode {
     cs_val: bool,
     oe_val: bool,
     we_val: bool,
+    label: String,
+    is_program_memory: bool,
 }
 
 impl Node for RamSinglePortSelNode {
@@ -717,6 +942,22 @@ impl Node for RamSinglePortSelNode {
         } else {
             ctx.set_high_z(signals, self.out)
         }
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
     }
 }
 
@@ -843,6 +1084,21 @@ impl Node for RegisterNode {
     fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
         ctx.set(signals, self.q, self.value)
     }
+
+    /// Java `Register.registerNodes` probe setter (`setValue`).
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.value = value;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(self.value, 0)? {
+            changed.push(self.q);
+        }
+        Ok(changed)
+    }
 }
 
 struct RomNode {
@@ -852,6 +1108,7 @@ struct RomNode {
     data: Vec<u64>,
     addr_val: usize,
     sel_val: bool,
+    is_program_memory: bool,
 }
 
 impl Node for RomNode {
@@ -868,6 +1125,15 @@ impl Node for RomNode {
         } else {
             ctx.set_high_z(signals, self.out)
         }
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        // Java `ROM.setProgramMemory` -> `setData(DataField)` (replaces data).
+        self.data = data.to_vec();
     }
 }
 
@@ -1121,6 +1387,48 @@ pub fn instantiate(
             model.add_node(inputs, Box::new(node));
             Ok(())
         }
+        "Mul" => {
+            let bits = a.bits();
+            if bits > 32 {
+                return Err(CoreError::new(format!(
+                    "Only 32 bits allowed, but {bits} bits found!"
+                )));
+            }
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            let node = MulNode {
+                bits,
+                signed: a.bool_or("Signed", false),
+                a_in: inputs[0],
+                b_in: inputs[1],
+                out: outputs[0],
+                a_val: 0,
+                b_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Neg" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            let node = NegNode {
+                input: inputs[0],
+                out: outputs[0],
+                value: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Reset" => {
+            let out = outputs[0];
+            let invert_out = a.bool_or("invertOutput", true);
+            // Java Reset constructor: output.setBool(!invOut); registerNodes
+            // adds the element to `Model.resets`; clearReset sets `invOut`.
+            model.signals[out].value = u64::from(!invert_out);
+            model.signals[out].high_z = 0;
+            model.add_reset(out, invert_out);
+            Ok(())
+        }
         "Comparator" => {
             let bits = a.bits();
             check_bits(&model.signals[inputs[0]], bits)?;
@@ -1290,7 +1598,10 @@ pub fn instantiate(
                 async_set: None,
                 async_clr: None,
             };
-            model.add_node(&inputs[1..2], Box::new(node));
+            let nid = model.add_node(&inputs[1..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "D_FF_AS" => {
@@ -1318,7 +1629,10 @@ pub fn instantiate(
                 async_set: Some(inputs[0]),
                 async_clr: Some(inputs[3]),
             };
-            model.add_node(&[inputs[0], inputs[2], inputs[3]], Box::new(node));
+            let nid = model.add_node(&[inputs[0], inputs[2], inputs[3]], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "JK_FF" => {
@@ -1341,7 +1655,10 @@ pub fn instantiate(
                 out,
                 last_clock: false,
             };
-            model.add_node(&inputs[1..2], Box::new(node));
+            let nid = model.add_node(&inputs[1..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "T_FF" => {
@@ -1372,7 +1689,10 @@ pub fn instantiate(
                 out,
                 last_clock: false,
             };
-            model.add_node(&[clk], Box::new(node));
+            let nid = model.add_node(&[clk], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "Counter" => {
@@ -1391,7 +1711,10 @@ pub fn instantiate(
                 last_clock: false,
                 ovf_out: false,
             };
-            model.add_node(&inputs[0..2], Box::new(node));
+            let nid = model.add_node(&inputs[0..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "ROM" => {
@@ -1411,6 +1734,7 @@ pub fn instantiate(
                 data,
                 addr_val: 0,
                 sel_val: false,
+                is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(inputs, Box::new(node));
             Ok(())
@@ -1428,7 +1752,10 @@ pub fn instantiate(
                 value: 0,
                 last_clock: false,
             };
-            model.add_node(&inputs[1..2], Box::new(node));
+            let nid = model.add_node(&inputs[1..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
             Ok(())
         }
         "Break" => {
@@ -1502,6 +1829,8 @@ pub fn instantiate(
                 mem_addr: 0,
                 last_clk: false,
                 ld: false,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(&[inputs[0], inputs[3], inputs[4]], Box::new(node));
             Ok(())
@@ -1531,8 +1860,80 @@ pub fn instantiate(
                 cs_val: false,
                 oe_val: false,
                 we_val: false,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "RAMSinglePort" => {
+            // Java RAMSinglePort extends RAMDualPort: pins A, str, C, ld and a
+            // bidirectional D output (the 5th input is the read-back net).
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], bits)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = RamDualPortNode {
+                addr: inputs[0],
+                din: inputs[4],
+                str_in: inputs[1],
+                clk: inputs[2],
+                ld_in: inputs[3],
+                out: outputs[0],
+                memory: Vec::new(),
+                mem_addr: 0,
+                last_clk: false,
+                ld: false,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
+            };
+            model.add_node(&[inputs[0], inputs[2], inputs[3]], Box::new(node));
+            Ok(())
+        }
+        "GraphicCard" => {
+            let bits = a.bits();
+            let width = a.int_or("graphicWidth", 160).max(1) as usize;
+            let height = a.int_or("graphicHeight", 100).max(1) as usize;
+            let bank_size = width.saturating_mul(height).max(1);
+            let size = bank_size.saturating_mul(2);
+            let mut addr_bits = 1u32;
+            while addr_bits < 64 && (1u64 << addr_bits) < size as u64 {
+                addr_bits += 1;
+            }
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], 1)?;
+            check_bits(&model.signals[inputs[5]], bits)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = GraphicCardNode {
+                addr: inputs[0],
+                str_in: inputs[1],
+                clk: inputs[2],
+                ld_in: inputs[3],
+                bank_in: inputs[4],
+                data_in: inputs[5],
+                out: outputs[0],
+                memory: vec![0; size],
+                mem_addr: 0,
+                last_clk: false,
+                ld: false,
+                label: a.label(),
+            };
+            model.add_node(&inputs[0..5], Box::new(node));
             Ok(())
         }
         "EEPROM" => {
@@ -1563,6 +1964,8 @@ pub fn instantiate(
                 oe_val: false,
                 we_val: false,
                 last_write: false,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(&inputs[0..4], Box::new(node));
             Ok(())

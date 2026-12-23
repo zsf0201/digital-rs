@@ -1,7 +1,7 @@
 {
   "total": 98,
-  "passed": 87,
-  "failed": 11,
+  "passed": 88,
+  "failed": 10,
   "passed_files": [
     "74xx/74xx_xor.dig",
     "74xx/CrazySmallCPU.dig",
@@ -69,6 +69,7 @@
     "pld/PLA.dig",
     "pld/WiredAnd.dig",
     "pld/WiredOr.dig",
+    "processor/HDLExample.dig",
     "processor/VGA/sync.dig",
     "sequential/Counter-D.dig",
     "sequential/Counter-JK.dig",
@@ -92,7 +93,7 @@
     "sequential/async/muller-c.dig"
   ],
   "failure_reasons": {
-    "Element not supported yet: Mul": 2,
+    "Generic circuit not supported yet: TestIO.dig": 2,
     "Generic circuit not supported yet: shift-inc.dig": 1,
     "Generic circuit not supported yet: barrelShifter.dig": 1,
     "Generic circuit not supported yet: barrelShifter2.dig": 1,
@@ -100,8 +101,7 @@
     "Generic circuit not supported yet: GrayCounter.dig": 1,
     "Generic circuit not supported yet: genAllBitsSet.dig": 1,
     "Generic circuit not supported yet: genAnd.dig": 1,
-    "Generic circuit not supported yet: genReg.dig": 1,
-    "Generic circuit not supported yet: TestIO.dig": 1
+    "Generic circuit not supported yet: genReg.dig": 1
   },
   "failures": [
     {
@@ -145,11 +145,6 @@
       "first_line": "unnamed: Generic circuit not supported yet: genReg.dig"
     },
     {
-      "path": "processor/HDLExample.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: Mul"
-    },
-    {
       "path": "processor/ProcessorHDLTest.dig",
       "exit": 143,
       "first_line": "MOV: Generic circuit not supported yet: TestIO.dig"
@@ -157,7 +152,7 @@
     {
       "path": "processor/ProcessorTest.dig",
       "exit": 146,
-      "first_line": "MOV: Element not supported yet: Mul"
+      "first_line": "MOV: Generic circuit not supported yet: TestIO.dig"
     }
   ]
 }

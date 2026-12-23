@@ -209,6 +209,10 @@ pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
                 a.bits()
             }
         }
+        "Mul" => {
+            let bits = a.bits();
+            (bits * 2).min(64)
+        }
         "Counter" => {
             if pin_name == "ovf" {
                 1
@@ -407,6 +411,43 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             let ins = vec!["a".into(), "b".into(), "c_i".into()];
             let outs = vec!["s".into(), "c_o".into()];
             raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "Mul" => {
+            let ins = vec!["a".into(), "b".into()];
+            let outs = vec!["mul".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "Neg" => {
+            let ins = vec!["in".into()];
+            let outs = vec!["out".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "Reset" => {
+            raw.push(("Reset".into(), PinDir::Output, (0, 0)));
+        }
+        "RAMSinglePort" => {
+            let ins = vec!["A".into(), "str".into(), "C".into(), "ld".into()];
+            let outs = vec!["D".into()];
+            // Output D is bidirectional (Java RAMSinglePort).
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3)
+                .into_iter()
+                .map(|(n, d, p)| (n, if d == PinDir::Output { PinDir::Both } else { d }, p))
+                .collect();
+        }
+        "GraphicCard" => {
+            let ins = vec![
+                "A".into(),
+                "str".into(),
+                "C".into(),
+                "ld".into(),
+                "B".into(),
+            ];
+            let outs = vec!["D".into()];
+            // Output D is bidirectional (Java GraphicCard.setBidirectional()).
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3)
+                .into_iter()
+                .map(|(n, d, p)| (n, if d == PinDir::Output { PinDir::Both } else { d }, p))
+                .collect();
         }
         "Comparator" => {
             let ins = vec!["a".into(), "b".into()];
