@@ -5,12 +5,18 @@
 //! positional args overwrite earlier named values, help shows current
 //! default values). The returned `String` is the complete stdout text.
 
-use digital_components::create_model_with_testcase_generic;
+use digital_components::{
+    create_model_with_library, create_model_with_testcase_generic, preload_program_memory,
+};
 use digital_core::model::CoreError;
 use digital_core::testing_executor::run_test;
 use digital_core::testing_parser::{TestError, parse_test};
 use digital_formats::Library;
 use digital_formats::dig::DigFile;
+
+mod svg;
+mod svg_metrics;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const ROOT_NAME: &str = "digital-rs CLI";
@@ -389,13 +395,182 @@ fn run_inner(cli: &mut Cli, args: &[String], out: &mut String) -> Result<i32, Cl
     );
     let res = match cmd.name {
         "test" => run_test_command(&cmd, out),
+        "svg" => run_svg_command(&cmd, out),
+        "stats" => run_stats_command(&cmd, out),
+        "run" => run_run_command(&cmd, out),
         name => Err(CliError::with_cause(
             format!("The sub-command \"{name}\" is not implemented yet."),
-            "This Digital-RS build only implements `CLI test` so far.",
+            "This Digital-RS build implements `CLI test`, `CLI stats` and `CLI run`.",
         )),
     };
     cli.commands[idx] = cmd;
     res
+}
+
+// ---------------------------------------------------------------------------
+// `svg` command
+// ---------------------------------------------------------------------------
+
+fn run_svg_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
+    let err = |cause: String| CliError::with_cause("Error while creating the SVG file!", cause);
+    let path = PathBuf::from(cmd.str_arg("dig"));
+    let loaded = load_circuit(&path).map_err(err)?;
+    let opts = svg::SvgOptions {
+        ieee: cmd.bool_arg("ieee"),
+        latex: cmd.bool_arg("LaTeX"),
+        pins_in_math_mode: cmd.bool_arg("pinsInMathMode"),
+        hide_test: cmd.bool_arg("hideTest"),
+        no_shape_filling: cmd.bool_arg("noShapeFilling"),
+        small_io: cmd.bool_arg("smallIO"),
+        no_pin_marker: cmd.bool_arg("noPinMarker"),
+        thinner_lines: cmd.bool_arg("thinnerLines"),
+        high_contrast: cmd.bool_arg("highContrast"),
+        monochrome: cmd.bool_arg("monochrome"),
+    };
+    let out_name = if cmd.args[1].set {
+        PathBuf::from(cmd.str_arg("svg"))
+    } else {
+        PathBuf::from(format!("{}.svg", cmd.str_arg("dig")))
+    };
+    let svg = svg::export_svg(&loaded.data, &loaded.library, &opts, None).map_err(err)?;
+    std::fs::write(&out_name, svg)
+        .map_err(|_| err(format!("Error writing file {}.", out_name.display())))?;
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// `stats` command
+// ---------------------------------------------------------------------------
+
+fn run_stats_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
+    let path = PathBuf::from(cmd.str_arg("dig"));
+    let err = |cause: String| CliError::with_cause("Error while creating the stats file!", cause);
+    let loaded = load_circuit(&path).map_err(err)?;
+    let model = create_model_with_library(&loaded.data, &loaded.library)
+        .map_err(|e| err(format!("{} ({})", path.display(), e.message)))?;
+
+    // Java `Statistics`: aggregate model nodes by (name, inputs, bits, addrBits).
+    // Pull-resistor rows are recorded by the builder alongside the nodes.
+    let mut rows: BTreeMap<(String, u32, u32, u32), u32> = BTreeMap::new();
+    for e in &model.stats_entries {
+        *rows
+            .entry((e.name.clone(), e.inputs, e.data_bits, e.addr_bits))
+            .or_insert(0) += 1;
+    }
+
+    let mut csv = String::new();
+    csv.push_str("Component,Inputs,Bits,Addr. Bits,Number\n");
+    let cell = |v: u32| if v == 0 { String::new() } else { v.to_string() };
+    for ((name, inputs, bits, addr), count) in rows {
+        csv.push_str(&format!(
+            "{name},{},{},{},{count}\n",
+            cell(inputs),
+            cell(bits),
+            cell(addr)
+        ));
+    }
+
+    if cmd.args[1].set {
+        let csv_path = PathBuf::from(cmd.str_arg("csv"));
+        std::fs::write(&csv_path, csv).map_err(|e| err(io_cause(&csv_path, e)))?;
+    } else {
+        out.push_str(&csv);
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// `run` command
+// ---------------------------------------------------------------------------
+
+fn run_run_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
+    let err = |cause: String| CliError::with_cause("Error running the circuit!", cause);
+    let path = PathBuf::from(cmd.str_arg("dig"));
+    let loaded = load_circuit(&path).map_err(err)?;
+    let mut model = create_model_with_library(&loaded.data, &loaded.library)
+        .map_err(|e| err(format!("{} ({})", path.display(), e.message)))?;
+
+    let clocks = model.clocks.clone();
+    if clocks.is_empty() {
+        return Err(err("No running clock found in circuit!".into()));
+    }
+    let mut active: Vec<(usize, u32, bool)> = Vec::new();
+    let mut thread_runner_count = 0usize;
+    for c in &clocks {
+        if c.frequency > 0 {
+            let freq = c.frequency.max(1);
+            let delay = 500_000 / freq;
+            let fast = delay < 1;
+            if fast {
+                thread_runner_count += 1;
+            }
+            active.push((c.id, freq, fast));
+        }
+    }
+    if thread_runner_count > 1 {
+        return Err(err(
+            "Only one clock component with high frequency is allowed.".into(),
+        ));
+    }
+    if active.is_empty() {
+        return Err(err("No running clock found in circuit!".into()));
+    }
+
+    if loaded.data.attributes.bool_or("preloadProgram", false) {
+        let file = loaded.data.attributes.string("preloadProgramFile");
+        let big_endian = loaded.data.attributes.bool_or("bigEndianSetting", false);
+        preload_program_memory(&mut model, Some(&path), &file, big_endian)
+            .map_err(|e| err(e.message))?;
+    }
+
+    model.init();
+    if !model.is_running() {
+        // Closed during init (e.g. a burn error): Java never fires STARTED, so
+        // no runner starts and the process exits cleanly.
+        return Ok(0);
+    }
+
+    let period_us = |freq: u32| 500_000u64 / freq.max(1) as u64;
+    let start = std::time::Instant::now();
+    let mut next: Vec<std::time::Instant> = active
+        .iter()
+        .map(|(_, freq, fast)| {
+            if *fast {
+                start
+            } else {
+                start + std::time::Duration::from_micros(period_us(*freq))
+            }
+        })
+        .collect();
+
+    while model.is_running() {
+        let mut did_tick = false;
+        for (i, (id, freq, fast)) in active.iter().enumerate() {
+            let now = std::time::Instant::now();
+            if *fast || now >= next[i] {
+                let cur = model.signal(*id).value & 1;
+                if let Err(e) = model.drive(*id, 1 - cur, 0) {
+                    return Err(err(e.message));
+                }
+                model.do_step();
+                did_tick = true;
+                if !*fast {
+                    next[i] += std::time::Duration::from_micros(period_us(*freq));
+                }
+                if !model.is_running() {
+                    break;
+                }
+            }
+        }
+        if !did_tick {
+            let now = std::time::Instant::now();
+            let wake = next.iter().min().copied().unwrap_or(now);
+            if wake > now {
+                std::thread::sleep(wake - now);
+            }
+        }
+    }
+    Ok(0)
 }
 
 // ---------------------------------------------------------------------------

@@ -9,9 +9,78 @@ use crate::pins::{
 };
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::bits::{bits_up, mask, sign_extend, signed_flag_mask};
-use digital_core::model::{CoreError, CoreResult, Model, Node, Signal, SignalId, WriteCtx};
+use digital_core::model::{
+    CoreError, CoreResult, Model, Node, Signal, SignalId, StatsEntry, WriteCtx,
+};
 use digital_core::testing_parser::JavaRandom;
 use digital_formats::DigElement;
+
+/// Java `Statistics` contribution of one element, using the model node class
+/// simple name and the `Countable` getters (`data_bits`, `inputs`, `addr_bits`).
+fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
+    let a = &el.attributes;
+    let name = el.element_name.as_str();
+    let bits = a.bits();
+    let addr_bits = || a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+    Some(match name {
+        "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" => {
+            StatsEntry::countable(name, bits, input_count as u32, 0)
+        }
+        "Not" => StatsEntry::countable("Not", bits, 1, 0),
+        "Add" | "Sub" | "Mul" | "Neg" | "Comparator" => StatsEntry::countable(name, bits, 0, 0),
+        "Multiplexer" => {
+            let sel = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            StatsEntry::countable("Multiplexer", bits, 1 << sel, sel)
+        }
+        "Demultiplexer" => {
+            let sel = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            StatsEntry::countable("Demultiplexer", bits, 0, sel)
+        }
+        "Decoder" => {
+            let sel = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
+            StatsEntry::countable("Decoder", 1, 0, sel)
+        }
+        "Driver" | "DriverInvSel" => StatsEntry::countable(name, bits, 0, 0),
+        "D_FF" => StatsEntry::countable("FlipflopD", bits, 0, 0),
+        "D_FF_AS" => StatsEntry::countable("FlipflopDAsync", bits, 0, 0),
+        "JK_FF" => StatsEntry::plain("FlipflopJK"),
+        "JK_FF_AS" => StatsEntry::plain("FlipflopJKAsync"),
+        "T_FF" => StatsEntry::plain("FlipflopT"),
+        "Counter" => StatsEntry::plain("Counter"),
+        "CounterPreset" => StatsEntry::plain("CounterPreset"),
+        "ROM" => StatsEntry::countable("ROM", bits, 0, addr_bits()),
+        "EEPROM" => StatsEntry::countable("EEPROM", bits, 0, addr_bits()),
+        "RAMDualPort" | "EEPROMDualPort" | "RAMSinglePort" | "RAMSinglePortSel" | "RAMAsync"
+        | "BlockRAMDualPort" | "RAMDualAccess" | "RegisterFile" => {
+            StatsEntry::countable(name, bits, 0, addr_bits())
+        }
+        "Register" => StatsEntry::countable("Register", bits, 0, 0),
+        "GraphicCard" => {
+            let width = a.int_or("graphicWidth", 160).max(1) as usize;
+            let height = a.int_or("graphicHeight", 100).max(1) as usize;
+            let size = width.saturating_mul(height).saturating_mul(2).max(1);
+            let mut a_bits = 1u32;
+            while a_bits < 64 && (1u64 << a_bits) < size as u64 {
+                a_bits += 1;
+            }
+            StatsEntry::countable("GraphicCard", bits, 0, a_bits)
+        }
+        "PriorityEncoder" => {
+            let sel = a.int_or("Selector Bits", 1).clamp(1, 8) as u32;
+            StatsEntry::countable("PriorityEncoder", 1, 1 << sel, 0)
+        }
+        "Monoflop" => StatsEntry::plain("Monoflop"),
+        "Terminal" => StatsEntry::plain("Terminal"),
+        "PowerSupply" => StatsEntry::plain("PowerSupply"),
+        "BusSplitter" => StatsEntry::plain("BusSplitter"),
+        "LookUpTable" => StatsEntry::plain("LookUpTable"),
+        "BitSelector" => StatsEntry::plain("BitSelector"),
+        "Delay" => StatsEntry::plain("Delay"),
+        "PRNG" => StatsEntry::plain("PRNG"),
+        "PinControl" => StatsEntry::plain("PinControl"),
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GateKind {
@@ -1791,6 +1860,7 @@ pub fn instantiate_monoflop(
     global_clock: SignalId,
 ) -> CoreResult<()> {
     let a = &el.attributes;
+    model.add_stats(StatsEntry::plain("Monoflop"));
     check_bits(&model.signals[inputs[0]], 1)?;
     check_bits(&model.signals[inputs[1]], 1)?;
     let delay = a.int_or("timerDelay", 1).max(1);
@@ -1831,6 +1901,9 @@ pub fn instantiate(
     outputs: &[SignalId],
     model: &mut Model,
 ) -> CoreResult<()> {
+    if let Some(entry) = element_stats(el, inputs.len()) {
+        model.add_stats(entry);
+    }
     let a = &el.attributes;
     let pin_attr = || {
         let p = a.string("pinNumber");

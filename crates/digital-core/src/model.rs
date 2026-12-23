@@ -365,6 +365,31 @@ impl WriteCtx {
 }
 
 /// The model (Java `Model`): owns signals, nodes and buses.
+/// One Java `Statistics` row contribution: a model node's class simple name and
+/// its `Countable` metadata (zeros when the node is not countable).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatsEntry {
+    pub name: String,
+    pub data_bits: u32,
+    pub inputs: u32,
+    pub addr_bits: u32,
+}
+
+impl StatsEntry {
+    pub fn countable(name: &str, data_bits: u32, inputs: u32, addr_bits: u32) -> Self {
+        Self {
+            name: name.to_string(),
+            data_bits,
+            inputs,
+            addr_bits,
+        }
+    }
+
+    pub fn plain(name: &str) -> Self {
+        Self::countable(name, 0, 0, 0)
+    }
+}
+
 pub struct Model {
     pub signals: Vec<Signal>,
     nodes: Vec<Option<Box<dyn Node>>>,
@@ -384,6 +409,8 @@ pub struct Model {
     pub clocks: Vec<ClockRef>,
     /// All named signals in registration order (Java `Model.signals`).
     pub registered_signals: Vec<SignalRegistration>,
+    /// Java `Statistics` node contributions recorded while building.
+    pub stats_entries: Vec<StatsEntry>,
     /// `Reset` elements whose output is released after the first init step.
     pub resets: Vec<ResetRef>,
     error: Option<CoreError>,
@@ -424,6 +451,7 @@ impl Model {
             test_outputs: Vec::new(),
             clocks: Vec::new(),
             registered_signals: Vec::new(),
+            stats_entries: Vec::new(),
             resets: Vec::new(),
             error: None,
             error_event: false,
@@ -442,6 +470,11 @@ impl Model {
     /// Creates a plain `ObservableValue`-style signal.
     pub fn new_signal(&mut self, name: &str, bits: u32) -> SignalId {
         self.add_signal(Signal::new(name, bits))
+    }
+
+    /// Records one Java `Statistics` node contribution.
+    pub fn add_stats(&mut self, entry: StatsEntry) {
+        self.stats_entries.push(entry);
     }
 
     /// Registers a node and subscribes it to the given input signals.

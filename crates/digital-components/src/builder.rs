@@ -18,13 +18,43 @@ use crate::pins::{
 };
 use crate::switch_net::{SwitchKind, SwitchNetDef, SwitchNetworkNode, SwitchSpec};
 use digital_core::attrs::AttrValue;
-use digital_core::model::{CoreError, CoreResult, Model, Node, Pull, Signal, SignalId, WriteCtx};
+use digital_core::model::{
+    CoreError, CoreResult, Model, Node, Pull, Signal, SignalId, StatsEntry, WriteCtx,
+};
 use digital_formats::{CircuitData, DigElement, DigFile, Library};
 use digital_hgs::ObjRef;
 use std::collections::{HashMap, HashSet};
 
 /// A circuit coordinate in a flattening namespace (0 = top level).
 type Coord = (usize, i64, i64);
+
+/// Whether the Java element is a `Node` (so its outputs can observe a
+/// `CommonBusValue` counted by `Statistics`). Wiring/IO elements such as
+/// `In`, `Const`, `PullUp` and `Switch` are only `Element`s.
+fn is_java_node_element(name: &str) -> bool {
+    !matches!(
+        name,
+        "In" | "Out"
+            | "LED"
+            | "Const"
+            | "Ground"
+            | "VDD"
+            | "PullUp"
+            | "PullDown"
+            | "Clock"
+            | "Reset"
+            | "Switch"
+            | "DiodeForward"
+            | "DiodeBackward"
+            | "Fuse"
+            | "BitExtender"
+            | "Probe"
+            | "Splitter"
+            | "Tunnel"
+            | "LightBulb"
+            | "AsyncSeq"
+    )
+}
 
 struct UnionFind {
     parent: Vec<usize>,
@@ -401,6 +431,42 @@ pub(crate) fn read_hex_data_file(path: &std::path::Path) -> CoreResult<String> {
     Ok(tokens.join(","))
 }
 
+/// Java `ProgramMemoryLoader.preInit`: loads a hex file into the model's
+/// program memory node(s) before `init()`.
+pub fn preload_program_memory(
+    model: &mut Model,
+    base_file: Option<&std::path::Path>,
+    file_name: &str,
+    _big_endian: bool,
+) -> CoreResult<()> {
+    let load_err = || CoreError::new("Error loading the program memory.");
+    let base_dir = base_file.and_then(|p| p.parent());
+    let path = resolve_rom_file(base_dir, file_name);
+    let text = read_hex_data_file(&path).map_err(|_| load_err())?;
+    let mut data: Vec<u64> = Vec::new();
+    for tok in text.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let v = u64::from_str_radix(t.trim_start_matches("0x"), 16).map_err(|_| load_err())?;
+        data.push(v);
+    }
+    let nodes = model.program_memory_nodes();
+    match nodes.len() {
+        0 => Err(CoreError::new(
+            "No program memory found! The program memory needs to be flagged as such.",
+        )),
+        1 => {
+            model.set_program_memory(nodes[0], &data);
+            Ok(())
+        }
+        _ => Err(CoreError::new(
+            "If programs are to be loaded into several RAMs, all RAMs must have different labels!",
+        )),
+    }
+}
+
 /// Resolves a ROM file path using the lookup order of Java `FileLocator`:
 /// 1. the path itself (relative paths anchored at the circuit's directory),
 /// 2. `<circuit dir>/<file name>` (`new File(baseFile.getParentFile(), file.getName())`),
@@ -599,6 +665,7 @@ fn build_into(
         let mut drivers: Vec<(SignalId, Pull)> = Vec::new();
         let mut consumer_count = 0usize;
         let mut has_switch = false;
+        let mut has_node_driver = false;
         let mut bits_hint: Option<u32> = None;
         for &(ii, pi) in list {
             pin_net.insert((ii, pi), net_id);
@@ -612,6 +679,9 @@ fn build_into(
                 }
             } else if let Some(sig) = fe.out_sig[pi] {
                 drivers.push((sig, pin.pull));
+                if is_java_node_element(&fe.el.element_name) {
+                    has_node_driver = true;
+                }
             }
             if pin.dir != PinDir::Input && bits_hint.is_none() {
                 bits_hint = Some(output_bits(&fe.el, &pin.name));
@@ -690,6 +760,23 @@ fn build_into(
             } else {
                 let out = model.add_bus(outs, "net")?;
                 let pull = model.buses.last().map(|b| b.resistor).unwrap_or(Pull::None);
+                if has_node_driver {
+                    if pull == Pull::PullUp {
+                        model.add_stats(StatsEntry::countable(
+                            "pullUp",
+                            model.signals[out].bits,
+                            0,
+                            0,
+                        ));
+                    } else if pull == Pull::PullDown {
+                        model.add_stats(StatsEntry::countable(
+                            "pullDown",
+                            model.signals[out].bits,
+                            0,
+                            0,
+                        ));
+                    }
+                }
                 net_info.push(NetBuild {
                     resolved: out,
                     pull,
@@ -770,6 +857,19 @@ fn build_into(
             }
         }
         let bits = a.bits();
+        match name {
+            "NFET" | "PFET" | "FGNFET" | "FGPFET" => {
+                model.add_stats(StatsEntry::countable(name, bits, 0, 0))
+            }
+            "TransGate" => model.add_stats(StatsEntry::plain("TransGate")),
+            "Relay" | "RelayDT" => model.add_stats(StatsEntry::countable(
+                name,
+                bits,
+                a.int_or("poles", 1).max(0) as u32,
+                0,
+            )),
+            _ => {}
+        }
         match name {
             "NFET" | "PFET" | "FGNFET" | "FGPFET" => {
                 if inputs.len() != 1 || terms.len() != 2 {
@@ -924,6 +1024,36 @@ fn build_into(
                     unidirectional: false,
                 });
             }
+            _ => {}
+        }
+    }
+
+    // Java `Statistics` counts a switch-net pull resistor only if the bus is
+    // observed by an Element node output (NFET/PFET/FG*/Relay/TransGate are
+    // Nodes; Switch/Fuse are not).
+    let mut node_switch_net = vec![false; switch_nets.len()];
+    for spec in &switch_specs {
+        let is_node = matches!(
+            spec.kind,
+            SwitchKind::Nfet
+                | SwitchKind::Pfet
+                | SwitchKind::FgNfet { .. }
+                | SwitchKind::FgPfet { .. }
+                | SwitchKind::TransGate
+                | SwitchKind::Relay { .. }
+        );
+        if is_node {
+            node_switch_net[spec.left] = true;
+            node_switch_net[spec.right] = true;
+        }
+    }
+    for (sidx, net) in switch_nets.iter().enumerate() {
+        if !node_switch_net[sidx] {
+            continue;
+        }
+        match net.pull {
+            Pull::PullUp => model.add_stats(StatsEntry::countable("pullUp", net.bits, 0, 0)),
+            Pull::PullDown => model.add_stats(StatsEntry::countable("pullDown", net.bits, 0, 0)),
             _ => {}
         }
     }

@@ -7,5 +7,8 @@ pub mod keys;
 pub mod pins;
 pub mod switch_net;
 
-pub use builder::{create_model, create_model_with_library, create_model_with_testcase_generic};
+pub use builder::{
+    create_model, create_model_with_library, create_model_with_testcase_generic,
+    preload_program_memory,
+};
 pub use generic::{GenericResolver, ResolvedCircuit};

@@ -1,0 +1,1919 @@
+{
+  "oracle": "Digital v0.31",
+  "generated_by": "scripts/check_cli_commands.py",
+  "summary": {
+    "svg": {
+      "default_total": 34,
+      "default_exact": 33,
+      "default_diffs": [
+        "combinatorial/MultiplyTest.dig"
+      ],
+      "flags_total": 30,
+      "flags_exact": 30,
+      "default_output_match": true,
+      "write_error_match": true
+    },
+    "stats": {
+      "total": 189,
+      "exact": 169,
+      "diff": 0,
+      "unsupported": 19,
+      "both_error": 1,
+      "error_mismatch": 0,
+      "unsupported_files": [
+        "74xx/counter.dig",
+        "74xx/traficDiodeInv.dig",
+        "74xx/traficInv.dig",
+        "combinatorial/MultiplyTest.dig",
+        "generic/modify/Conway/discrete.dig",
+        "misc/BillieJean.dig",
+        "misc/DebugExample.dig",
+        "misc/MIDIexample.dig",
+        "misc/Telnet.dig",
+        "processor/IO/Keyboard.dig",
+        "processor/IO/LedMatrix.dig",
+        "processor/IntrExample.dig",
+        "processor/ProcessorVonNeumann.dig",
+        "processor/VGAExample.dig",
+        "sequential/async/muller-pipeline.dig",
+        "sequential/async/oscillator.dig",
+        "sequential/conway/Conway.dig",
+        "sequential/conway/cell.dig",
+        "sequential/conway/descrete.dig"
+      ],
+      "diff_files": [],
+      "csv_total": 2,
+      "csv_exact": 2
+    },
+    "run": {
+      "total": 6,
+      "exact": 6,
+      "diffs": []
+    }
+  },
+  "svg": {
+    "summary": {
+      "default_total": 34,
+      "default_exact": 33,
+      "default_diffs": [
+        "combinatorial/MultiplyTest.dig"
+      ],
+      "flags_total": 30,
+      "flags_exact": 30,
+      "default_output_match": true,
+      "write_error_match": true
+    },
+    "cases": [
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Bus.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Comp.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Comp7485.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Comp7485Parall.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/CompEN.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Dadda-inc.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/DaddaMultiplier.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/DemuxCas.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAddSub_RC.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdderCLA.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdderNaive.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdderRC.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdderRCSig.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdderRC_CLA.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullSub.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullSub2.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullSubNaive.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullSubRC.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/HalfAdder.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/HalfSub.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/LUT.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Multiply.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Multiply16Bit.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Multiply8Bit.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Multiply8BitTable.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/MultiplyTest.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": false,
+        "first_diff": [
+          "-   width=\"77.7mm\"",
+          "-   height=\"56.85mm\"",
+          "-   viewBox=\"114 -81 518 379\">"
+        ]
+      },
+      {
+        "path": "combinatorial/Xor1.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Xor2.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/Xor3.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/demux.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/mux.dig",
+        "flags": [],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-ieee"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-ieee"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-ieee"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-ieee"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-ieee"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-ieee"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-LaTeX"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-LaTeX"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-LaTeX"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-LaTeX"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-LaTeX"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-LaTeX"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-pinsInMathMode"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-pinsInMathMode"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-pinsInMathMode"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-pinsInMathMode"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-pinsInMathMode"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-pinsInMathMode"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-highContrast"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-highContrast"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-highContrast"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-highContrast"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-highContrast"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-highContrast"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-monochrome"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-monochrome"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-monochrome"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-monochrome"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-monochrome"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-monochrome"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-noShapeFilling"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noShapeFilling"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-noShapeFilling"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noShapeFilling"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-noShapeFilling"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noShapeFilling"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-smallIO"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-smallIO"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-smallIO"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-smallIO"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-smallIO"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-smallIO"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-noPinMarker"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noPinMarker"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-noPinMarker"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noPinMarker"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-noPinMarker"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-noPinMarker"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-thinnerLines"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-thinnerLines"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-thinnerLines"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-thinnerLines"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-thinnerLines"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-thinnerLines"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "flags": [
+          "-hideTest"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-hideTest"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "flags": [
+          "-hideTest"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-hideTest"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "flags": [
+          "-hideTest"
+        ],
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true,
+        "flag": "-hideTest"
+      },
+      {
+        "case": "default_output_name",
+        "expected_file": "FullAdder.dig.svg",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "case": "write_error",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "match": true,
+        "java_message": [
+          "Error while creating the SVG file!",
+          "Error writing file <OUT>."
+        ],
+        "rust_message": [
+          "Error while creating the SVG file!",
+          "Error writing file <OUT>."
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "summary": {
+      "total": 189,
+      "exact": 169,
+      "diff": 0,
+      "unsupported": 19,
+      "both_error": 1,
+      "error_mismatch": 0,
+      "unsupported_files": [
+        "74xx/counter.dig",
+        "74xx/traficDiodeInv.dig",
+        "74xx/traficInv.dig",
+        "combinatorial/MultiplyTest.dig",
+        "generic/modify/Conway/discrete.dig",
+        "misc/BillieJean.dig",
+        "misc/DebugExample.dig",
+        "misc/MIDIexample.dig",
+        "misc/Telnet.dig",
+        "processor/IO/Keyboard.dig",
+        "processor/IO/LedMatrix.dig",
+        "processor/IntrExample.dig",
+        "processor/ProcessorVonNeumann.dig",
+        "processor/VGAExample.dig",
+        "sequential/async/muller-pipeline.dig",
+        "sequential/async/oscillator.dig",
+        "sequential/conway/Conway.dig",
+        "sequential/conway/cell.dig",
+        "sequential/conway/descrete.dig"
+      ],
+      "diff_files": [],
+      "csv_total": 2,
+      "csv_exact": 2
+    },
+    "cases": [
+      {
+        "path": "74xx/74xx_xor.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/CrazySmallCPU.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/counter.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "74xx/decimalCounter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/hexCounter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/trafic.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/traficDiode.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "74xx/traficDiodeInv.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "74xx/traficInv.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "cmos/CAS_RAS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/and.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/d-tg-ff.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/d-tg-ff2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/dec.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/eprom.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/inverter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/nand.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/nand3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/nor.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/nor3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/openDrainBus.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/or.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/prom.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/rom.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/sram.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/sram_simple.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/tristateOut.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "cmos/xor.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Adder8bit.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Bus.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Comp.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Comp7485.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Comp7485Parall.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/CompEN.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Dadda-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/DaddaMultiplier.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/DemuxCas.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAddSub_RC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdderCLA.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdderNaive.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdderRC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdderRCSig.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullAdderRC_CLA.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullSub.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullSub2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullSubNaive.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/FullSubRC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/HalfAdder.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/HalfSub.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/LUT.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Multiply.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Multiply16Bit.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Multiply8Bit.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Multiply8BitTable.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/MultiplyTest.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "combinatorial/Xor1.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Xor2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/Xor3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/demux.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "combinatorial/mux.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/TestBarrelShifter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/TestBarrelShifter2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/barrelShifter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/barrelShifter2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/shift-fixed-arith-right-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/shift-fixed-left-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/shift-fixed-right-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/barrelShifter/shift-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/gray/GrayCounter.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/gray/GrayFinal-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/gray/GrayNode-inc.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/gray/TestGray.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/Conway/GenericConway.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/Conway/discrete.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "generic/modify/Conway/genCell.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/Conway/lut.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genAllBitsSet.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genAllBitsSetTest.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genAnd.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genAndTest.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genReg.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "generic/modify/genRegTest.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "graphicRam/col1.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "graphicRam/col2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "graphicRam/col3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hazard/Hazard.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hazard/HazardA.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hazard/HazardB.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hazard/Oscillation.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hdl/BASYS3_IOs.dig",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "status": "both_error",
+        "java_first_line": "创建统计文件时遇到错误！",
+        "rust_first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "hdl/BASYS3_lightchase.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "hdl/TinyFPGA_BX_SOS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "misc/BillieJean.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "misc/DebugExample.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "misc/MIDIexample.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "misc/Telnet.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "misc/TextFormatExample.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/andNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/inverterNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/nandNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/norNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/orNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/xnor.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "nmos/xorNmos.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/GAL2v3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/PAL.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/PAL2v3.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/PLA.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/WiredAnd.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "pld/WiredOr.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/ALU.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/ASR.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/LSL.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/LSR.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/SWAP.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ALU/SWAPN.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/HDLExample.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/GPI.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/GPI_HDL.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/GPO.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/Graphics.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/Keyboard.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "processor/IO/LedMatrix.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "processor/IO/Terminal.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/TestIO.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IO/readSelect.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/IntrExample.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "processor/Processor.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ProcessorHDL.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ProcessorHDLTest.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ProcessorIntr.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ProcessorTest.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/ProcessorVonNeumann.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "processor/VGAExample.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "processor/VGA/JKen.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/VGA/Palette.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/VGA/VGA.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/VGA/core.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/VGA/sync.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/VGA/textMode.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Branch.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/ClockDiv.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Control.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Flags.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/FlagsRW.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/ImReg.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Interrupt.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Memory.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/PC-HDL.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/PC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/PCintr.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/RSpSet.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/Register.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/RegisterOpt.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/SignExt.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "processor/core/WDmuxCtrl.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/Counter-D.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/Counter-JK.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/Counter-T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D-MS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D-T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D-T2.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D-TransmissionGate.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/D_NAND.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/JK-MS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/JK-T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/Prescaler.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/RS-C.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/RS-MS-Simp.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/RS-MS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/RS-T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/RS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/SPI.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/T-MS.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/async/muller-c.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/async/muller-pipeline.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "sequential/async/oscillator.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "sequential/conway/Conway.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "sequential/conway/cell.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "sequential/conway/cellLUT.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/conway/descrete.dig",
+        "java_exit": 0,
+        "rust_exit": 200,
+        "status": "unsupported",
+        "first_line": "Error while creating the stats file!"
+      },
+      {
+        "path": "sequential/multip_D_notWorking.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/multip_D_working.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/multip_D_working_T.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      },
+      {
+        "path": "sequential/multip_D_working_detail.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "status": "exact"
+      }
+    ],
+    "csv_cases": [
+      {
+        "path": "combinatorial/FullAdder.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      },
+      {
+        "path": "combinatorial/CompRC.dig",
+        "java_exit": 0,
+        "rust_exit": 0,
+        "match": true
+      }
+    ]
+  },
+  "run": {
+    "summary": {
+      "total": 6,
+      "exact": 6,
+      "diffs": []
+    },
+    "cases": [
+      {
+        "case": "noclock.dig",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "match": true,
+        "java_message": [
+          "Error running the circuit!",
+          "No running clock found in circuit!"
+        ],
+        "rust_message": [
+          "Error running the circuit!",
+          "No running clock found in circuit!"
+        ]
+      },
+      {
+        "case": "clock_nort.dig",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "match": true,
+        "java_message": [
+          "Error running the circuit!",
+          "No running clock found in circuit!"
+        ],
+        "rust_message": [
+          "Error running the circuit!",
+          "No running clock found in circuit!"
+        ]
+      },
+      {
+        "case": "clock_two_fast.dig",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "match": true,
+        "java_message": [
+          "Error running the circuit!",
+          "Only one clock component with high frequency is allowed."
+        ],
+        "rust_message": [
+          "Error running the circuit!",
+          "Only one clock component with high frequency is allowed."
+        ]
+      },
+      {
+        "case": "missing_file",
+        "java_exit": 200,
+        "rust_exit": 200,
+        "match": true,
+        "java_message": [
+          "Error running the circuit!",
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-j5yi6joz\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+        ],
+        "rust_message": [
+          "Error running the circuit!",
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-j5yi6joz\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+        ]
+      },
+      {
+        "case": "clock_fast.dig",
+        "java_status": "timeout",
+        "rust_status": "timeout",
+        "java_stdout": "",
+        "rust_stdout": "",
+        "match": true
+      },
+      {
+        "case": "clock_rt.dig",
+        "java_status": "timeout",
+        "rust_status": "timeout",
+        "java_stdout": "",
+        "rust_stdout": "",
+        "match": true
+      }
+    ]
+  }
+}
