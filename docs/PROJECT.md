@@ -318,6 +318,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-23 | **M1 切片 3 修复：电路 `romContent` 内嵌 ROM 数据覆盖（`CrazySmallCPU` 通过）**：`builder.rs` 解析根属性 `romContent` 的旧 `storedRoms`（`<entry><string>Label</string><data>…</data>`）与新 `romList/roms`（`romData/dataField` 及 `romFile/romFile+bigEndian`，相对电路父目录读取 Logisim `v2.0 raw` hex），展平完成后按最终标签（`*` 替换后）写入 `ROM`/`EEPROM`/`EEPROMDualPort` 的 `Data`；对齐 Java `ModelCreator.createModel → romManager.applyTo`；新增 2 个 builder 单测（旧/新格式覆盖默认数据）；清理临时调试例 `dbg_cpu.rs` 与 v0.31 examples 下误放的 `zz_*` 草稿 | `crates/digital-components/src/builder.rs`、`docs/parity/tools/m1_cli_progress.json` | `d194d99` | `CLI test` v0.31 examples **87/98**（带 `--lib`；`74xx/CrazySmallCPU.dig` `passed`，oracle 同为 `passed`）；`cargo test --workspace` 47 全过；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过；`check_docs.py`、`gen_tokens.py --check` 通过 |
 | 2026-12-23 | **M1 切片 4a：处理器元件与测试初始化**：实现 `Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard` 引脚/行为；`valueIsProbe` 探针（Register/D_FF/D_FF_AS/JK_FF/T_FF/Counter）+ `add_probe_signal`；`Model` 接入 `SignalSetter`/`set_signal_by_name`、`RAMInterface`/`ProgramMemory` 查找写入、`Reset` 释放；`testing_executor` 的 `init/memory/program` 落地；`processor/HDLExample.dig` 通过 | `crates/digital-components/src/{elements,pins}.rs`、`crates/digital-core/src/{model,testing_executor}.rs`、`docs/parity/tools/m1_cli_progress.json` | `49a4e12` | `CLI test` v0.31 examples **88/98**（带 `--lib`；剩余 10 个均为 Generic 未实现）；`cargo test --workspace` 测试全过；`fmt`/`clippy -D warnings`/`check_docs.py`/`gen_tokens.py --check` 通过 |
 | 2026-12-23 | **M1 切片 4b：Generic 电路解析 + HGS 解释器（98/98 全过）**：新增 `digital-hgs` crate（词法/AST/语法/求值/内建/宿主对象与函数/语句缓存）；`digital-components` 新增 `generic.rs`（ResolveGenerics：GenericInitCode/父电路 args/Testcase args、GenericCode 阶段、`addWire`/`addComponent`/`setCircuit`、`global` 写锁、`args` 回退链、`export`、导线合并与 T 型端点切分）与 `keys.rs`（AllowSetAttributes 键元数据）；`builder.rs` 顶层/子电路接入 GenericResolver；`digital-cli` 传 Testcase generic；新增 64 个测试（hgs 58、generic 4、keys 3 等） | `crates/digital-hgs/`、`crates/digital-components/src/{generic,keys,builder,lib}.rs`、`crates/digital-cli/src/lib.rs`、`Cargo.toml`、`docs/parity/tools/m1_cli_progress.json` | `e0743d7` | `CLI test` v0.31 examples **98/98**（带 `--lib` 全过；`ProcessorTest`/`ProcessorHDLTest`/9 个 Generic 文件全通过）；`cargo test --workspace` **111** 全过；`fmt`/`clippy -D warnings`/`check_docs.py`/`gen_tokens.py --check` 通过 |
+| 2026-12-23 | **M1 切片 5：第二批元件 + master `dig/test` 基线对齐**：新增 `Relay`/`RelayDT`、`Monoflop`、`PRNG`、`PinControl`、`JK_FF_AS`、`CounterPreset`、`LookUpTable`、`RAMAsync`、`BlockRAMDualPort`、`RAMDualAccess`、`RegisterFile`、`BitSelector`、`PriorityEncoder`、`Probe`、`NotConnected`；`Switch` 支持 `switchActsAsInput`；`In` 支持 `isHighZ` 双向与 `_out` 列；HGS 支持 `loadHex`/`loadFile`；`keys.rs` 支持 `inverterConfig`/`Data`；ROM 文件 `FileLocator` 同名回退；`Model::clear_init_error_notification` 对齐 Java init 后挂 `ERROR_OCCURRED` 监听；`check_cli_examples.py` 增加退出码一致性统计；新增 14 个自包含集成测试 | `crates/digital-components/src/{builder,elements,generic,keys,pins,switch_net}.rs`、`crates/digital-components/tests/dig_test_components.rs`、`crates/digital-core/src/{model,testing_executor}.rs`、`crates/digital-hgs/src/eval.rs`、`scripts/check_cli_examples.py`、`docs/parity/tools/{m1_cli_progress,m1_dig_test_progress}.json` | `6fe1b2d` | `CLI test`：v0.31 `examples` **98/98**（退出码一致 98/98）；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败精确复现），36 个无测试文件全部退出码 1（`no test cases given`）；`cargo test --workspace` **126** 全过；fmt/clippy `-D warnings`/check_docs/gen_tokens 全过 |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -350,7 +351,20 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - `cargo test --workspace`：**111 个测试全过**（scene 8、digital-core 18、digital-formats 6+1、digital-components 14、digital-hgs 3+14+12+13+16=58、digital-cli 6、app 0）；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过。
   - 关键实现要点：`ProcessorTest`/`ProcessorHDLTest` 分别依赖 `TestIO.dig` 泛型子电路（`Register{valueIsProbe,Label="*"}`、`Const{generic="this.Value=args.addr;"}`、`GenericInitCode{addr:=2;}`，实例 `generic="addr:=3/32;"`）；`Generic` 解析在 builder 展平阶段按父子 args 链逐层解析；`Testcase` generic 代码只在顶层电路 `isGeneric` 且属性原串非空时生效。
   - 新增 `normalize_wires`（移植 `WireConsistencyChecker`/`WireMerger`）：解析后对整个电路的导线做同向共线合并，并在垂直/斜线端点处切分共线导线（T 型连接变成共享端点）；`genRegTest.dig` 的 `addWire(-1,-4,-1,bits*4-3)` 一类总线式纵向导线依赖此步。
-  - `digital-hgs` 已知偏差（不影响 v0.31 语料）：模板模式（`<?...?>`/`print/format/loadFile/loadHex`）未实现；运行期错误无 Java 的 `; line N` 后缀；闭包捕获声明时作用域快照（递归可用，外层变量后续回写不共享）；空返回值的 `:=` 存 `Null`；`binLn2(Long.MAX_VALUE)` 防溢出返回 63。
+  - `digital-hgs` 已知偏差：`loadHex`/`loadFile` 已接入（`loadHex` 返回逗号分隔 hex 字符串供 `Data` 使用；Java 返回 DataField 对象），模板模式（`<?...?>`）与 `print`/`format` 未实现；运行期错误无 Java 的 `; line N` 后缀；闭包捕获声明时作用域快照（递归可用，外层变量后续回写不共享）；空返回值的 `:=` 存 `Null`；`binLn2(Long.MAX_VALUE)` 防溢出返回 63。
+- **M1 切片 5 实跑确认的细节（`6fe1b2d`）**：
+  - `TestExecutor` 错误监听时序：`model.init()` 内部的异常由 `Model.doStep` 捕获并调 `Model.errorOccurred(e)` → 若模型尚未关闭则发 `ERROR_OCCURRED` 并 `close()`（`state=CLOSED`）；Java 的 `TestExecutor.errorOccurred` 监听器与 CLI 的 `ErrorDetector` 都在 `init()` 之后才挂上，所以 init 期 burn 只关模型，测试照常跑行并因值不符报 `failed (N%)`（N 由 `failedPercent()` 整除得出，passedCount=0 时为 100），退出码为失败用例数。init 后的错误才被 `ErrorDetector` 捕获：`tr.isErrorOccurred()=true` 打印 `failed due to an error`，随后 `errorDetector.check()` 抛异常再计一次 errorCount（所以 1 个出错用例最终退出码为 2，且多打一行 `<label>: <cause>`）。
+  - `FileLocator.locate()`（ROM 文件定位）：构造 `new FileLocator(romFile)` 时 `filename = romFile.getName()`（basename），先查原路径存在性，再查 `new File(baseFile.getParentFile(), filename)`。`newRomManger/main.dig` 存了 `/home/sula/.../rom_A.hex`，Java 在 Windows 上靠这一步回退到电路目录下的 `rom_A.hex` 成功加载；Rust `resolve_rom_file` 复刻该回退（Windows 下 `/home/...` `is_absolute()` 为 false 但 `join` 会替换根，因此必须显式按 basename 再试一次）。
+  - `Relay` 线圈高阻（in1/in2 任一 highZ）→ 取 `invers`（`relayNormallyClosed`），否则 `(in1^in2)^invers`；`RelayDT` **忽略** `relayNormallyClosed`，`closed = (in1^in2)`（高阻时为 false），闭合接 A-B、断开接 A-C。`Relay` 几何 `in1=(0,-40) in2=(40,-40)`，`RelayDT` 的 `B/C` 在 `(40,40p)`/`(40,40p+20)`。
+  - `Switch` 的 `switchActsAsInput=true` 且有非空 `Label` 时，注册名为 Label 的模型输入（`switch=true`、无 setter），驱动开关通断；测试向量的列可直接驱动它。
+  - `In` 在 `isHighZ=true` 或 `InDefault` 含 highZ 时引脚方向为 `Both`，`builder` 把网表 resolved 信号作为其回读输入，`SignalRef.reader` 指向该信号，测试列 `<name>_out` 由此产生。
+  - `PRNG` 必须复用 `JavaRandom`（`java.util.Random` LCG）才能复现 `prng.dig` 的期望序列（seed=1 前几个 `nextLong&0xff` 为 `d8 92 f0 dd`）。
+
+- **M1 切片 5 验证（2026-12-23，`6fe1b2d`）——第二套基线 `dig/test` 对齐完成**：
+  - master `src/test/resources/dig/test`（216 个 `.dig`）：180 个带测试文件**退出码与 `test_baseline_dig_test.json` 100% 一致**（176 个 `exit 0` 通过；4 个预期失败文件退出码也逐一相同：`fet/burn_Error.dig` exit 1 + `Failing: failed (33%)`、`switch/burnError.dig` exit 2 + `failed due to an error` + 短路文案、`switch/burn2Error.dig` exit 2 + 上下拉冲突文案、`transp/crossTestError.dig` exit 1 + Pin 重复消息）。36 个无 `Testcase` 文件全部输出 `no test cases given`、退出码 1（与 Java 实测一致）。快照：`docs/parity/tools/m1_dig_test_progress.json`（`passed=176`，`exit_code_matches=180/180`，4 个非零项的 `expected_exit` 分别为 1/2/2/1）。
+  - v0.31 `examples` 回归仍为 **98/98**（退出码一致 98/98，快照 `docs/parity/tools/m1_cli_progress.json`）。`cargo test --workspace` **126 全过**（较 111 新增 14 个自包含集成测试 `crates/digital-components/tests/dig_test_components.rs` + 1 个组件测试）；fmt/clippy `-D warnings`/check_docs/gen_tokens `--check` 全过。
+  - `scripts/check_cli_examples.py` 新增字段：`expected_failed`、`exit_code_matches`、`exit_code_mismatches`，`failures[]` 增加 `expected_exit`；原字段 `total/passed/failed/passed_files/failure_reasons` 保持不变。看第二套基线时请读「exit-code parity」，不要把 4 个预期失败当成未修复缺陷。
+  - 关键实现与坑（详见 §10.2）：Java `TestExecutor` 在 `model.init()` **之后**才挂 `ERROR_OCCURRED` 监听和 CLI `ErrorDetector`，故 init 期 burn 只关闭模型、随后各行照常比对（`failed (N%)`、退出码 = 失败用例数）；init 后的步进 burn 才报 `failed due to an error` 并被 `ErrorDetector.check()` 二次计错（exit 2）。
 
 **尚未验证（接手者注意）**：
 
@@ -365,12 +379,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.3 当前待办（下一步）
 
-1. **第一套基线已完成：v0.31 `examples` `CLI test` 98/98、`cargo test --workspace` 111 全过**（带参考 `lib`；不带 `lib` 为 94/98，差的 4 个是依赖参考 lib 的 74xx/EPROM 示例）。
-2. **下一步：第二套基线 master `dig/test`**（216 文件 / 201 用例 + 4 个 `*Error` 预期失败；`docs/parity/tools/test_baseline_dig_test.json` 已采集，尚未用 `digital-rs` 整目录回放）；重点验证 `*Error.dig` 的失败/退出码/错误检测语义与 `Failing` 标签。
-3. `svg`/`stats`/`run` 子命令仅实现参数解析，仍返回 200 未实现；`svg`/`stats` 需对齐 `cli.md` 与 `design/surpass.md` 的基准。
-4. GUI（四主题落地 + 编辑器主链路）：`crates/app` 仍是 GPUI spike；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
-5. CI：`origin` 已配置为 `github.com/zsf0201/digital-rs`；推后确认 GitHub Actions 首跑结果（`.github/workflows/ci.yml`）。
-6. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
+1. **两套测试基线均已完成对齐**：v0.31 `examples` `CLI test` **98/98** 通过；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 一致**（176 通过 + 4 预期失败），36 个无测试文件退出码均为 1（`6fe1b2d`）。
+2. **下一步：CLI 其余三个子命令 `svg` / `stats` / `run`**（目前仅解析参数、返回 200）：按 `docs/parity/cli.md` 与 `docs/design/surpass.md` 实现真实行为并建立与 Java 的 `(argv, exit, stdout/产物)` 对拍；同时补齐 4 个子命令的黄金 CLI 集成测试（`cli.md` §8）。
+3. GUI（四主题落地 + 编辑器主链路）：`crates/app` 仍是 GPUI spike；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
+4. CI：推送后确认 GitHub Actions `.github/workflows/ci.yml` 运行结果。
+5. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 
 ### 9.4 未完成工作树快照（2026-12-23 · 另一编辑器额度耗尽中断，接手必读）
 
@@ -572,11 +585,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
 - **Git 提交信息必须使用中文描述**（保留 `feat(...):` / `docs(...):` 等约定式前缀，摘要与正文用中文；用户 2026-12-23 要求）。
 
-当前基线（2026-12-23，HEAD=origin/main=e0743d7）：CLI test v0.31 examples **98/98**（带 --lib 全过；不带 --lib 94/98），`cargo test --workspace` **111** 通过（digital-hgs 58、components 14、core 18、formats 7、cli 6、scene 8），fmt/clippy/check_docs/gen_tokens --check 全过。
-**下一步（按优先级）**：① 第二套基线 master `dig/test`（216 文件 / 201 用例 + 4 个 `*Error` 预期失败，用 `test_baseline_dig_test.json` 对拍）；② `svg`/`stats`/`run` 子命令；③ GUI 四主题与编辑器主链路（`crates/app` 仍是 spike）；④ `.fsm`/`.tres`/HDL/分析/波形等 M2+；⑤ 超越项 SUP-01…18 的实现与实测回填。
-**Generic/HGS 注意点**：`crates/digital-hgs` 是独立 HGS 解释器（公共 API 冻结：`ObjRef`/`Value`/`Env`/`Host`/`Vm::run`，host 函数 id 必须 < 0x4000_0000）；`crates/digital-components/src/generic.rs` 实现 `ResolveGenerics`（GenericInitCode/父电路/Testcase args、GenericCode 阶段、addWire/addComponent/setCircuit、global 写锁、args 回退链、`normalize_wires` 合并与 T 型切分）；`keys.rs` 维护 `AllowSetAttributes` 键元数据；`builder.rs` 顶层 generic 走 `resolve_top`，子电路走 `resolve_child`；非泛型路径保持原行为。已知 HGS 偏差见 §9.2（不影响 v0.31 语料：无模板/print/loadFile、错误无行号后缀、闭包捕获快照、`:= nop()` 存 Null）。
+当前基线（2026-12-23，代码提交 HEAD=6fe1b2d，其后为 docs 提交）：CLI test v0.31 examples **98/98**（退出码一致 98/98），master dig/test 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败，注意 dig/test 下脚本输出的 `passed 176/180` 不含预期失败，看 `exit-code parity`），36 个无测试文件退出码均为 1。`cargo test --workspace` **126** 通过，fmt/clippy/check_docs/gen_tokens --check 全过。对拍快照：`docs/parity/tools/m1_cli_progress.json` 与 `m1_dig_test_progress.json`（均需带 `--lib D:/digital-ref/Digital-v0.31/Digital/lib`）。
+**下一步（按优先级）**：① CLI `svg`/`stats`/`run` 子命令真实实现与 Java 对拍（规格见 `docs/parity/cli.md`，`run` 需实时时钟与退出条件）；② GUI 四主题与编辑器主链路（`crates/app` 仍是 GPUI spike）；③ `.fsm`/`.tres`/HDL/分析/波形等 M2+；④ 超越项 SUP-01…18 的实现与实测回填。
+**关键约束与陷阱**：Git 提交信息用中文（保留 `feat(m1):` 等前缀）；HGS `Host` 公共 API 冻结，宿主函数 id 用 `< 0x4000_0000`（`generic.rs` 已占宿主函数 id 0/1/2 = `addWire`/`addComponent`/`setCircuit`；HGS 内建 `loadHex`/`loadFile` 桥接占用 id 3/4；今后新增宿主函数请从 id 10 起分配避免混淆）；HGS `loadHex` 返回逗号分隔 hex 字符串供 `Data` 使用；`Model::clear_init_error_notification` 必须在 `run_test` 的 `model.init()` 后调用以对齐 Java 监听注册时机；ROM 文件路径走 `resolve_rom_file`（支持外部绝对路径回退到电路目录同名文件）。改开关元件/元件包时同步 `pins.rs`（几何/`is_switch_element`）与 `elements.rs`/`builder.rs`。
 
-完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep 与第二套 dig/test sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。```
+完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、v0.31 examples 98 文件 sweep、dig/test sweep 及退出码核对）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/进度 json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。```
 
 ## 13. 文件地图与术语表
 

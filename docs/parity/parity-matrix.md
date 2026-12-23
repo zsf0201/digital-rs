@@ -111,7 +111,7 @@
 | 对等矩阵（本文件）与 parity 索引 | 完成 | `docs/parity/parity-matrix.md`、`docs/parity/README.md` |
 | 项目交接/进度总文档 | 完成（每次任务后更新） | `docs/PROJECT.md` |
 | 原版缺陷研究与超越清单（SUP-01…18、D-01…D-04） | 完成，待评审（D-01…D-04 待确认；验收数值为目标值） | `docs/design/surpass.md` |
-| 产品功能实现（146 ID） | **0 / 146 已验收**；M1 切片 1–4b（core/formats/hgs/components/cli + 子电路/开关网络/元件包/处理器元件/测试初始化/Generic+HGS + `CLI test` 98/98 示例）进行中 | `crates/digital-*`（见 §4 2026-12-22/23 行） |
+| 产品功能实现（146 ID） | **0 / 146 已验收**；M1 切片 1–5（core/formats/hgs/components/cli + 元件包/Generic+HGS + `CLI test` examples 98/98 与 dig/test 180/180 退出码对齐）进行中；下一步 CLI `svg/stats/run` | `crates/digital-*`（见 §4 2026-12-22/23 行） |
 
 ## 6. 维护约定
 
@@ -121,3 +121,4 @@
 4. **基线变更**：升级参考基线（目前 master `d4f2825`）时更新 `feature-audit.md` §16 与 `docs/PROJECT.md` 基线栏，并重跑 `test_scan_corpus.py` / `test_run_baseline.py` 刷新基线。
 5. **文档联动**：修改 `cli.md` 影响退出码/输出则同步 `test-corpus.md` §2/§5；修改设计令牌则重新运行 `python scripts/gen_tokens.py` 与 `scripts/render-mockups.ps1`。
 6. **SUP 维护**：`SUP-01…` 编号稳定、只追加不改号；每个 SUP 开始实现前先落对应差分/黄金测试；M4 实测后把结果回填 `surpass.md` §3/§4 与 `PROJECT.md` §9，未达标项必须记录实测值与原因，不得静默删除。
+| M1 切片 5（2026-12-23） | 第二批 14 个元件 + `switchActsAsInput` + `_out` 回读 + `loadHex`/`loadFile` + `FileLocator` 回退 + init 错误监听时序（`6fe1b2d`）；`dig/test` 180 带测试文件退出码 **180/180** 与 Java 一致（4 预期失败全对齐）、36 无测试文件 exit 1；examples **98/98** 无回归；126 测试过 | `crates/digital-components/`、`crates/digital-core/src/{model,testing_executor}.rs`、`crates/digital-hgs/src/eval.rs`、`docs/parity/tools/m1_dig_test_progress.json` | 两套测试语料基线完成；下一步 CLI `svg/stats/run`、GUI 与 M2+ |

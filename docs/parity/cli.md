@@ -257,3 +257,10 @@ digital-rs CLI run -dig <file.dig>
 - 新增 `crates/digital-hgs`（58 测试）与 `crates/digital-components/src/generic.rs`（ResolveGenerics 移植；`e0743d7`）：`processor/ProcessorTest.dig`、`processor/ProcessorHDLTest.dig` 与 9 个 `generic/*` 全部通过。
 - `CLI test` 在 v0.31 `examples` 上 **98/98 全部 `passed`**（带参考 `lib` `DIGITAL_RS_LIB=D://digital-ref//Digital-v0.31//Digital//lib`；不带 `--lib` 94/98，差 4 个依赖参考 lib 的 74xx/EPROM 示例）；逐用例标签与 `test_baseline.json` 一致（快照 `docs/parity/tools/m1_cli_progress.json`）。
 - 下一步：第二套基线 master `dig/test`（216 文件 / 201 用例 + 4 个 `*Error` 预期失败）与 `svg`/`stats`/`run` 子命令。
+
+## 12. 切片 5 进度（2026-12-23，`6fe1b2d`）：第二套基线 `dig/test` 对齐
+
+- master `src/test/resources/dig/test`（216 文件）：180 个带测试文件的**退出码与 `test_baseline_dig_test.json` 100% 一致**（176 个通过 exit 0；4 个预期失败文件 exit 1/2/2/1 与 Java 完全相同）；36 个无测试文件全部输出 `no test cases given`、exit 1。
+- 为此补齐了 14 个缺失元件、`switchActsAsInput`、`In` high-Z 双向 `_out`、HGS `loadHex`/`loadFile`、ROM `FileLocator` 同名回退，以及 `Model::clear_init_error_notification`（复刻 Java `TestExecutor` 在 `init()` 后才挂 `ERROR_OCCURRED` 监听的时序，见 §5 退出码规则与 `TestResult.isErrorOccurred`）。
+- v0.31 `examples` 回归 **98/98**。快照：`docs/parity/tools/m1_dig_test_progress.json`（看 `exit_code_matches`，不要只看 `passed`）。
+- 下一步：CLI `svg`/`stats`/`run` 子命令真实实现与对拍。
