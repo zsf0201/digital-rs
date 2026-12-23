@@ -246,3 +246,14 @@ digital-rs CLI run -dig <file.dig>
 - `CLI test` 在 v0.31 `examples` 上 **86/98**（设置 `DIGITAL_RS_LIB` 指向参考 `lib` 目录或 exe 旁放 `lib/`；不带 lib 时 82/98，差的 4 个是 `74xx/74xx_xor/CrazySmallCPU/decimalCounter/hexCounter`）。
 - 剩余 12 个未过文件：Generic 电路 9 个（含 `processor/ProcessorHDLTest`）+ `HDLExample`/`ProcessorTest`（缺 `Mul` 及后续处理器元件）+ `CrazySmallCPU`（`a9af06a` 起已补 `RAMSinglePortSel`/`Terminal`，推进到模型运行后 `unnamed: failed (1%)`，仅 4 行输出不符，oracle PC 为 `1→2→3→…` 而 Rust PC 振荡，定位中）。前 11 个为未实现元件/特性；`CrazySmallCPU` 是首个结果不一致项。
 - `romContent` 修复（2026-12-23）：`CLI test` 在 v0.31 `examples` 上 **87/98**（带参考 lib；无 lib 83/98）；`74xx/CrazySmallCPU.dig` 输出 `unnamed: passed`（exit 0），与 oracle 一致。剩余 11 个未过文件：Generic 电路 9 个（含 `processor/ProcessorHDLTest`）+ `HDLExample`/`ProcessorTest`（缺 `Mul` 等处理器元件），均为未实现能力。
+
+## 10. 切片 4a 进度（2026-12-23）
+
+- 实现 `Mul`/`Neg`/`Reset`/`RAMSinglePort`/`GraphicCard`、`valueIsProbe` 探针与测试向量 `init`/`memory`/`program` 执行（`49a4e12`）：`CLI test` 在 v0.31 `examples` 上 **88/98**（带参考 lib）；`processor/HDLExample.dig` 由失败转通过。
+- 剩余 10 个未过文件全部为 Generic 电路解析未实现（`processor/ProcessorTest.dig`、`processor/ProcessorHDLTest.dig` 与 8 个 `generic/*` 带测试文件）。
+
+## 11. 切片 4b 进度（2026-12-23）：Generic + HGS，98/98 全过
+
+- 新增 `crates/digital-hgs`（58 测试）与 `crates/digital-components/src/generic.rs`（ResolveGenerics 移植；`e0743d7`）：`processor/ProcessorTest.dig`、`processor/ProcessorHDLTest.dig` 与 9 个 `generic/*` 全部通过。
+- `CLI test` 在 v0.31 `examples` 上 **98/98 全部 `passed`**（带参考 `lib` `DIGITAL_RS_LIB=D://digital-ref//Digital-v0.31//Digital//lib`；不带 `--lib` 94/98，差 4 个依赖参考 lib 的 74xx/EPROM 示例）；逐用例标签与 `test_baseline.json` 一致（快照 `docs/parity/tools/m1_cli_progress.json`）。
+- 下一步：第二套基线 master `dig/test`（216 文件 / 201 用例 + 4 个 `*Error` 预期失败）与 `svg`/`stats`/`run` 子命令。

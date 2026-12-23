@@ -316,6 +316,8 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-22 | **M1 切片 3（元件包 + 动态开关网络）**：新增/修复 38 类元件与几何（Add/Sub、Comparator、BitExtender、Mux/Demux/Decoder、Driver/DriverInvSel、Delay、Splitter、D_FF/D_FF_AS/JK_FF/T_FF、Counter、Register、ROM、PowerSupply、RAMDualPort/EEPROMDualPort/EEPROM、BusSplitter、Break、DiodeForward/Backward、NFET/PFET/FGNFET/FGPFET/TransGate/Switch/Fuse）；`switch_net.rs` 动态网段合并/单向 FET/稳态 burn 检查；修复 mirror+rotation 变换顺序与 `Const` 默认值 1；`WriteCtx::retrigger` + `Node::check_stable` 支撑 Delay/TransGate/开关 burn 检查 | `crates/digital-components/src/{switch_net,builder,elements,pins,lib}.rs`、`crates/digital-core/src/model.rs`、`docs/parity/tools/m1_cli_progress.json` | `72fc543` | `CLI test` v0.31 examples **86/98**（带 `--lib`；不带 82/98）；`cargo test --workspace` 45 测试全过；`fmt/clippy/check_docs/gen_tokens --check` 通过；新增 48 个通过文件，无回归 |
 | 2026-12-22 | **M1 切片 3 后续（CPU 调试与初始化对齐）**：新增 `RAMSinglePortSel`、`Terminal` 节点与引脚几何；修正 Ground/VDD 位宽规则（按 `Bits`、VDD=`mask(bits)`、两者置常量）与 EEPROM/RAMSinglePortSel 的 `D` 双向引脚；非门元件的 `inverterConfig` 独立反相节点；builder 初始化前 8 轮 `resync_buses()`/`resync_dynamic_nets()` 与反相信号预热；`Model::resync_buses/resync_dynamic_nets`；元件实例化错误附带元件名与坐标上下文 | `crates/digital-components/src/{pins,builder,elements}.rs`、`crates/digital-core/src/model.rs` | `a9af06a` | `CLI test` v0.31 examples 仍 **86/98**（无回归）：`74xx/CrazySmallCPU.dig` 从"缺 RAMSinglePortSel"推进到模型运行后 `unnamed: failed (1%)`（仅 4 行输出不符）；其余 11 个失败为 `Mul` ×2、Generic ×9；`cargo test --workspace` 45 全过；`fmt/clippy/check_docs/gen_tokens --check` 通过；临时调试例子 `dbg_cpu.rs` 已清理 |
 | 2026-12-23 | **M1 切片 3 修复：电路 `romContent` 内嵌 ROM 数据覆盖（`CrazySmallCPU` 通过）**：`builder.rs` 解析根属性 `romContent` 的旧 `storedRoms`（`<entry><string>Label</string><data>…</data>`）与新 `romList/roms`（`romData/dataField` 及 `romFile/romFile+bigEndian`，相对电路父目录读取 Logisim `v2.0 raw` hex），展平完成后按最终标签（`*` 替换后）写入 `ROM`/`EEPROM`/`EEPROMDualPort` 的 `Data`；对齐 Java `ModelCreator.createModel → romManager.applyTo`；新增 2 个 builder 单测（旧/新格式覆盖默认数据）；清理临时调试例 `dbg_cpu.rs` 与 v0.31 examples 下误放的 `zz_*` 草稿 | `crates/digital-components/src/builder.rs`、`docs/parity/tools/m1_cli_progress.json` | `d194d99` | `CLI test` v0.31 examples **87/98**（带 `--lib`；`74xx/CrazySmallCPU.dig` `passed`，oracle 同为 `passed`）；`cargo test --workspace` 47 全过；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过；`check_docs.py`、`gen_tokens.py --check` 通过 |
+| 2026-12-23 | **M1 切片 4a：处理器元件与测试初始化**：实现 `Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard` 引脚/行为；`valueIsProbe` 探针（Register/D_FF/D_FF_AS/JK_FF/T_FF/Counter）+ `add_probe_signal`；`Model` 接入 `SignalSetter`/`set_signal_by_name`、`RAMInterface`/`ProgramMemory` 查找写入、`Reset` 释放；`testing_executor` 的 `init/memory/program` 落地；`processor/HDLExample.dig` 通过 | `crates/digital-components/src/{elements,pins}.rs`、`crates/digital-core/src/{model,testing_executor}.rs`、`docs/parity/tools/m1_cli_progress.json` | `49a4e12` | `CLI test` v0.31 examples **88/98**（带 `--lib`；剩余 10 个均为 Generic 未实现）；`cargo test --workspace` 测试全过；`fmt`/`clippy -D warnings`/`check_docs.py`/`gen_tokens.py --check` 通过 |
+| 2026-12-23 | **M1 切片 4b：Generic 电路解析 + HGS 解释器（98/98 全过）**：新增 `digital-hgs` crate（词法/AST/语法/求值/内建/宿主对象与函数/语句缓存）；`digital-components` 新增 `generic.rs`（ResolveGenerics：GenericInitCode/父电路 args/Testcase args、GenericCode 阶段、`addWire`/`addComponent`/`setCircuit`、`global` 写锁、`args` 回退链、`export`、导线合并与 T 型端点切分）与 `keys.rs`（AllowSetAttributes 键元数据）；`builder.rs` 顶层/子电路接入 GenericResolver；`digital-cli` 传 Testcase generic；新增 64 个测试（hgs 58、generic 4、keys 3 等） | `crates/digital-hgs/`、`crates/digital-components/src/{generic,keys,builder,lib}.rs`、`crates/digital-cli/src/lib.rs`、`Cargo.toml`、`docs/parity/tools/m1_cli_progress.json` | `e0743d7` | `CLI test` v0.31 examples **98/98**（带 `--lib` 全过；`ProcessorTest`/`ProcessorHDLTest`/9 个 Generic 文件全通过）；`cargo test --workspace` **111** 全过；`fmt`/`clippy -D warnings`/`check_docs.py`/`gen_tokens.py --check` 通过 |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -343,6 +345,13 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - 对拍抽查：构造 HalfAdder 错误期望，v0.31 jar 与 `digital-rs CLI test -verbose` 输出逐行一致（`unnamed: failed (100%)`、值表 `E: 0 / F: 1`、退出码 1）；`CLI` 参数怪癖（位置参数覆盖 `-circ`、未知选项时帮助显示当前默认值 `-circ [String(def: …)]`、退出码 100/101/104/105/200）由 `digital-cli` 单元测试覆盖。
   - `python scripts/check_docs.py`、`python scripts/gen_tokens.py --check` 通过。
 
+- **M1 切片 4 验证（2026-12-23，`49a4e12` + `e0743d7`）**：
+  - `CLI test` v0.31 `examples`：**98/98 文件 `passed`**（带 `--lib D:/digital-ref/Digital-v0.31/Digital/lib`；不带 `--lib` 94/98）。剩余无失败文件：`processor/HDLExample.dig`、`processor/ProcessorTest.dig`、`processor/ProcessorHDLTest.dig` 与 9 个 `generic/*` 全部通过，逐用例结果与 `test_baseline.json` 一致（快照 `docs/parity/tools/m1_cli_progress.json`）。
+  - `cargo test --workspace`：**111 个测试全过**（scene 8、digital-core 18、digital-formats 6+1、digital-components 14、digital-hgs 3+14+12+13+16=58、digital-cli 6、app 0）；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过。
+  - 关键实现要点：`ProcessorTest`/`ProcessorHDLTest` 分别依赖 `TestIO.dig` 泛型子电路（`Register{valueIsProbe,Label="*"}`、`Const{generic="this.Value=args.addr;"}`、`GenericInitCode{addr:=2;}`，实例 `generic="addr:=3/32;"`）；`Generic` 解析在 builder 展平阶段按父子 args 链逐层解析；`Testcase` generic 代码只在顶层电路 `isGeneric` 且属性原串非空时生效。
+  - 新增 `normalize_wires`（移植 `WireConsistencyChecker`/`WireMerger`）：解析后对整个电路的导线做同向共线合并，并在垂直/斜线端点处切分共线导线（T 型连接变成共享端点）；`genRegTest.dig` 的 `addWire(-1,-4,-1,bits*4-3)` 一类总线式纵向导线依赖此步。
+  - `digital-hgs` 已知偏差（不影响 v0.31 语料）：模板模式（`<?...?>`/`print/format/loadFile/loadHex`）未实现；运行期错误无 Java 的 `; line N` 后缀；闭包捕获声明时作用域快照（递归可用，外层变量后续回写不共享）；空返回值的 `:=` 存 `Null`；`binLn2(Long.MAX_VALUE)` 防溢出返回 63。
+
 **尚未验证（接手者注意）**：
 
 - SUP-01…18 的验收指标目前都是**目标值**，尚未实测（M4 同机实测后回填 `design/surpass.md` §3 与 §4；任何未达标项须记录实测值、差距原因与后续计划）。
@@ -356,15 +365,16 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.3 当前待办（下一步）
 
-1. **M1 继续（按剩余 11 个失败文件的缺口推进；已完成 87/98）**：
-   - ① `processor/HDLExample.dig`、`processor/ProcessorTest.dig`：实现处理器剩余元件与测试初始化——`Mul`、`Neg`、`Reset`、`RAMSinglePort`、`GraphicCard`、`Register.valueIsProbe`、`init <name>=...` 写 Register 内部状态、`program(...)` 预载程序内存。**已有一半 WIP 停在本地工作树（见 §9.4，当前不可编译），接手先从那里续。**
-   - ② `processor/ProcessorHDLTest.dig` 与 9 个 `generic/*`：实现 Generic 电路 HGS 子集解析（`ResolveGenerics`、`GenericCode`、`GenericInitCode`、`Args`、`addWire`、`addComponent`、`setCircuit`、`export`、`for`、`if`、T 型导线切分；`TestIO.dig` 为 Generic 子电路）。
-   - ③ 98/98 后转第二套基线 `dig/test`（216 文件/201 用例 + 4 个 `*Error` 预期失败），再进 GUI/主题/超越项；`svg`/`stats`/`run` 子命令与 `.fsm`/`.tres` 仍未动。
-2. **CI**：`origin` 已配置为 `github.com/zsf0201/digital-rs`；推后确认 GitHub Actions 首跑结果（`.github/workflows/ci.yml` 的 fmt/clippy/build/test 与本机一致）。
-3. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
-4. 早期待定项仍需尽早向用户索要：应用名/包名确认（Q1/Q13）、是否确认 D-01…D-04。
+1. **第一套基线已完成：v0.31 `examples` `CLI test` 98/98、`cargo test --workspace` 111 全过**（带参考 `lib`；不带 `lib` 为 94/98，差的 4 个是依赖参考 lib 的 74xx/EPROM 示例）。
+2. **下一步：第二套基线 master `dig/test`**（216 文件 / 201 用例 + 4 个 `*Error` 预期失败；`docs/parity/tools/test_baseline_dig_test.json` 已采集，尚未用 `digital-rs` 整目录回放）；重点验证 `*Error.dig` 的失败/退出码/错误检测语义与 `Failing` 标签。
+3. `svg`/`stats`/`run` 子命令仅实现参数解析，仍返回 200 未实现；`svg`/`stats` 需对齐 `cli.md` 与 `design/surpass.md` 的基准。
+4. GUI（四主题落地 + 编辑器主链路）：`crates/app` 仍是 GPUI spike；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
+5. CI：`origin` 已配置为 `github.com/zsf0201/digital-rs`；推后确认 GitHub Actions 首跑结果（`.github/workflows/ci.yml`）。
+6. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 
 ### 9.4 未完成工作树快照（2026-12-23 · 另一编辑器额度耗尽中断，接手必读）
+
+> **已解决（2026-12-23）**：本节记录的 WIP 已由 `49a4e12` 完成接线与验证（`Model`/`elements`/`testing_executor` 见 §9.1），保留原文仅作历史线索。
 
 > **已提交部分干净**：`HEAD = origin/main = a954e77`，87/98 通过、47 测试全过。以下仅存在于本地工作树，**尚未提交、当前不可编译**；接手者先按本清单收尾，再跑验证、提交、推送。
 
@@ -436,6 +446,16 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - **CLI 对拍归一化**：路径分隔符、换行（CRLF→LF）、locale（建议固定 `en` 或分别做 zh/en 两套快照）、过滤 `CrazySmallCPU` 的 18 行旧日志；`err_testDataExpected…` 英文原文尾部带 4 个空格+换行须照搬。
 - **超越与"不修正怪癖"的边界**：`design/surpass.md` §5 的 D-01…D-04 是仅有的"改变旧可观察结果"候选（zh 缺 19 键补中文、启动不自动联网检查更新、自动保存/恢复默认开启、宽位宽 >64 位 opt-in），须用户确认后才改默认；其余 SUP 都是内部重实现（对拍证明等价）或默认关闭/纯增补，不触碰本节怪癖。
 - **原版源码缺陷快查（详见 `surpass.md` §2.2）**：`UndoManager.undo` 从初始态重放 O(历史)；`ValueTable.add` 用 `remove(0)` 为 O(n)；`DataPlotter.drawTo` 每次重绘克隆整表；`Circuit.save` 直接截断写入无原子性；`SettingsBase` 解析/写入异常静默吞掉并写注册表 Preferences；`CircuitTransferable` 只有文本 XML 且直接 `fromXML`；`JarComponentManager` 全信任 `URLClassLoader` 无卸载；`Main` 每电路一个 JFrame、强制 Metal LAF、0 处 `AccessibleContext`/`setMnemonic`、启动自动联网检查更新；`lang_zh.xml` 比 en 少 19 键。
+- **M1 切片 4（处理器元件 + 测试初始化 + Generic，2026-12-23）**：
+  - `Mul`：输出位宽 `min(2*Bits, 64)`；`Bits>32` 在建模型期报 `Only 32 bits allowed, but {bits} bits found!`；`Signed` 时按输入位宽符号扩展后 i64 相乘，否则无符号乘，结果按输出位宽截断。
+  - `Neg`：二进制补码取负（i64 wrapping，再按输出位宽截断）；引脚 `in`/`out`。
+  - `Reset` 默认 `invertOutput = true`：构造时输出 `!invertOutput`（默认 0），`clearReset()` 后输出 `invertOutput`（默认 1）。`Model::init` 在**首轮 `doStep(noise)` 稳定之后**再释放所有 Reset 并追加一次无噪声 `doStep(false)`；任何测试行执行之前完成。
+  - `valueIsProbe`：`Register`/`D_FF`/`D_FF_AS`/`JK_FF`/`T_FF`/`Counter` 在 `Label` 非空且 `valueIsProbe=true` 时额外注册一条带节点 setter 的测试输出信号（名字取 `Label`，子电路内 `*` 已替换为 `combineNames` 后的子实例名；值指向输出 Q/out，并进入 `getTestOutputs`）。`init <探针>=v` 会调用节点 setter 修改内部状态并立即更新输出；`Signal` 存储名会 trim 并把空格换 `_`，测试查找名不 trim。
+  - `init`/`memory`/`program` 全部在 `model.init()` 之前按出现顺序执行；`program(...)` 替换（不是追加）唯一被 `isProgramMemory()` 标记的程序存储器内容（`ROM.setData` 换引用，RAM 系 `setDataFrom` 拷贝）；找不到报 `No program memory found! The program memory needs to be flagged as such.`、多个报 `Multiple program memories found! Only one program memory is allowed.`；`memory <label>(addr)=v` 只匹配 `RAMInterface` 且 `getLabel().equals(name)`，0 个报 `No memory "{name}" found in the model!`、多个报 `Multiple memories "{name}" found in the model!`（`GraphicCard` 也是 `RAMInterface`，但 `isProgramMemory()` 恒 false）。
+  - `RAMSinglePort`：`A,str,C,ld` + 双向三态 `D`（第 5 个输入是 D 回读网）；C 上升沿且 `str` 时写 `D` 值；`ld` 为 1 输出 `memory[A]` 否则高阻；`addr` 仅在 `ld||str` 时更新。
+  - `GraphicCard`：`A,str,C,ld,B` + 双向 `D`；`size = 2*graphicWidth*graphicHeight`、`addrBits` 为满足 `1<<a` ≥ size 的最小 a（默认 160×100；20×20 → size=800、addrBits=10；.dig 里的 `AddrBits` 属性被忽略）；`isProgramMemory=false`；非 GUI 下仅作为无声卡 RAM 仿真。
+  - Generic 机制（`ResolveGenerics`）：复制电路 → 阶段 A 只跑 `GenericCode` 元件（第一个跑完即锁 `global` 写权限）→ 阶段 B 跑所有其余带 `generic` 的元件 → 追加 `addWire` 的新导线与 `addComponent` 的新元件；`this` 仅对非自定义（非 `.dig`）元件绑定，.dig 元件绑定 `setCircuit(name)` 改名；`args` 读取沿 `args` 链回退（子电路可读父电路解析时声明的变量，如 `inBits`）；`export x := e` 声明到元件根作用域，随快照成为子电路 args；`Testcase.hasGenericCode()` 判 `generic` 属性原串非空（不 trim），命中时用 Testcase 的 args 解析顶层 generic 电路，否则用 `GenericInitCode`（必须恰好 1 个 `enabled=true`）；`addWire`/`addComponent` 坐标单位为 20px 网格；`addComponent` 对泛型子电路返回的上下文只允许 `:=` 声明新参数，`=` 不可用。
+  - HGS 值语义要点（供调试）：整型一律 i64 wrapping；`=` 是相等比较、`:=` 是声明；`>>` 为无符号右移；`& | ^` 两侧均为数字才按位否则按 bool 且不短路；字符串 `+` 拼接任意值；`random`/`panic`/`bitsNeededFor`/`int` 为内建。
 - **M1 切片 3 后续实跑确认的细节（`a9af06a`，2026-12-22）**：
   - `Ground`/`VDD` 的输出位宽不是 1，而是按元素 `Bits`（未指定时由输出网推断）；`VDD` 输出 `mask(bits)`，两者均为常量（`is_constant = true`）。此前硬编码 1 位导致 `74157.dig` 的 Multiplexer at `(440,220)` 报 `There are 4 bits needed, but 1 bits found`。
   - `EEPROM` 与 `RAMSinglePortSel` 的数据引脚 `D` 在 Java 中是 `setBidirectional()`，网表构建需作为 `PinDir::Both` 回读（否则 builder 把输入数少算 1，报 `index out of bounds: the len is 4 but the index is 4`）。
@@ -552,15 +572,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 - 设计先行、令牌唯一来源 tokens.json；禁止视图代码裸色值/魔法数。
 - **Git 提交信息必须使用中文描述**（保留 `feat(...):` / `docs(...):` 等约定式前缀，摘要与正文用中文；用户 2026-12-23 要求）。
 
-当前基线（2026-12-23，HEAD=origin/main=a954e77）：CLI test v0.31 examples **87/98**（带 --lib；不带 83/98），`74xx/CrazySmallCPU.dig` 已通过（根因 `romContent` 内嵌 ROM 数据未应用，见 §9.2），`cargo test --workspace` 47 通过，fmt/clippy/check_docs/gen_tokens --check 全过。
-**重要：本地工作树有未提交 WIP（`model.rs` +218 行、`elements.rs` +94 行，还有一个未跟踪 `.security/scan-config.json`），因另一编辑器额度耗尽中断，当前 `cargo check` 报 2 个 E0063 不可编译；先读 docs/PROJECT.md §9.4 的精确中断点、未完成接线清单与 Java 参考路径，恢复可编译后再继续。**
-剩余 11 个失败按优先级：
-① `processor/HDLExample.dig`、`processor/ProcessorTest.dig` —— 缺 Mul、Neg、Reset、RAMSinglePort、GraphicCard、Register.valueIsProbe、init <name>=...、memory/program；§9.4 的 WIP 正在做这一块。
-② `processor/ProcessorHDLTest.dig` 与 9 个 generic/* —— 实现 Generic HGS 子集（ResolveGenerics、GenericCode、GenericInitCode、Args、addWire、addComponent、setCircuit、export、for、if、T 型导线切分）。
-98/98 后转第二套基线 master dig/test（216 文件/201 用例 + 4 个 *Error 预期失败），再进 GUI/主题/超越项。
+当前基线（2026-12-23，HEAD=origin/main=e0743d7）：CLI test v0.31 examples **98/98**（带 --lib 全过；不带 --lib 94/98），`cargo test --workspace` **111** 通过（digital-hgs 58、components 14、core 18、formats 7、cli 6、scene 8），fmt/clippy/check_docs/gen_tokens --check 全过。
+**下一步（按优先级）**：① 第二套基线 master `dig/test`（216 文件 / 201 用例 + 4 个 `*Error` 预期失败，用 `test_baseline_dig_test.json` 对拍）；② `svg`/`stats`/`run` 子命令；③ GUI 四主题与编辑器主链路（`crates/app` 仍是 spike）；④ `.fsm`/`.tres`/HDL/分析/波形等 M2+；⑤ 超越项 SUP-01…18 的实现与实测回填。
+**Generic/HGS 注意点**：`crates/digital-hgs` 是独立 HGS 解释器（公共 API 冻结：`ObjRef`/`Value`/`Env`/`Host`/`Vm::run`，host 函数 id 必须 < 0x4000_0000）；`crates/digital-components/src/generic.rs` 实现 `ResolveGenerics`（GenericInitCode/父电路/Testcase args、GenericCode 阶段、addWire/addComponent/setCircuit、global 写锁、args 回退链、`normalize_wires` 合并与 T 型切分）；`keys.rs` 维护 `AllowSetAttributes` 键元数据；`builder.rs` 顶层 generic 走 `resolve_top`，子电路走 `resolve_child`；非泛型路径保持原行为。已知 HGS 偏差见 §9.2（不影响 v0.31 语料：无模板/print/loadFile、错误无行号后缀、闭包捕获快照、`:= nop()` 存 Null）。
 
-完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。
-```
+完成定义：跑验证（cargo fmt --all -- --check、cargo clippy --workspace --all-targets -- -D warnings、cargo test --workspace、python scripts/check_docs.py、python scripts/gen_tokens.py --check、98 文件 sweep 与第二套 dig/test sweep）→ 在 docs/PROJECT.md §9.1 追加进度行并回填提交 hash → 同步 parity-matrix/cli.md/test-corpus.md/m1_cli_progress.json → 更新 .workbuddy/memory 两份记忆 → 用中文提交并推送 → 用中文向用户汇报（完成内容、验证方式、待确认事项）。```
 
 ## 13. 文件地图与术语表
 
@@ -574,10 +590,11 @@ C:\digital-rs
 ├─ crates/
 │  ├─ scene/                 相机/裁剪/LOD/绘制列表（8 tests）
 │  ├─ app/                   GPUI spike 二进制 digital-rs（main.rs, text_input.rs；`CLI` 参数在 GPUI 初始化前分流到 digital-cli）
-│  ├─ digital-core/          值模型 bits/attrs + 事件驱动 model（总线/burn/振荡）+ testing_parser/testing_executor（18 tests）
+│  ├─ digital-core/          值模型 bits/attrs + 事件驱动 model（总线/burn/振荡/复位/探针）+ testing_parser/testing_executor（18 tests）
 │  ├─ digital-formats/       无损 XML DOM、`.dig` 视图（含 XStream reference 解析）、库扫描（6 tests + corpus_roundtrip）
-│  ├─ digital-components/    DIN 引脚几何、子电路形状/扁平化、网表/总线构建、基础元件行为（5 tests）
-│  └─ digital-cli/           Muxer/BasicCommand 参数引擎 + `CLI test`（6 tests）
+│  ├─ digital-hgs/           HGS 脚本解释器（Generic 电路用；lexer/ast/parser/ops/eval，不依赖其他 crate）
+│  ├─ digital-components/    DIN 引脚几何、子电路形状/扁平化、Generic 解析（generic.rs）、Key 元数据（keys.rs）、网表/总线构建、元件行为
+│  └─ digital-cli/           Muxer/BasicCommand 参数引擎 + `CLI test`（含 Testcase generic 解析入口）
 ├─ docs/
 │  ├─ PROJECT.md             ★ 本文档（交接/进度总账）
 │  ├─ design/
