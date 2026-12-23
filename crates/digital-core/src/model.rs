@@ -555,6 +555,26 @@ impl Model {
         }
     }
 
+    /// Registers a test-driven input without a setter (Java `Switch` with
+    /// `switchActsAsInput`: `new Signal(label, value).setSwitch(true)` +
+    /// `model.addInput`).
+    pub fn add_switch_input(&mut self, id: SignalId, name: &str) {
+        let name = normalize_signal_name(name);
+        if name.is_empty() {
+            return;
+        }
+        self.register_signal(id, &name, SignalSetter::None);
+        let r = SignalRef {
+            id,
+            name,
+            bits: self.signals[id].bits,
+            pin_number: None,
+            reader: None,
+            switch: true,
+        };
+        self.add_input_ref(r);
+    }
+
     /// Registers a probe signal with a node setter (Java
     /// `Register`/`D_FF`/`Counter` `registerNodes`: `new Signal(label, q,
     /// setter).setTestOutput()`).
@@ -928,6 +948,16 @@ impl Model {
 
     pub fn is_error_occurred(&self) -> bool {
         self.error_event
+    }
+
+    /// Java `TestExecutor` attaches its `ERROR_OCCURRED` observer (and the CLI's
+    /// `ErrorDetector`) only *after* `model.init()`. Errors raised during `init()`
+    /// therefore close the model without reaching those observers. Calling this
+    /// right after `init()` drops the init-phase error notification while keeping
+    /// the model closed, matching Java's post-init behavior.
+    pub fn clear_init_error_notification(&mut self) {
+        self.error = None;
+        self.error_event = false;
     }
 
     /// Java `Model.doStep()`.

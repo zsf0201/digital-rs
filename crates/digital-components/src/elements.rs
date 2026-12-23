@@ -10,6 +10,7 @@ use crate::pins::{
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::bits::{bits_up, mask, sign_extend, signed_flag_mask};
 use digital_core::model::{CoreError, CoreResult, Model, Node, Signal, SignalId, WriteCtx};
+use digital_core::testing_parser::JavaRandom;
 use digital_formats::DigElement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,6 +521,8 @@ struct FfBitNode {
     qn: SignalId,
     out: bool,
     last_clock: bool,
+    async_set: Option<SignalId>,
+    async_clr: Option<SignalId>,
 }
 
 impl Node for FfBitNode {
@@ -550,6 +553,16 @@ impl Node for FfBitNode {
             }
         }
         self.last_clock = clock;
+        // Java `FlipflopJKAsync`: level-sensitive async Set (wins) / Clr.
+        if let Some(s) = self.async_set {
+            if signals[s].get_bool() {
+                self.out = true;
+            } else if let Some(c) = self.async_clr
+                && signals[c].get_bool()
+            {
+                self.out = false;
+            }
+        }
         Ok(())
     }
 
@@ -1257,6 +1270,561 @@ fn parse_data_field(v: Option<&AttrValue>) -> CoreResult<Vec<u64>> {
 
 /// Creates the element's model contribution. `inputs` and `outputs` are
 /// ordered by the pin declaration order from [`crate::pins::element_pins`].
+struct BitSelectorNode {
+    input: SignalId,
+    sel: SignalId,
+    out: SignalId,
+    value: u64,
+    sel_val: u64,
+}
+
+impl Node for BitSelectorNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.value = signals[self.input].get_value();
+        self.sel_val = signals[self.sel].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let bit = (self.value >> (self.sel_val & 63)) & 1;
+        ctx.set_bool(signals, self.out, bit != 0)
+    }
+}
+
+struct PriorityEncoderNode {
+    inputs: Vec<SignalId>,
+    num: SignalId,
+    any: SignalId,
+    sel: u64,
+    any_val: bool,
+}
+
+impl Node for PriorityEncoderNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let mut sel = 0u64;
+        let mut any = false;
+        for (i, &id) in self.inputs.iter().enumerate() {
+            if signals[id].get_bool() {
+                sel = i as u64;
+                any = true;
+            }
+        }
+        self.sel = sel;
+        self.any_val = any;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.num, self.sel)?;
+        ctx.set_bool(signals, self.any, self.any_val)
+    }
+}
+
+/// Probe in counter mode (`UP`/`DOWN`/`BOTH`): counts input edges.
+struct ProbeNode {
+    input: SignalId,
+    out: SignalId,
+    mode: u8,
+    last: bool,
+    counter: u64,
+}
+
+impl Node for ProbeNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let now = signals[self.input].get_bool();
+        let inc = match self.mode {
+            1 => !self.last && now,
+            2 => self.last && !now,
+            _ => self.last != now,
+        };
+        if inc {
+            self.counter = self.counter.wrapping_add(1);
+        }
+        self.last = now;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.counter)
+    }
+}
+
+struct CounterPresetNode {
+    en: SignalId,
+    clk: SignalId,
+    dir: SignalId,
+    data_in: SignalId,
+    ld: SignalId,
+    clr: SignalId,
+    out: SignalId,
+    ovf: SignalId,
+    max_value: u64,
+    counter: u64,
+    last_clock: bool,
+    ovf_out: bool,
+}
+
+impl Node for CounterPresetNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        let enable = signals[self.en].get_bool();
+        let dir = signals[self.dir].get_bool();
+        if clock && !self.last_clock {
+            if enable {
+                if dir {
+                    if self.counter == 0 {
+                        self.counter = self.max_value;
+                    } else {
+                        self.counter -= 1;
+                    }
+                } else if self.counter == self.max_value {
+                    self.counter = 0;
+                } else {
+                    self.counter += 1;
+                }
+            }
+            if signals[self.clr].get_bool() {
+                self.counter = 0;
+            } else if signals[self.ld].get_bool() {
+                self.counter = signals[self.data_in].get_value();
+            }
+        }
+        self.ovf_out = if dir {
+            self.counter == 0 && enable
+        } else {
+            self.counter == self.max_value && enable
+        };
+        self.last_clock = clock;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.ovf, self.ovf_out)?;
+        ctx.set(signals, self.out, self.counter)
+    }
+
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.counter = value;
+        let enable = signals[self.en].get_bool();
+        let dir = signals[self.dir].get_bool();
+        self.ovf_out = if dir {
+            self.counter == 0 && enable
+        } else {
+            self.counter == self.max_value && enable
+        };
+        let mut changed = Vec::new();
+        if signals[self.out].set_value_hz(self.counter, 0)? {
+            changed.push(self.out);
+        }
+        if signals[self.ovf].set_value_hz(u64::from(self.ovf_out), 0)? {
+            changed.push(self.ovf);
+        }
+        Ok(changed)
+    }
+}
+
+struct LookUpTableNode {
+    inputs: Vec<SignalId>,
+    out: SignalId,
+    data: Vec<u64>,
+    value: u64,
+}
+
+impl Node for LookUpTableNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let mut addr = 0usize;
+        for (i, &id) in self.inputs.iter().enumerate() {
+            if signals[id].get_value() != 0 {
+                addr |= 1usize << i;
+            }
+        }
+        let word = self.data.get(addr).copied().unwrap_or(0);
+        self.value = word;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.value)
+    }
+}
+
+struct RamAsyncNode {
+    addr: SignalId,
+    data_in: SignalId,
+    we: SignalId,
+    out: SignalId,
+    out_val: u64,
+    memory: Vec<u64>,
+    label: String,
+    is_program_memory: bool,
+}
+
+impl Node for RamAsyncNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let addr = signals[self.addr].get_value() as usize;
+        if signals[self.we].get_bool() {
+            data_field_set(&mut self.memory, addr, signals[self.data_in].get_value());
+        }
+        self.out_val = self.memory.get(addr).copied().unwrap_or(0);
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.out_val)
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
+}
+
+struct BlockRamDualPortNode {
+    addr: SignalId,
+    din: SignalId,
+    str_in: SignalId,
+    clk: SignalId,
+    out: SignalId,
+    memory: Vec<u64>,
+    last_clk: bool,
+    out_val: u64,
+    label: String,
+    is_program_memory: bool,
+}
+
+impl Node for BlockRamDualPortNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clk = signals[self.clk].get_bool();
+        if !self.last_clk && clk {
+            let addr = signals[self.addr].get_value() as usize;
+            self.out_val = self.memory.get(addr).copied().unwrap_or(0);
+            if signals[self.str_in].get_bool() {
+                data_field_set(&mut self.memory, addr, signals[self.din].get_value());
+            }
+        }
+        self.last_clk = clk;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.out_val)
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
+}
+
+struct RamDualAccessNode {
+    str_in: SignalId,
+    clk: SignalId,
+    ld: SignalId,
+    addr1: SignalId,
+    data1: SignalId,
+    addr2: SignalId,
+    out1: SignalId,
+    out2: SignalId,
+    memory: Vec<u64>,
+    cur_addr1: usize,
+    cur_addr2: usize,
+    last_clk: bool,
+    ld_val: bool,
+    label: String,
+    is_program_memory: bool,
+}
+
+impl Node for RamDualAccessNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clk = signals[self.clk].get_bool();
+        let mut str_hi = false;
+        let mut data = 0u64;
+        if !self.last_clk && clk {
+            str_hi = signals[self.str_in].get_bool();
+            if str_hi {
+                data = signals[self.data1].get_value();
+            }
+        }
+        self.ld_val = signals[self.ld].get_bool();
+        if self.ld_val || str_hi {
+            self.cur_addr1 = signals[self.addr1].get_value() as usize;
+        }
+        if str_hi {
+            data_field_set(&mut self.memory, self.cur_addr1, data);
+        }
+        self.cur_addr2 = signals[self.addr2].get_value() as usize;
+        self.last_clk = clk;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.ld_val {
+            let word = self.memory.get(self.cur_addr1).copied().unwrap_or(0);
+            ctx.set(signals, self.out1, word)?;
+        } else {
+            ctx.set_high_z(signals, self.out1)?;
+        }
+        let word2 = self.memory.get(self.cur_addr2).copied().unwrap_or(0);
+        ctx.set(signals, self.out2, word2)
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
+}
+
+struct RegisterFileNode {
+    din: SignalId,
+    we: SignalId,
+    rw: SignalId,
+    clk: SignalId,
+    ra: SignalId,
+    rb: SignalId,
+    da: SignalId,
+    db: SignalId,
+    memory: Vec<u64>,
+    last_clk: bool,
+    val_a: u64,
+    val_b: u64,
+    label: String,
+}
+
+impl Node for RegisterFileNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clk = signals[self.clk].get_bool();
+        if !self.last_clk && clk && signals[self.we].get_bool() {
+            let rw = signals[self.rw].get_value() as usize;
+            data_field_set(&mut self.memory, rw, signals[self.din].get_value());
+        }
+        let ra = signals[self.ra].get_value() as usize;
+        let rb = signals[self.rb].get_value() as usize;
+        self.val_a = self.memory.get(ra).copied().unwrap_or(0);
+        self.val_b = self.memory.get(rb).copied().unwrap_or(0);
+        self.last_clk = clk;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.da, self.val_a)?;
+        ctx.set(signals, self.db, self.val_b)
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.memory = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        data_field_set(&mut self.memory, addr, value);
+    }
+}
+
+struct PrngNode {
+    s: SignalId,
+    se: SignalId,
+    ne: SignalId,
+    c: SignalId,
+    r: SignalId,
+    mask: u64,
+    value: u64,
+    rng: JavaRandom,
+    last_c: bool,
+}
+
+impl Node for PrngNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let c = signals[self.c].get_bool();
+        if c && !self.last_c {
+            if signals[self.se].get_bool() {
+                self.rng.set_seed(signals[self.s].get_value() as i64);
+            }
+            if signals[self.ne].get_bool() {
+                self.value = (self.rng.next_long() as u64) & self.mask;
+            }
+        }
+        self.last_c = c;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.r, self.value)
+    }
+}
+
+struct PinControlNode {
+    wr: SignalId,
+    oe: SignalId,
+    pin_in: SignalId,
+    rd: SignalId,
+    pin_out: SignalId,
+    mask: u64,
+    wr_val: u64,
+    oe_val: bool,
+    rd_val: u64,
+}
+
+impl Node for PinControlNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.wr_val = signals[self.wr].get_value();
+        self.oe_val = signals[self.oe].get_bool();
+        self.rd_val = signals[self.pin_in].get_value();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.oe_val {
+            ctx.set_raw(signals, self.rd, self.wr_val, 0)?;
+            ctx.set_raw(signals, self.pin_out, self.wr_val, 0)
+        } else {
+            ctx.set_raw(signals, self.pin_out, 0, self.mask)?;
+            ctx.set_raw(signals, self.rd, self.rd_val, 0)
+        }
+    }
+}
+
+struct MonoflopNode {
+    c: SignalId,
+    r: SignalId,
+    q: SignalId,
+    qn: SignalId,
+    global_clock: SignalId,
+    out: bool,
+    counter: i64,
+    delay: i64,
+    last_c: bool,
+    last_gc: bool,
+}
+
+impl Node for MonoflopNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let c = signals[self.c].get_bool();
+        if signals[self.r].get_bool() {
+            self.out = false;
+        } else if c && !self.last_c {
+            self.counter = self.delay;
+            self.out = true;
+        }
+        self.last_c = c;
+        let gc = signals[self.global_clock].get_bool();
+        if gc && !self.last_gc && self.counter > 0 {
+            self.counter -= 1;
+            if self.counter == 0 {
+                self.out = false;
+            }
+        }
+        self.last_gc = gc;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.q, self.out)?;
+        ctx.set_bool(signals, self.qn, !self.out)
+    }
+
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.out = value != 0;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(u64::from(self.out), 0)? {
+            changed.push(self.q);
+        }
+        if signals[self.qn].set_value_hz(u64::from(!self.out), 0)? {
+            changed.push(self.qn);
+        }
+        Ok(changed)
+    }
+}
+
+/// Instantiates a `Monoflop` once all clocks are known (`Model.init` in Java
+/// checks that exactly one clock component exists).
+pub fn instantiate_monoflop(
+    el: &DigElement,
+    inputs: &[SignalId],
+    outputs: &[SignalId],
+    model: &mut Model,
+    global_clock: SignalId,
+) -> CoreResult<()> {
+    let a = &el.attributes;
+    check_bits(&model.signals[inputs[0]], 1)?;
+    check_bits(&model.signals[inputs[1]], 1)?;
+    let delay = a.int_or("timerDelay", 1).max(1);
+    let out = a.int_or("Default", 0) > 0;
+    let counter = if out { delay } else { 0 };
+    {
+        let s = &mut model.signals[outputs[0]];
+        s.value = u64::from(out);
+        s.high_z = 0;
+    }
+    {
+        let s = &mut model.signals[outputs[1]];
+        s.value = u64::from(!out);
+        s.high_z = 0;
+    }
+    let node = MonoflopNode {
+        c: inputs[0],
+        r: inputs[1],
+        q: outputs[0],
+        qn: outputs[1],
+        global_clock,
+        out,
+        counter,
+        delay,
+        last_c: false,
+        last_gc: false,
+    };
+    let nid = model.add_node(&[inputs[0], inputs[1], global_clock], Box::new(node));
+    if a.bool_or("valueIsProbe", false) {
+        model.add_probe_signal(outputs[0], &a.label(), nid, None);
+    }
+    Ok(())
+}
+
 pub fn instantiate(
     el: &DigElement,
     inputs: &[SignalId],
@@ -1299,6 +1867,15 @@ pub fn instantiate(
                 }
             }
             model.add_input(out, &label, pin_attr());
+            if def_z || is_high_z {
+                // Java `In`: bidirectional output reads back the pin via the
+                // extra input added for `Pin.Direction.both` pins.
+                if let Some(reader) = inputs.first().copied()
+                    && let Some(r) = model.inputs.iter_mut().rev().find(|r| r.id == out)
+                {
+                    r.reader = Some(reader);
+                }
+            }
             Ok(())
         }
         "Out" | "LED" => {
@@ -1306,6 +1883,14 @@ pub fn instantiate(
             if !label.trim().is_empty() {
                 model.add_output(inputs[0], &label, pin_attr());
             }
+            Ok(())
+        }
+        "NotConnected" => {
+            let out = outputs[0];
+            let s = &mut model.signals[out];
+            s.value = 0;
+            s.high_z = s.mask;
+            s.is_constant = true;
             Ok(())
         }
         "Const" => {
@@ -1654,6 +2239,8 @@ pub fn instantiate(
                 qn: outputs[1],
                 out,
                 last_clock: false,
+                async_set: None,
+                async_clr: None,
             };
             let nid = model.add_node(&inputs[1..2], Box::new(node));
             if a.bool_or("valueIsProbe", false) {
@@ -1688,6 +2275,8 @@ pub fn instantiate(
                 qn: outputs[1],
                 out,
                 last_clock: false,
+                async_set: None,
+                async_clr: None,
             };
             let nid = model.add_node(&[clk], Box::new(node));
             if a.bool_or("valueIsProbe", false) {
@@ -1737,6 +2326,310 @@ pub fn instantiate(
                 is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "JK_FF_AS" => {
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let out = a.int_or("Default", 0) > 0;
+            {
+                let s0 = &mut model.signals[outputs[0]];
+                s0.value = u64::from(out);
+                s0.high_z = 0;
+            }
+            {
+                let s1 = &mut model.signals[outputs[1]];
+                s1.value = u64::from(!out);
+                s1.high_z = 0;
+            }
+            let node = FfBitNode {
+                inputs: FfBitInputs::Jk {
+                    j: inputs[1],
+                    k: inputs[3],
+                },
+                clk: inputs[2],
+                q: outputs[0],
+                qn: outputs[1],
+                out,
+                last_clock: false,
+                async_set: Some(inputs[0]),
+                async_clr: Some(inputs[4]),
+            };
+            let nid = model.add_node(&[inputs[0], inputs[2], inputs[4]], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
+            Ok(())
+        }
+        "CounterPreset" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], bits)?;
+            check_bits(&model.signals[inputs[4]], 1)?;
+            check_bits(&model.signals[inputs[5]], 1)?;
+            let mask_bits = mask(bits);
+            let mut max_value = (a.int_or("maxValue", 0) as u64) & mask_bits;
+            if max_value == 0 {
+                max_value = mask_bits;
+            }
+            let node = CounterPresetNode {
+                en: inputs[0],
+                clk: inputs[1],
+                dir: inputs[2],
+                data_in: inputs[3],
+                ld: inputs[4],
+                clr: inputs[5],
+                out: outputs[0],
+                ovf: outputs[1],
+                max_value,
+                counter: 0,
+                last_clock: false,
+                ovf_out: false,
+            };
+            let nid = model.add_node(&inputs[0..3], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
+            Ok(())
+        }
+        "LookUpTable" => {
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let data = parse_data_field(a.get("Data"))?;
+            let node = LookUpTableNode {
+                inputs: inputs.to_vec(),
+                out: outputs[0],
+                data,
+                value: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "BitSelector" => {
+            let sel_bits = a.int_or("Selector Bits", 1).clamp(1, 8) as u32;
+            let data_bits = 1u32 << sel_bits;
+            check_bits(&model.signals[inputs[0]], data_bits)?;
+            check_bits(&model.signals[inputs[1]], sel_bits)?;
+            let node = BitSelectorNode {
+                input: inputs[0],
+                sel: inputs[1],
+                out: outputs[0],
+                value: 0,
+                sel_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "PriorityEncoder" => {
+            let sel_bits = a.int_or("Selector Bits", 1).clamp(1, 8) as u32;
+            let n = 1usize << sel_bits;
+            if inputs.len() != n {
+                return Err(CoreError::new("PriorityEncoder has an invalid pin count"));
+            }
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let node = PriorityEncoderNode {
+                inputs: inputs.to_vec(),
+                num: outputs[0],
+                any: outputs[1],
+                sel: 0,
+                any_val: false,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Probe" => {
+            let label = a.label();
+            if label.trim().is_empty() {
+                return Ok(());
+            }
+            let mode = a.string("probeMode").trim().to_ascii_uppercase();
+            if mode.is_empty() || mode == "VALUE" {
+                model.add_test_output(inputs[0], &label, None);
+            } else {
+                let m = match mode.as_str() {
+                    "UP" => 1,
+                    "DOWN" => 2,
+                    _ => 3,
+                };
+                let cnt = model.new_signal("probe", 64);
+                model.add_test_output(cnt, &label, None);
+                let last = model.signals[inputs[0]].get_bool();
+                let node = ProbeNode {
+                    input: inputs[0],
+                    out: cnt,
+                    mode: m,
+                    last,
+                    counter: 0,
+                };
+                model.add_node(inputs, Box::new(node));
+            }
+            Ok(())
+        }
+        "RAMAsync" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            let node = RamAsyncNode {
+                addr: inputs[0],
+                data_in: inputs[1],
+                we: inputs[2],
+                out: outputs[0],
+                out_val: 0,
+                memory: Vec::new(),
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "BlockRAMDualPort" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            let node = BlockRamDualPortNode {
+                addr: inputs[0],
+                din: inputs[1],
+                str_in: inputs[2],
+                clk: inputs[3],
+                out: outputs[0],
+                memory: Vec::new(),
+                last_clk: false,
+                out_val: 0,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
+            };
+            model.add_node(&inputs[3..4], Box::new(node));
+            Ok(())
+        }
+        "RAMDualAccess" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], addr_bits)?;
+            check_bits(&model.signals[inputs[4]], bits)?;
+            check_bits(&model.signals[inputs[5]], addr_bits)?;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = RamDualAccessNode {
+                str_in: inputs[0],
+                clk: inputs[1],
+                ld: inputs[2],
+                addr1: inputs[3],
+                data1: inputs[4],
+                addr2: inputs[5],
+                out1: outputs[0],
+                out2: outputs[1],
+                memory: Vec::new(),
+                cur_addr1: 0,
+                cur_addr2: 0,
+                last_clk: false,
+                ld_val: false,
+                label: a.label(),
+                is_program_memory: attr_is_program_memory(a),
+            };
+            model.add_node(
+                &[inputs[1], inputs[2], inputs[3], inputs[5]],
+                Box::new(node),
+            );
+            Ok(())
+        }
+        "RegisterFile" => {
+            let bits = a.bits();
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], addr_bits)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            check_bits(&model.signals[inputs[4]], addr_bits)?;
+            check_bits(&model.signals[inputs[5]], addr_bits)?;
+            let node = RegisterFileNode {
+                din: inputs[0],
+                we: inputs[1],
+                rw: inputs[2],
+                clk: inputs[3],
+                ra: inputs[4],
+                rb: inputs[5],
+                da: outputs[0],
+                db: outputs[1],
+                memory: Vec::new(),
+                last_clk: false,
+                val_a: 0,
+                val_b: 0,
+                label: a.label(),
+            };
+            model.add_node(&[inputs[3], inputs[4], inputs[5]], Box::new(node));
+            Ok(())
+        }
+        "PRNG" => {
+            let bits = a.bits();
+            let mask_bits = mask(bits);
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], 1)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            let mut rng = JavaRandom::from_seed(1);
+            let value = (rng.next_long() as u64) & mask_bits;
+            {
+                let s = &mut model.signals[outputs[0]];
+                s.value = value;
+                s.high_z = 0;
+            }
+            let node = PrngNode {
+                s: inputs[0],
+                se: inputs[1],
+                ne: inputs[2],
+                c: inputs[3],
+                r: outputs[0],
+                mask: mask_bits,
+                value,
+                rng,
+                last_c: false,
+            };
+            model.add_node(&inputs[3..4], Box::new(node));
+            Ok(())
+        }
+        "PinControl" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], bits)?;
+            {
+                let s = &mut model.signals[outputs[1]];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let node = PinControlNode {
+                wr: inputs[0],
+                oe: inputs[1],
+                pin_in: inputs[2],
+                rd: outputs[0],
+                pin_out: outputs[1],
+                mask: mask(bits),
+                wr_val: 0,
+                oe_val: false,
+                rd_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Monoflop" => {
+            // Deferred: created after all clocks are registered (builder).
             Ok(())
         }
         "Register" => {

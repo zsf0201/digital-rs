@@ -36,8 +36,11 @@ def main():
         child_env["DIGITAL_RS_LIB"] = args.lib
 
     baseline = json.load(open(args.baseline, encoding="utf-8"))
-    files = [r["path"] for r in baseline["results"] if r.get("has_test")]
+    base_rows = {r["path"]: r for r in baseline["results"] if r.get("has_test")}
+    files = list(base_rows.keys())
     passed, failed = [], []
+    exit_code_matches = []
+    exit_code_mismatches = []
     reasons = collections.Counter()
     for rel in files:
         try:
@@ -52,23 +55,45 @@ def main():
             out = p.stdout.decode("utf-8", errors="replace").strip()
         except subprocess.TimeoutExpired:
             code, out = 124, "timeout"
+        expected_code = base_rows[rel].get("exit_code")
+        if expected_code is not None:
+            if code == expected_code:
+                exit_code_matches.append(rel)
+            else:
+                exit_code_mismatches.append(
+                    {"path": rel, "expected_exit": expected_code, "actual_exit": code,
+                     "first_line": (out.splitlines() or ["(empty)"])[0][:160]}
+                )
         if code == 0:
             passed.append(rel)
         else:
             first = out.splitlines()[0] if out else "(empty)"
             msg = first.split(": ", 1)[1] if ": " in first else first
             reasons[msg[:70]] += 1
-            failed.append({"path": rel, "exit": code, "first_line": first[:160]})
+            failed.append({"path": rel, "exit": code, "first_line": first[:160],
+                           "expected_exit": expected_code})
 
+    expected_failures = sum(
+        1 for r in base_rows.values() if r.get("status") == "failed"
+    )
     summary = {
         "total": len(files),
         "passed": len(passed),
         "failed": len(failed),
+        "expected_failed": expected_failures,
         "passed_files": passed,
         "failure_reasons": dict(reasons.most_common()),
         "failures": failed,
+        "exit_code_matches": len(exit_code_matches),
+        "exit_code_mismatches": exit_code_mismatches,
     }
     print(f"passed {len(passed)} / {len(files)}")
+    if expected_failures or any(r.get("exit_code") is not None for r in base_rows.values()):
+        print(
+            f"exit-code parity with baseline: {len(exit_code_matches)} / {len(files)} "
+            f"(Java expected failures: {expected_failures}; unexpected non-zero exit: "
+            f"{len(failed) - sum(1 for f in failed if f.get('expected_exit') not in (None, 0))})"
+        )
     for k, v in reasons.most_common(12):
         print(f"  {v:3d}  {k}")
     if args.out:

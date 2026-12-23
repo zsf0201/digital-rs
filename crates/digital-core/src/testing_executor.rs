@@ -634,6 +634,11 @@ pub fn run_test(
 
     apply_initializer(&mut model, &parsed.initializer)?;
     model.init();
+    // Java `TestExecutor` registers its `ERROR_OCCURRED` listener (and the CLI's
+    // `ErrorDetector`) after `model.init()` returns: a burn during init closes
+    // the model silently for the test listener, so rows still compare and report
+    // `failed (N%)` rather than `failed due to an error`.
+    model.clear_init_error_notification();
 
     let seed = seed_millis.unwrap_or_else(now_millis);
     let mut run = TestRun {

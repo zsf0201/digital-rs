@@ -368,7 +368,7 @@ fn parse_rom_content(attrs: &digital_core::attrs::Attrs) -> CoreResult<HashMap<S
 
 /// Reads an external Logisim hex file (`v2.0 raw`) into a data field text
 /// made of comma separated hex values.
-fn read_hex_data_file(path: &std::path::Path) -> CoreResult<String> {
+pub(crate) fn read_hex_data_file(path: &std::path::Path) -> CoreResult<String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| CoreError::new(format!("could not load ROM file {}: {e}", path.display())))?;
     let mut tokens: Vec<String> = Vec::new();
@@ -401,6 +401,33 @@ fn read_hex_data_file(path: &std::path::Path) -> CoreResult<String> {
     Ok(tokens.join(","))
 }
 
+/// Resolves a ROM file path using the lookup order of Java `FileLocator`:
+/// 1. the path itself (relative paths anchored at the circuit's directory),
+/// 2. `<circuit dir>/<file name>` (`new File(baseFile.getParentFile(), file.getName())`),
+///    which also recovers foreign absolute paths such as `/home/.../rom_A.hex`.
+fn resolve_rom_file(base_dir: Option<&std::path::Path>, path_str: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(path_str);
+    let anchored = if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(b) = base_dir {
+        b.join(p)
+    } else {
+        p.to_path_buf()
+    };
+    if anchored.is_file() {
+        return anchored;
+    }
+    // Extract the trailing file name across both Windows and Unix separators.
+    let name_part = path_str.rsplit(['/', '\\']).next().unwrap_or(path_str);
+    if let Some(b) = base_dir {
+        let fallback = b.join(name_part);
+        if fallback.is_file() {
+            return fallback;
+        }
+    }
+    anchored
+}
+
 fn apply_stored_roms(elements: &mut [FlatElement], circuit: &CircuitData) -> CoreResult<()> {
     let stored = parse_rom_content(&circuit.attributes)?;
     if stored.is_empty() {
@@ -424,14 +451,7 @@ fn apply_stored_roms(elements: &mut [FlatElement], circuit: &CircuitData) -> Cor
                     .as_ref()
                     .and_then(|p| p.parent())
                     .map(|p| p.to_path_buf());
-                let p = std::path::Path::new(path);
-                let full = if p.is_absolute() {
-                    p.to_path_buf()
-                } else if let Some(base) = base {
-                    base.join(p)
-                } else {
-                    p.to_path_buf()
-                };
+                let full = resolve_rom_file(base.as_deref(), path);
                 read_hex_data_file(&full)?
             }
         };
@@ -809,16 +829,83 @@ fn build_into(
                 for &t in &terms {
                     check_term_bits(t, bits)?;
                 }
+                // Java `Switch.registerNodes`: `switchActsAsInput` registers an
+                // extra model input named by the label which drives the switch.
+                let label = a.label();
+                let input_ctrl =
+                    if a.bool_or("switchActsAsInput", false) && !label.trim().is_empty() {
+                        let sig = model.new_signal(&label, 1);
+                        model.add_switch_input(sig, &label);
+                        Some(sig)
+                    } else {
+                        None
+                    };
                 let mut p = 0;
                 while p + 1 < terms.len() {
+                    let (kind, controls) = match input_ctrl {
+                        Some(sig) => (SwitchKind::SwitchInput, vec![sig]),
+                        None => (SwitchKind::Static { closed }, Vec::new()),
+                    };
                     switch_specs.push(SwitchSpec {
-                        kind: SwitchKind::Static { closed },
-                        controls: Vec::new(),
+                        kind,
+                        controls,
                         left: terms[p],
                         right: terms[p + 1],
                         unidirectional: false,
                     });
                     p += 2;
+                }
+            }
+            "Relay" | "RelayDT" => {
+                if inputs.len() != 2 || terms.is_empty() {
+                    return Err(CoreError::new(format!("{name} has an invalid pin count")));
+                }
+                for &i in &inputs {
+                    check_one_bit(i, model)?;
+                }
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                let coils = vec![inputs[0], inputs[1]];
+                if name == "Relay" {
+                    if !terms.len().is_multiple_of(2) {
+                        return Err(CoreError::new("Relay has an invalid pin count"));
+                    }
+                    let invers = a.bool_or("relayNormallyClosed", false);
+                    let mut p = 0;
+                    while p + 1 < terms.len() {
+                        switch_specs.push(SwitchSpec {
+                            kind: SwitchKind::Relay { invers },
+                            controls: coils.clone(),
+                            left: terms[p],
+                            right: terms[p + 1],
+                            unidirectional: false,
+                        });
+                        p += 2;
+                    }
+                } else {
+                    if !terms.len().is_multiple_of(3) {
+                        return Err(CoreError::new("RelayDT has an invalid pin count"));
+                    }
+                    // closed = in1 ^ in2: closed connects A-B, open connects A-C.
+                    let mut p = 0;
+                    while p + 2 < terms.len() {
+                        switch_specs.push(SwitchSpec {
+                            kind: SwitchKind::Relay { invers: false },
+                            controls: coils.clone(),
+                            left: terms[p],
+                            right: terms[p + 1],
+                            unidirectional: false,
+                        });
+                        switch_specs.push(SwitchSpec {
+                            kind: SwitchKind::Relay { invers: true },
+                            controls: coils.clone(),
+                            left: terms[p],
+                            right: terms[p + 2],
+                            unidirectional: false,
+                        });
+                        p += 3;
+                    }
                 }
             }
             "Fuse" => {
@@ -843,6 +930,7 @@ fn build_into(
 
     // ---- element instantiation ----------------------------------------
     let mut inversions: Vec<(SignalId, SignalId)> = Vec::new();
+    let mut pending_monoflops: Vec<(DigElement, Vec<SignalId>, Vec<SignalId>)> = Vec::new();
     for (ii, fe) in fl.elements.iter().enumerate() {
         if is_switch_element(&fe.el.element_name) {
             continue;
@@ -885,12 +973,34 @@ fn build_into(
             }
         }
         let out_sigs: Vec<SignalId> = fe.out_sig.iter().flatten().copied().collect();
+        if fe.el.element_name == "Monoflop" {
+            // Needs the unique global clock (Java checks in `Element.init`).
+            pending_monoflops.push((fe.el.clone(), in_sigs, out_sigs));
+            continue;
+        }
         elements::instantiate(&fe.el, &in_sigs, &out_sigs, model).map_err(|e| {
             CoreError::new(format!(
                 "{} at ({}, {}): {}",
                 fe.el.element_name, fe.el.pos.0, fe.el.pos.1, e.message
             ))
         })?;
+    }
+
+    if !pending_monoflops.is_empty() {
+        if model.clocks.len() != 1 {
+            return Err(CoreError::new(
+                "If a monoflop is used, there must be exactly one clock component!",
+            ));
+        }
+        let gclk = model.clocks[0].id;
+        for (el, ins, outs) in pending_monoflops {
+            elements::instantiate_monoflop(&el, &ins, &outs, model, gclk).map_err(|e| {
+                CoreError::new(format!(
+                    "Monoflop at ({}, {}): {}",
+                    el.pos.0, el.pos.1, e.message
+                ))
+            })?;
+        }
     }
 
     if !switch_specs.is_empty() {

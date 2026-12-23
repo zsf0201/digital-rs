@@ -668,8 +668,46 @@ impl Host for ResolveHost<'_, '_> {
                 }
                 Ok(Value::Null)
             }
+            3 => {
+                // HGS `loadHex(name, dataBits[, bigEndian])`
+                if args.len() < 2 {
+                    return Err(EvalError("loadHex needs at least 2 arguments".to_string()));
+                }
+                let name = args[0].display_string();
+                let _data_bits = args[1].as_int().unwrap_or(1);
+                let _big_endian = args.get(2).and_then(|v| v.as_bool()).unwrap_or(false);
+                let full = resolve_relative(self.work.circuit.origin.as_deref(), &name);
+                match crate::builder::read_hex_data_file(&full) {
+                    Ok(text) => Ok(Value::Str(text)),
+                    Err(e) => Err(EvalError(e.message)),
+                }
+            }
+            4 => {
+                // HGS `loadFile(name)`: returns the file text.
+                let name = args.first().map(|v| v.display_string()).unwrap_or_default();
+                let full = resolve_relative(self.work.circuit.origin.as_deref(), &name);
+                match std::fs::read_to_string(&full) {
+                    Ok(text) => Ok(Value::Str(text)),
+                    Err(e) => Err(EvalError(format!(
+                        "error reading the file {}: {e}",
+                        full.display()
+                    ))),
+                }
+            }
             other => Err(EvalError(format!("unknown host function {other}"))),
         }
+    }
+}
+
+/// Resolves `name` relative to the directory of `origin` (the circuit file).
+fn resolve_relative(origin: Option<&std::path::Path>, name: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(name);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    match origin.and_then(|o| o.parent()) {
+        Some(dir) => dir.join(p),
+        None => p.to_path_buf(),
     }
 }
 

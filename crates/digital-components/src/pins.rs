@@ -29,7 +29,15 @@ pub enum PinDir {
 pub fn is_switch_element(name: &str) -> bool {
     matches!(
         name,
-        "NFET" | "PFET" | "FGNFET" | "FGPFET" | "TransGate" | "Switch" | "Fuse"
+        "NFET"
+            | "PFET"
+            | "FGNFET"
+            | "FGPFET"
+            | "TransGate"
+            | "Switch"
+            | "Fuse"
+            | "Relay"
+            | "RelayDT"
     )
 }
 
@@ -193,7 +201,15 @@ fn gate_pins(el: &DigElement) -> Vec<(String, PinDir, (i64, i64))> {
 pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
     let a = &el.attributes;
     match el.element_name.as_str() {
-        "Clock" | "Comparator" | "Decoder" | "JK_FF" | "T_FF" => 1,
+        "Clock" | "Comparator" | "Decoder" | "JK_FF" | "JK_FF_AS" | "T_FF" | "Monoflop"
+        | "BitSelector" => 1,
+        "PriorityEncoder" => {
+            if pin_name == "any" {
+                1
+            } else {
+                a.int_or("Selector Bits", 1).clamp(1, 8) as u32
+            }
+        }
         "Diode" | "DiodeForward" | "DiodeBackward" => 1,
         "BusSplitter" => {
             if pin_name == "D" {
@@ -213,7 +229,7 @@ pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
             let bits = a.bits();
             (bits * 2).min(64)
         }
-        "Counter" => {
+        "Counter" | "CounterPreset" => {
             if pin_name == "ovf" {
                 1
             } else {
@@ -387,7 +403,17 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
     let mut pull = Pull::None;
     match name {
         "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" | "Not" => raw = gate_pins(el),
-        "In" | "Const" | "Ground" | "VDD" => {
+        "In" => {
+            // Bidirectional In when `isHighZ` or `InDefault` is high-Z: the
+            // pin gets an extra read-back input (Java `setBidirectional`).
+            let bidir = a.bool_or("isHighZ", false) || in_default(a).1;
+            raw.push((
+                "out".into(),
+                if bidir { PinDir::Both } else { PinDir::Output },
+                (0, 0),
+            ));
+        }
+        "Const" | "Ground" | "VDD" | "NotConnected" => {
             raw.push(("out".into(), PinDir::Output, (0, 0)));
         }
         "PullUp" => {
@@ -493,6 +519,139 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             let outs = vec!["out".into(), "ovf".into()];
             let inv = a.inverter_config();
             raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "JK_FF_AS" => {
+            let ins = vec![
+                "Set".into(),
+                "J".into(),
+                "C".into(),
+                "K".into(),
+                "Clr".into(),
+            ];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "CounterPreset" => {
+            let ins = vec![
+                "en".into(),
+                "C".into(),
+                "dir".into(),
+                "in".into(),
+                "ld".into(),
+                "clr".into(),
+            ];
+            let outs = vec!["out".into(), "ovf".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "Monoflop" => {
+            let ins = vec!["C".into(), "R".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, a.int_or("Width", 3));
+        }
+        "PRNG" => {
+            let ins = vec!["S".into(), "se".into(), "ne".into(), "C".into()];
+            let outs = vec!["R".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "BitSelector" => {
+            let flip = a.bool_or("flipSelPos", false);
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
+            raw.push((
+                "sel".into(),
+                PinDir::Input,
+                (SIZE, if flip { -SIZE } else { SIZE }),
+            ));
+            raw.push(("out".into(), PinDir::Output, (SIZE * 2, 0)));
+        }
+        "PriorityEncoder" => {
+            let n = 1usize << a.int_or("Selector Bits", 1).clamp(1, 8) as u32;
+            let ins: Vec<String> = (0..n).map(|i| format!("in{i}")).collect();
+            let outs = vec!["num".into(), "any".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 4);
+        }
+        "LookUpTable" => {
+            let n = a.int_or("Inputs", 2).clamp(0, 20) as usize;
+            let ins: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let outs = vec!["out".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "RAMAsync" => {
+            let ins = vec!["A".into(), "D".into(), "we".into()];
+            let outs = vec!["Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+        }
+        "BlockRAMDualPort" => {
+            let ins = vec!["A".into(), "Din".into(), "str".into(), "C".into()];
+            let outs = vec!["D".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
+        }
+        "RAMDualAccess" => {
+            let ins = vec![
+                "str".into(),
+                "C".into(),
+                "ld".into(),
+                "1A".into(),
+                "1Din".into(),
+                "2A".into(),
+            ];
+            let outs = vec!["1D".into(), "2D".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
+        }
+        "RegisterFile" => {
+            let ins = vec![
+                "Din".into(),
+                "we".into(),
+                "Rw".into(),
+                "C".into(),
+                "Ra".into(),
+                "Rb".into(),
+            ];
+            let outs = vec!["Da".into(), "Db".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 4);
+        }
+        "PinControl" => {
+            raw.push(("wr".into(), PinDir::Input, (0, 0)));
+            raw.push(("oe".into(), PinDir::Input, (SIZE, -SIZE)));
+            raw.push(("rd".into(), PinDir::Output, (SIZE * 2, SIZE)));
+            raw.push(("pin".into(), PinDir::Both, (SIZE * 3, 0)));
+        }
+        "Probe" => {
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
+        }
+        "Relay" => {
+            raw.push(("in1".into(), PinDir::Input, (0, -SIZE * 2)));
+            raw.push(("in2".into(), PinDir::Input, (SIZE * 2, -SIZE * 2)));
+            let poles = a.int_or("poles", 1).max(1);
+            for p in 0..poles {
+                raw.push((format!("A{}", p + 1), PinDir::Both, (0, SIZE * 2 * p)));
+                raw.push((
+                    format!("B{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p),
+                ));
+            }
+        }
+        "RelayDT" => {
+            raw.push(("in1".into(), PinDir::Input, (0, -SIZE * 2)));
+            raw.push(("in2".into(), PinDir::Input, (SIZE * 2, -SIZE * 2)));
+            let poles = a.int_or("poles", 1).max(1);
+            for p in 0..poles {
+                raw.push((format!("A{}", p + 1), PinDir::Both, (0, SIZE * 2 * p)));
+                raw.push((
+                    format!("B{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p),
+                ));
+                raw.push((
+                    format!("C{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p + SIZE),
+                ));
+            }
         }
         "ROM" => {
             let ins = vec!["A".into(), "sel".into()];

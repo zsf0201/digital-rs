@@ -91,6 +91,14 @@ const BUILTINS: &[BuiltinDef] = &[
         name: "identifier",
         arity: 1,
     },
+    BuiltinDef {
+        name: "loadHex",
+        arity: -1,
+    },
+    BuiltinDef {
+        name: "loadFile",
+        arity: 1,
+    },
 ];
 
 /// Returns the callable id of a built-in function (if `name` is one).
@@ -830,6 +838,17 @@ impl<H: Host> Runtime<'_, H> {
                     }
                 }
                 Ok(Value::Str(out))
+            }
+            "loadHex" => {
+                if args.len() < 2 {
+                    return Err(EvalError("loadHex needs at least 2 arguments".to_string()));
+                }
+                // Host function id 3: read a hex file relative to the circuit.
+                self.host.call_host(3, &args)
+            }
+            "loadFile" => {
+                // Host function id 4: read a text file relative to the circuit.
+                self.host.call_host(4, &args)
             }
             _ => Err(EvalError(format!(
                 "builtin '{}' is not implemented",

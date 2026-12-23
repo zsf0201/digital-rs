@@ -18,6 +18,8 @@ pub enum KeyKind {
     Bool,
     Color,
     Rotation,
+    InverterConfig,
+    DataField,
 }
 
 pub struct KeyInfo {
@@ -140,6 +142,18 @@ const KEYS: &[KeyInfo] = &[
         int_default: 1,
         str_default: "",
     },
+    KeyInfo {
+        name: "inverterConfig",
+        kind: KeyKind::InverterConfig,
+        int_default: 0,
+        str_default: "",
+    },
+    KeyInfo {
+        name: "Data",
+        kind: KeyKind::DataField,
+        int_default: 0,
+        str_default: "",
+    },
 ];
 
 pub fn key_info(name: &str) -> Option<&'static KeyInfo> {
@@ -180,6 +194,10 @@ pub fn attr_get(attrs: &Attrs, name: &str) -> Value {
                     .unwrap_or(info.int_default),
             ),
             KeyKind::Rotation => Value::Int(attrs.rotation()),
+            KeyKind::InverterConfig => {
+                Value::List(attrs.list(name).into_iter().map(Value::Str).collect())
+            }
+            KeyKind::DataField => Value::Str(attrs.string(name)),
         };
     }
     match attrs.get(name) {
@@ -238,6 +256,57 @@ pub fn attr_set(attrs: &mut Attrs, name: &str, value: &Value) -> Result<(), Eval
             );
             Ok(())
         }
+        KeyKind::InverterConfig => match value {
+            Value::List(items) => {
+                // Java `InverterConfig.Builder`: every element uses toString().
+                let children: Vec<AttrValue> = items
+                    .iter()
+                    .map(|v| AttrValue::text(v.display_string()))
+                    .collect();
+                attrs.insert(
+                    info.name,
+                    AttrValue::Tagged {
+                        tag: "inverterConfig".to_string(),
+                        attrs: Vec::new(),
+                        children,
+                        text: String::new(),
+                    },
+                );
+                Ok(())
+            }
+            Value::Str(name) => {
+                attrs.insert(
+                    info.name,
+                    AttrValue::Tagged {
+                        tag: "inverterConfig".to_string(),
+                        attrs: Vec::new(),
+                        children: vec![AttrValue::text(name.clone())],
+                        text: String::new(),
+                    },
+                );
+                Ok(())
+            }
+            _ => Err(EvalError(format!("key {name} needs a list of pin names"))),
+        },
+        KeyKind::DataField => match value {
+            Value::Str(s) => {
+                attrs.insert(info.name, AttrValue::text(s.clone()));
+                Ok(())
+            }
+            Value::List(items) => {
+                // Java `DataField(long[])` from a list of numbers.
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(n) = item.as_int() else {
+                        return Err(EvalError(format!("key {name} needs numeric values")));
+                    };
+                    parts.push(format!("{:x}", n as u64));
+                }
+                attrs.insert(info.name, AttrValue::text(parts.join(",")));
+                Ok(())
+            }
+            _ => Err(EvalError(format!("key {name} needs a DataField or string"))),
+        },
     }
 }
 

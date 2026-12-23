@@ -14,10 +14,23 @@ use digital_core::model::{CoreError, CoreResult, Model, Node, Pull, Signal, Sign
 pub enum SwitchKind {
     Nfet,
     Pfet,
-    FgNfet { programmed: bool },
-    FgPfet { programmed: bool },
+    FgNfet {
+        programmed: bool,
+    },
+    FgPfet {
+        programmed: bool,
+    },
     TransGate,
-    Static { closed: bool },
+    Static {
+        closed: bool,
+    },
+    /// `Switch` with `switchActsAsInput`: closed while the input is high.
+    SwitchInput,
+    /// `Relay` / `RelayDT` contacts: closed when the coil inputs differ
+    /// (or inverted by `relayNormallyClosed`), open when an input is high-Z.
+    Relay {
+        invers: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +199,19 @@ impl Node for SwitchNetworkNode {
                     sw.state
                 }
                 SwitchKind::Static { closed } => closed,
+                SwitchKind::SwitchInput => {
+                    let (v, hz) = ctrl[0];
+                    hz == 0 && v != 0
+                }
+                SwitchKind::Relay { invers } => {
+                    let (v1, hz1) = ctrl[0];
+                    let (v2, hz2) = ctrl[1];
+                    if hz1 != 0 || hz2 != 0 {
+                        invers
+                    } else {
+                        ((v1 != 0) ^ (v2 != 0)) ^ invers
+                    }
+                }
             };
             if !matches!(sw.spec.kind, SwitchKind::TransGate) {
                 sw.state = state;
