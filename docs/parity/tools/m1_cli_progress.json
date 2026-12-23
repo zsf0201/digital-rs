@@ -1,9 +1,10 @@
 {
   "total": 98,
-  "passed": 86,
-  "failed": 12,
+  "passed": 87,
+  "failed": 11,
   "passed_files": [
     "74xx/74xx_xor.dig",
+    "74xx/CrazySmallCPU.dig",
     "74xx/decimalCounter.dig",
     "74xx/hexCounter.dig",
     "cmos/and.dig",
@@ -92,7 +93,6 @@
   ],
   "failure_reasons": {
     "Element not supported yet: Mul": 2,
-    "Element not supported yet: RAMSinglePortSel": 1,
     "Generic circuit not supported yet: shift-inc.dig": 1,
     "Generic circuit not supported yet: barrelShifter.dig": 1,
     "Generic circuit not supported yet: barrelShifter2.dig": 1,
@@ -104,11 +104,6 @@
     "Generic circuit not supported yet: TestIO.dig": 1
   },
   "failures": [
-    {
-      "path": "74xx/CrazySmallCPU.dig",
-      "exit": 1,
-      "first_line": "unnamed: Element not supported yet: RAMSinglePortSel"
-    },
     {
       "path": "generic/barrelShifter/barrelShifter.dig",
       "exit": 3,

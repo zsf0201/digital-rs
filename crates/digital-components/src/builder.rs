@@ -241,6 +241,152 @@ impl Node for InvertNode {
     }
 }
 
+/// Stored ROM content from the circuit's `romContent` attribute.
+#[derive(Clone, Debug)]
+enum StoredRom {
+    /// Inline data field text (`<data>` in legacy `storedRoms`, `<dataField>`
+    /// in current `romList`).
+    Inline(String),
+    /// External file reference (`<romFile>`), resolved relative to the
+    /// circuit file.
+    File { path: String, big_endian: bool },
+}
+
+/// Parses `romContent` (`ROMManager` legacy `storedRoms` or `ROMManagerFile`
+/// `romList`), returning label -> stored ROM. Mirrors the XStream layout:
+/// `<storedRoms><entry><string>Label</string><data>…</data></entry>…`
+/// `<romList><roms><entry><string>Label</string><romData>…</romData>
+/// | <romFile><romFile>path</romFile><bigEndian>false</bigEndian></romFile>
+/// </entry>…</roms></romList>`
+fn parse_rom_content(attrs: &digital_core::attrs::Attrs) -> CoreResult<HashMap<String, StoredRom>> {
+    let mut out: HashMap<String, StoredRom> = HashMap::new();
+    let Some(AttrValue::Tagged { tag, children, .. }) = attrs.get("romContent") else {
+        return Ok(out);
+    };
+    let entries: &[AttrValue] = match tag.as_str() {
+        "storedRoms" => children.as_slice(),
+        "romList" => {
+            // <romList><roms><entry>…</entry>…</roms></romList>
+            let Some(roms) = children.iter().find_map(|c| match c {
+                AttrValue::Tagged { tag, children, .. } if tag == "roms" => {
+                    Some(children.as_slice())
+                }
+                _ => None,
+            }) else {
+                return Ok(out);
+            };
+            roms
+        }
+        _ => return Ok(out),
+    };
+    for entry in entries {
+        let AttrValue::Tagged { tag, children, .. } = entry else {
+            continue;
+        };
+        if tag != "entry" || children.len() < 2 {
+            continue;
+        }
+        let label = children[0].deep_text();
+        if label.is_empty() {
+            continue;
+        }
+        let value = &children[1];
+        let stored = match value {
+            AttrValue::Tagged { tag, .. } if tag == "romData" => {
+                // <romData><dataField>…</dataField></romData>
+                StoredRom::Inline(value.deep_text())
+            }
+            AttrValue::Tagged { tag, children, .. } if tag == "romFile" => {
+                // <romFile><romFile>path</romFile><bigEndian>false</bigEndian></romFile>
+                let path = children.first().map(|c| c.deep_text()).unwrap_or_default();
+                let big_endian = children
+                    .get(1)
+                    .map(|c| c.as_text().trim() == "true")
+                    .unwrap_or(false);
+                StoredRom::File { path, big_endian }
+            }
+            // legacy storedRoms: <data>…</data>
+            other => StoredRom::Inline(other.as_text().to_string()),
+        };
+        out.insert(label, stored);
+    }
+    Ok(out)
+}
+
+/// Reads an external Logisim hex file (`v2.0 raw`) into a data field text
+/// made of comma separated hex values.
+fn read_hex_data_file(path: &std::path::Path) -> CoreResult<String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| CoreError::new(format!("could not load ROM file {}: {e}", path.display())))?;
+    let mut tokens: Vec<String> = Vec::new();
+    let mut header = true;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if header {
+            header = false;
+            if line.eq_ignore_ascii_case("v2.0 raw") || line.eq_ignore_ascii_case("v2.0") {
+                continue;
+            }
+        }
+        for tok in line.split_whitespace() {
+            if let Some(p) = tok.find('*') {
+                let count: usize = tok[..p]
+                    .parse()
+                    .map_err(|_| CoreError::new(format!("invalid ROM file token: {tok}")))?;
+                let val = tok[p + 1..].trim_start_matches("0x");
+                for _ in 0..count {
+                    tokens.push(val.to_string());
+                }
+            } else {
+                tokens.push(tok.trim_start_matches("0x").to_string());
+            }
+        }
+    }
+    Ok(tokens.join(","))
+}
+
+fn apply_stored_roms(elements: &mut [FlatElement], circuit: &CircuitData) -> CoreResult<()> {
+    let stored = parse_rom_content(&circuit.attributes)?;
+    if stored.is_empty() {
+        return Ok(());
+    }
+    for fe in elements.iter_mut() {
+        let name = fe.el.element_name.as_str();
+        if !matches!(name, "ROM" | "EEPROM" | "EEPROMDualPort") {
+            continue;
+        }
+        let label = fe.el.attributes.label();
+        let Some(rom) = stored.get(&label) else {
+            continue;
+        };
+        let text = match rom {
+            StoredRom::Inline(t) => t.clone(),
+            StoredRom::File { path, big_endian } => {
+                let _ = big_endian;
+                let base = circuit
+                    .origin
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf());
+                let p = std::path::Path::new(path);
+                let full = if p.is_absolute() {
+                    p.to_path_buf()
+                } else if let Some(base) = base {
+                    base.join(p)
+                } else {
+                    p.to_path_buf()
+                };
+                read_hex_data_file(&full)?
+            }
+        };
+        fe.el.attributes.insert("Data", AttrValue::text(text));
+    }
+    Ok(())
+}
+
 fn make_inverted_signal(model: &mut Model, src: SignalId) -> SignalId {
     let bits = model.signals[src].bits;
     let v = model.signals[src].value;
@@ -265,6 +411,7 @@ fn build_into(
 ) -> Result<(), CoreError> {
     let mut fl = Flattener::new(library);
     fl.expand(circuit, 0, false, 0, "")?;
+    apply_stored_roms(&mut fl.elements, circuit)?;
 
     // Output signals are allocated for built-in elements only; subcircuit
     // ports are wires into the child namespace, not separate drivers.
@@ -745,6 +892,54 @@ mod tests {
         m.drive(m.inputs[1].id, 0, 0).unwrap();
         m.do_step();
         assert_eq!(m.read_value(m.test_outputs[0].id).value(), 0);
+    }
+
+    fn rom_circuit(rom_content: &str) -> CircuitData {
+        let src = format!(
+            r#"<circuit><version>1</version><attributes>
+<entry><string>romContent</string>{rom_content}</entry>
+</attributes>
+<visualElements>
+<visualElement><elementName>In</elementName><elementAttributes><entry><string>Label</string><string>A</string></entry><entry><string>Bits</string><int>2</int></entry></elementAttributes><pos x="0" y="100"/></visualElement>
+<visualElement><elementName>In</elementName><elementAttributes><entry><string>Label</string><string>sel</string></entry></elementAttributes><pos x="0" y="140"/></visualElement>
+<visualElement><elementName>ROM</elementName><elementAttributes><entry><string>Label</string><string>R</string></entry><entry><string>AddrBits</string><int>2</int></entry><entry><string>Bits</string><int>8</int></entry><entry><string>Data</string><data>ff,ff,ff,ff</data></entry></elementAttributes><pos x="100" y="100"/></visualElement>
+<visualElement><elementName>Out</elementName><elementAttributes><entry><string>Label</string><string>Y</string></entry><entry><string>Bits</string><int>8</int></entry></elementAttributes><pos x="240" y="120"/></visualElement>
+</visualElements>
+<wires>
+<wire><p1 x="0" y="100"/><p2 x="100" y="100"/></wire>
+<wire><p1 x="0" y="140"/><p2 x="100" y="140"/></wire>
+<wire><p1 x="160" y="120"/><p2 x="240" y="120"/></wire>
+</wires></circuit>"#
+        );
+        parse(&src)
+    }
+
+    #[test]
+    fn stored_roms_attribute_overrides_rom_memory() {
+        let data = rom_circuit(
+            r#"<storedRoms><entry><string>R</string><data>a,1b,2c,3d</data></entry></storedRoms>"#,
+        );
+        let mut m = create_model(&data).unwrap();
+        let a = m.inputs[0].id;
+        let sel = m.inputs[1].id;
+        m.drive(a, 2, 0).unwrap();
+        m.drive(sel, 1, 0).unwrap();
+        m.init_noise(false);
+        assert_eq!(m.read_value(m.test_outputs[0].id).value(), 0x2c);
+    }
+
+    #[test]
+    fn rom_list_attribute_overrides_rom_memory() {
+        let data = rom_circuit(
+            r#"<romList><roms><entry><string>R</string><romData><dataField>5,6,7,8</dataField></romData></entry></roms></romList>"#,
+        );
+        let mut m = create_model(&data).unwrap();
+        let a = m.inputs[0].id;
+        let sel = m.inputs[1].id;
+        m.drive(a, 3, 0).unwrap();
+        m.drive(sel, 1, 0).unwrap();
+        m.init_noise(false);
+        assert_eq!(m.read_value(m.test_outputs[0].id).value(), 8);
     }
 
     #[test]

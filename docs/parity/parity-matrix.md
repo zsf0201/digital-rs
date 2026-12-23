@@ -89,6 +89,7 @@
 | TEST / CLI | v0.31 `examples` 98 文件/414 用例全过；master `dig/test` 176 文件过 + 4 预期失败；CLI 参数/退出码/样本实测 | `test_baseline.json/.csv`、`test_baseline_dig_test.json/.csv`、`test_run_baseline.py`、[`test-corpus.md`](test-corpus.md)、[`cli.md`](cli.md) | 基线完成；解析器/执行器/CLI 待 M1 末–M2 |
 | SIM / EDIT / PERIPH / ANALYSE / FSM / HDL / EXT | 245 个 Java 测试类与 `src/test/resources` 资源（390 `.dig`、`testGAL` 等）；对等移植关键测试用例；外部工具（GHDL/iverilog）可选安装 | `api_docs.txt`、`pkg_tree.txt`、`inventory.json`；feature-audit 各条"源码依据" | 审计完成；测试移植随各里程碑 |
 | M1 切片 1–3（2026-12-22） | `cargo test --workspace` 45 测试；`.dig` 无损往返 717 文件；v0.31 `examples` `CLI test` **86/98** 通过（带参考 lib；无 lib 82/98）；CLI 参数怪癖与 E/F 值表与 v0.31 jar 抽查一致；子电路 CUSTOM/LAYOUT/DIL/默认形状与扁平化、开关网络/单向 FET/稳态短路检查与 Java 语义对拍 | `crates/digital-{core,formats,components,cli}`、`crates/digital-components/src/switch_net.rs`、`crates/digital-formats/tests/corpus_roundtrip.rs`、`scripts/check_cli_examples.py`、`docs/parity/tools/m1_cli_progress.json` | 切片进行中（剩余 12 文件=Generic 9 + 处理器元件 `Mul` 等 2 + `CrazySmallCPU` 4 行输出不符，见 `m1_cli_progress.json` 与 `PROJECT.md` §9.2） |
+| M1 切片 3 修复（2026-12-23） | `cargo test --workspace` 47 测试（+2 ROM 覆盖）；v0.31 `examples` `CLI test` **87/98** 通过（带参考 lib；无 lib 83/98）；`74xx/CrazySmallCPU.dig` 通过，与 oracle `unnamed: passed` 一致 | `crates/digital-components/src/builder.rs`（`romContent`：`storedRoms` + `romList/roms` 内嵌/外链 hex）、`docs/parity/tools/m1_cli_progress.json` | 切片进行中（剩余 11 文件=Generic 9 + 处理器元件 `Mul` 等 2，见 `m1_cli_progress.json` 与 `PROJECT.md` §9.2） |
 | GUI / I18N | 原版菜单/对话框/快捷键/鼠标交互逐项映射；四主题令牌对比度校验；24 张视觉稿；中文优先 + 7 语言键清单 | [`shortcuts.md`](shortcuts.md)、[`feature-audit.md`](feature-audit.md) §12–13、`docs/design/tokens.json`、`scripts/gen_tokens.py`、`docs/design/mockups/shots/`（24 PNG） | 设计与审计完成；实现待 M1 |
 | PLAT | Windows 干净机安装/卸载/便携运行冒烟；CI（Windows 任务）出包；release 无控制台；文件关联可选；macOS/Linux 暂缓（用户 2026-12-22） | `.github/workflows/ci.yml`、`scripts/dev.ps1`、`scripts/fetch-fxc.ps1`、`scripts/render-mockups.ps1`、`scripts/gen_tokens.py` | CI 草稿未验证；origin 已配 `github.com/zsf0201/digital-rs`（Q10 已提供）；M1 起持续 |
 
@@ -108,7 +109,7 @@
 | 对等矩阵（本文件）与 parity 索引 | 完成 | `docs/parity/parity-matrix.md`、`docs/parity/README.md` |
 | 项目交接/进度总文档 | 完成（每次任务后更新） | `docs/PROJECT.md` |
 | 原版缺陷研究与超越清单（SUP-01…18、D-01…D-04） | 完成，待评审（D-01…D-04 待确认；验收数值为目标值） | `docs/design/surpass.md` |
-| 产品功能实现（146 ID） | **0 / 146 已验收**；M1 切片 1–3（core/formats/components/cli + 子电路/开关网络/元件包 + `CLI test` 86/98 示例）进行中 | `crates/digital-*`（见 §4 2026-12-22 行） |
+| 产品功能实现（146 ID） | **0 / 146 已验收**；M1 切片 1–3 + `romContent` 修复（core/formats/components/cli + 子电路/开关网络/元件包 + `CLI test` 87/98 示例）进行中 | `crates/digital-*`（见 §4 2026-12-22/23 行） |
 
 ## 6. 维护约定
 
