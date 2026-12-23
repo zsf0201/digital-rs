@@ -1,7 +1,7 @@
 {
   "total": 98,
-  "passed": 88,
-  "failed": 10,
+  "passed": 98,
+  "failed": 0,
   "passed_files": [
     "74xx/74xx_xor.dig",
     "74xx/CrazySmallCPU.dig",
@@ -55,6 +55,14 @@
     "combinatorial/Xor1.dig",
     "combinatorial/Xor2.dig",
     "combinatorial/Xor3.dig",
+    "generic/barrelShifter/barrelShifter.dig",
+    "generic/barrelShifter/TestBarrelShifter.dig",
+    "generic/barrelShifter/TestBarrelShifter2.dig",
+    "generic/gray/GrayCounter.dig",
+    "generic/gray/TestGray.dig",
+    "generic/modify/genAllBitsSetTest.dig",
+    "generic/modify/genAndTest.dig",
+    "generic/modify/genRegTest.dig",
     "hdl/BASYS3_lightchase.dig",
     "nmos/andNmos.dig",
     "nmos/inverterNmos.dig",
@@ -70,6 +78,8 @@
     "pld/WiredAnd.dig",
     "pld/WiredOr.dig",
     "processor/HDLExample.dig",
+    "processor/ProcessorHDLTest.dig",
+    "processor/ProcessorTest.dig",
     "processor/VGA/sync.dig",
     "sequential/Counter-D.dig",
     "sequential/Counter-JK.dig",
@@ -92,67 +102,6 @@
     "sequential/RS.dig",
     "sequential/async/muller-c.dig"
   ],
-  "failure_reasons": {
-    "Generic circuit not supported yet: TestIO.dig": 2,
-    "Generic circuit not supported yet: shift-inc.dig": 1,
-    "Generic circuit not supported yet: barrelShifter.dig": 1,
-    "Generic circuit not supported yet: barrelShifter2.dig": 1,
-    "Generic circuit not supported yet: GrayFinal-inc.dig": 1,
-    "Generic circuit not supported yet: GrayCounter.dig": 1,
-    "Generic circuit not supported yet: genAllBitsSet.dig": 1,
-    "Generic circuit not supported yet: genAnd.dig": 1,
-    "Generic circuit not supported yet: genReg.dig": 1
-  },
-  "failures": [
-    {
-      "path": "generic/barrelShifter/barrelShifter.dig",
-      "exit": 3,
-      "first_line": "4 bits, left: Generic circuit not supported yet: shift-inc.dig"
-    },
-    {
-      "path": "generic/barrelShifter/TestBarrelShifter.dig",
-      "exit": 5,
-      "first_line": "32 bit, left: Generic circuit not supported yet: barrelShifter.dig"
-    },
-    {
-      "path": "generic/barrelShifter/TestBarrelShifter2.dig",
-      "exit": 5,
-      "first_line": "32 bit, left: Generic circuit not supported yet: barrelShifter2.dig"
-    },
-    {
-      "path": "generic/gray/GrayCounter.dig",
-      "exit": 3,
-      "first_line": "3 bits: Generic circuit not supported yet: GrayFinal-inc.dig"
-    },
-    {
-      "path": "generic/gray/TestGray.dig",
-      "exit": 4,
-      "first_line": "G_5: Generic circuit not supported yet: GrayCounter.dig"
-    },
-    {
-      "path": "generic/modify/genAllBitsSetTest.dig",
-      "exit": 1,
-      "first_line": "unnamed: Generic circuit not supported yet: genAllBitsSet.dig"
-    },
-    {
-      "path": "generic/modify/genAndTest.dig",
-      "exit": 1,
-      "first_line": "unnamed: Generic circuit not supported yet: genAnd.dig"
-    },
-    {
-      "path": "generic/modify/genRegTest.dig",
-      "exit": 1,
-      "first_line": "unnamed: Generic circuit not supported yet: genReg.dig"
-    },
-    {
-      "path": "processor/ProcessorHDLTest.dig",
-      "exit": 143,
-      "first_line": "MOV: Generic circuit not supported yet: TestIO.dig"
-    },
-    {
-      "path": "processor/ProcessorTest.dig",
-      "exit": 146,
-      "first_line": "MOV: Generic circuit not supported yet: TestIO.dig"
-    }
-  ]
+  "failure_reasons": {},
+  "failures": []
 }

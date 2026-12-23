@@ -888,6 +888,7 @@ version = "0.1.0"
 dependencies = [
  "digital-core",
  "digital-formats",
+ "digital-hgs",
 ]
 
 [[package]]
@@ -900,6 +901,10 @@ version = "0.1.0"
 dependencies = [
  "digital-core",
 ]
+
+[[package]]
+name = "digital-hgs"
+version = "0.1.0"
 
 [[package]]
 name = "digital-rs"

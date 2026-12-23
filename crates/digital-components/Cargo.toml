@@ -7,3 +7,4 @@ description = "Element library: pin geometry, netlist building and built-in comp
 [dependencies]
 digital-core = { path = "../digital-core" }
 digital-formats = { path = "../digital-formats" }
+digital-hgs = { path = "../digital-hgs" }

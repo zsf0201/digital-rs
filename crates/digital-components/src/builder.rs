@@ -11,6 +11,7 @@
 //!   outputs (or pull resistors) are attached.
 
 use crate::elements;
+use crate::generic::GenericResolver;
 use crate::pins::{
     ElemPin, PinDir, custom_element_pins, element_pins, is_ignored_element, is_switch_element,
     output_bits, subcircuit_ports,
@@ -19,6 +20,7 @@ use crate::switch_net::{SwitchKind, SwitchNetDef, SwitchNetworkNode, SwitchSpec}
 use digital_core::attrs::AttrValue;
 use digital_core::model::{CoreError, CoreResult, Model, Node, Pull, Signal, SignalId, WriteCtx};
 use digital_formats::{CircuitData, DigElement, DigFile, Library};
+use digital_hgs::ObjRef;
 use std::collections::{HashMap, HashSet};
 
 /// A circuit coordinate in a flattening namespace (0 = top level).
@@ -60,10 +62,29 @@ struct FlatElement {
     out_sig: Vec<Option<SignalId>>,
 }
 
+/// A circuit ready for flattening: either the raw (non-generic) circuit or
+/// the concrete copy produced by [`GenericResolver`], together with the
+/// per-element argument snapshots handed to nested generic subcircuits.
+struct ResolvedInput {
+    data: CircuitData,
+    elem_args: Vec<Option<ObjRef>>,
+}
+
+impl ResolvedInput {
+    fn raw(data: CircuitData) -> Self {
+        let len = data.elements.len();
+        ResolvedInput {
+            data,
+            elem_args: vec![None; len],
+        }
+    }
+}
+
 /// Flattening state: built-in elements of all nesting levels plus the
 /// connectivity edges inside nested namespaces.
 struct Flattener<'a> {
     library: &'a Library,
+    generic: GenericResolver<'a>,
     cache: HashMap<String, CircuitData>,
     elements: Vec<FlatElement>,
     wire_edges: Vec<(Coord, Coord)>,
@@ -77,6 +98,7 @@ impl<'a> Flattener<'a> {
     fn new(library: &'a Library) -> Self {
         Flattener {
             library,
+            generic: GenericResolver::new(library),
             cache: HashMap::new(),
             elements: Vec::new(),
             wire_edges: Vec::new(),
@@ -103,12 +125,13 @@ impl<'a> Flattener<'a> {
 
     fn expand(
         &mut self,
-        circuit: &CircuitData,
+        input: &ResolvedInput,
         ns: usize,
         is_child: bool,
         depth: usize,
         sub_name: &str,
     ) -> Result<(), CoreError> {
+        let circuit = &input.data;
         if depth > 30 {
             let origin = circuit
                 .origin
@@ -138,7 +161,7 @@ impl<'a> Flattener<'a> {
             self.tunnels.push((ns, label, el.pos));
         }
 
-        for el in &circuit.elements {
+        for (ei, el) in circuit.elements.iter().enumerate() {
             let name = el.element_name.as_str();
             if is_child && matches!(name, "In" | "Out" | "Clock") {
                 continue;
@@ -147,14 +170,22 @@ impl<'a> Flattener<'a> {
                 continue;
             }
             if name != "Tunnel" && name.ends_with(".dig") {
-                let child = self.load_child(name)?;
-                if child.attributes.bool_or("isGeneric", false) {
-                    return Err(CoreError::new(format!(
-                        "Generic circuit not supported yet: {name}"
-                    )));
-                }
-                let ports = subcircuit_ports(&child)?;
-                let parent_pins = custom_element_pins(el, &child, &ports)?;
+                let child_raw = self.load_child(name)?;
+                let child_input = if child_raw.attributes.bool_or("isGeneric", false) {
+                    let parent_args = input.elem_args.get(ei).copied().flatten();
+                    let elem_generic = el.attributes.string("generic");
+                    let rc = self
+                        .generic
+                        .resolve_child(&child_raw, parent_args, &elem_generic)?;
+                    ResolvedInput {
+                        data: rc.circuit,
+                        elem_args: rc.elem_args,
+                    }
+                } else {
+                    ResolvedInput::raw(child_raw)
+                };
+                let ports = subcircuit_ports(&child_input.data)?;
+                let parent_pins = custom_element_pins(el, &child_input.data, &ports)?;
                 let child_ns = self.next_ns;
                 self.next_ns += 1;
                 for pp in &parent_pins {
@@ -165,7 +196,7 @@ impl<'a> Flattener<'a> {
                         .push(((ns, pp.pos.0, pp.pos.1), (child_ns, port.pos.0, port.pos.1)));
                 }
                 let child_sub = combine_names(sub_name, &el.attributes.label());
-                self.expand(&child, child_ns, true, depth + 1, &child_sub)?;
+                self.expand(&child_input, child_ns, true, depth + 1, &child_sub)?;
                 continue;
             }
             // built-in element (Tunnel included: its pin must stay on the net)
@@ -207,16 +238,38 @@ pub fn create_model(circuit: &CircuitData) -> Result<Model, CoreError> {
     create_model_with_library(circuit, &Library::empty())
 }
 
+/// Builds a model from a circuit; a generic top circuit is resolved with its
+/// enabled `GenericInitCode` arguments (Java `ModelCreator.fixGenerics`).
 pub fn create_model_with_library(
     circuit: &CircuitData,
     library: &Library,
+) -> Result<Model, CoreError> {
+    build_model(circuit, library, None)
+}
+
+/// Builds a model from a circuit using the `generic` code of the test case
+/// as the top-level arguments (Java `TestExecutor.createModel`): when the
+/// circuit is generic and `generic_code` is non-empty, the test case args are
+/// used instead of the `GenericInitCode` defaults.
+pub fn create_model_with_testcase_generic(
+    circuit: &CircuitData,
+    library: &Library,
+    generic_code: Option<&str>,
+) -> Result<Model, CoreError> {
+    build_model(circuit, library, generic_code)
+}
+
+fn build_model(
+    circuit: &CircuitData,
+    library: &Library,
+    testcase_generic: Option<&str>,
 ) -> Result<Model, CoreError> {
     let mut model = Model::new();
     let osc = circuit
         .attributes
         .int_or("oscillationDetectionCounter", 1000);
     model.oscillation_detection_counter = if osc <= 0 { 1000 } else { osc as u32 };
-    build_into(&mut model, circuit, library)?;
+    build_into(&mut model, circuit, library, testcase_generic)?;
     Ok(model)
 }
 
@@ -408,10 +461,20 @@ fn build_into(
     model: &mut Model,
     circuit: &CircuitData,
     library: &Library,
+    testcase_generic: Option<&str>,
 ) -> Result<(), CoreError> {
     let mut fl = Flattener::new(library);
-    fl.expand(circuit, 0, false, 0, "")?;
-    apply_stored_roms(&mut fl.elements, circuit)?;
+    let top = if circuit.attributes.bool_or("isGeneric", false) {
+        let rc = fl.generic.resolve_top(circuit, testcase_generic)?;
+        ResolvedInput {
+            data: rc.circuit,
+            elem_args: rc.elem_args,
+        }
+    } else {
+        ResolvedInput::raw(circuit.clone())
+    };
+    fl.expand(&top, 0, false, 0, "")?;
+    apply_stored_roms(&mut fl.elements, &top.data)?;
 
     // Output signals are allocated for built-in elements only; subcircuit
     // ports are wires into the child namespace, not separate drivers.

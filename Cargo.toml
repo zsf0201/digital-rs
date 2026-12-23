@@ -5,6 +5,7 @@ members = [
     "crates/app",
     "crates/digital-core",
     "crates/digital-formats",
+    "crates/digital-hgs",
     "crates/digital-components",
     "crates/digital-cli",
 ]

@@ -5,7 +5,7 @@
 //! positional args overwrite earlier named values, help shows current
 //! default values). The returned `String` is the complete stdout text.
 
-use digital_components::create_model_with_library;
+use digital_components::create_model_with_testcase_generic;
 use digital_core::model::CoreError;
 use digital_core::testing_executor::run_test;
 use digital_core::testing_parser::{TestError, parse_test};
@@ -497,7 +497,7 @@ fn run_test_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
             } else {
                 tc.label.clone()
             };
-            match run_one_test(&label, &tc.test_data, &loaded, allow_missing, verbose, out) {
+            match run_one_test(&label, tc, &loaded, allow_missing, verbose, out) {
                 Ok(extra_error) => error_count += extra_error,
                 Err((msg, extra)) => {
                     out.push_str(&format!("{label}: {msg}\n"));
@@ -518,17 +518,20 @@ fn run_test_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
 /// `errorDetector.check()` (the double-count seen in the oracle).
 fn run_one_test(
     label: &str,
-    test_data: &str,
+    tc: &digital_formats::TestCaseElement,
     loaded: &LoadedCircuit,
     allow_missing: bool,
     verbose: bool,
     out: &mut String,
 ) -> Result<i32, (String, i32)> {
-    let parsed = match parse_test(test_data) {
+    let parsed = match parse_test(&tc.test_data) {
         Ok(p) => p,
         Err(_) => return Err(("Error parsing the test data.".to_string(), 0)),
     };
-    let model = match create_model_with_library(&loaded.data, &loaded.library) {
+    // Java `Testcase.hasGenericCode()`: non-empty `generic` attribute (no trim).
+    let tc_generic = tc.generic.as_deref().filter(|s| !s.is_empty());
+    let model = match create_model_with_testcase_generic(&loaded.data, &loaded.library, tc_generic)
+    {
         Ok(m) => m,
         Err(CoreError { message }) => return Err((message, 0)),
     };
