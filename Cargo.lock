@@ -951,6 +951,10 @@ dependencies = [
 name = "digital-ui"
 version = "0.1.0"
 dependencies = [
+ "digital-components",
+ "digital-core",
+ "digital-formats",
+ "digital-scene",
  "gpui",
  "serde",
  "serde_json",
