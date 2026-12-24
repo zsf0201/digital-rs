@@ -12,7 +12,7 @@ env:
 
 jobs:
   windows:
-    name: Windows (build + test)
+    name: Windows (fmt + clippy + test + package)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +45,57 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Build
-        run: cargo build --workspace --locked
+      - name: Docs, design tokens and i18n gates
+        run: |
+          python scripts/check_docs.py
+          python scripts/gen_tokens.py --check
+          python scripts/check_i18n.py
 
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Build release
+        run: cargo build -p digital-rs --release --locked
+
+      - name: Prepare packaging tools (rcedit + NSIS)
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'packaging-tools'
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+          $rcedit = Join-Path $tools 'rcedit-x64.exe'
+          if (-not (Test-Path $rcedit)) {
+            try {
+              Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit -UseBasicParsing
+            } catch {
+              Write-Warning "rcedit download failed: $_"
+            }
+          }
+          if (Test-Path $rcedit) {
+            Add-Content -Path $env:GITHUB_ENV -Value "RCEDIT_PATH=$rcedit" -Encoding ascii
+          }
+          $makensisPath = $null
+          $cmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if ($cmd) { $makensisPath = $cmd.Source }
+          if (-not $makensisPath) {
+            foreach ($c in @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe')) {
+              if (Test-Path $c) { $makensisPath = $c; break }
+            }
+          }
+          if (-not $makensisPath) {
+            choco install nsis -y --no-progress
+            $makensisPath = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "NSIS_DIR=$(Split-Path -Parent $makensisPath)" -Encoding ascii
+
+      - name: Package (NSIS installer + portable zip)
+        shell: pwsh
+        run: ./scripts/package.ps1 -RequireInstaller
+
+      - name: Upload installer and portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: digital-rs-windows-x64
+          path: |
+            dist/*-setup.exe
+            dist/*-portable-win64.zip
+          if-no-files-found: error
