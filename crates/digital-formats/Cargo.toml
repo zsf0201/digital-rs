@@ -6,3 +6,4 @@ description = "Lossless .dig / XStream XML parsing, circuit model and element li
 
 [dependencies]
 digital-core = { path = "../digital-core" }
+resvg = "0.49"

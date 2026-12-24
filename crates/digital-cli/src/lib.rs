@@ -14,10 +14,21 @@ use digital_core::testing_parser::{TestError, parse_test};
 use digital_formats::Library;
 use digital_formats::dig::DigFile;
 
+mod lang;
 mod svg;
 mod svg_metrics;
+mod test_runner;
+pub use lang::Lang;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+pub use svg::SvgOptions;
+use test_runner::run_test_cases;
+pub use test_runner::{
+    Extensions, FolderStatus, FolderTestFile, ReportDest, ReportFormat, ReportSpec, TestOutcome,
+    TestStatus, extract_extensions, format_folder_json_report, format_folder_junit_report,
+    format_json_report, format_junit_report, parse_report_spec, run_folder_tests,
+};
 
 pub const ROOT_NAME: &str = "digital-rs CLI";
 
@@ -140,54 +151,15 @@ impl CliError {
 
 pub struct Cli {
     commands: Vec<Command>,
+    lang: Lang,
 }
 
-fn arg_description(cmd: &str, arg: &str) -> String {
-    let s = match (cmd, arg) {
-        ("test", "circ") => "Name of the file to be tested.",
-        ("test", "tests") => "Name of a file with test cases.",
-        ("test", "allowMissingInputs") => {
-            "Allows the lack of inputs in the circuit which are\n        defined in the test case. This can be useful if there are several possible solutions which may\n        depend on different inputs.\n    "
-        }
-        ("test", "verbose") => "If set, the value table is output in case of an error.",
-        ("svg", "dig") => "The file name of the circuit.",
-        ("svg", "svg") => "The name of the SVG file to be written.",
-        ("svg", "ieee") => "Use the IEEE symbols.",
-        ("svg", "LaTeX") => {
-            "Text is inserted in LaTeX notation. Inkscape is required for further processing."
-        }
-        ("svg", "pinsInMathMode") => {
-            "For pin labels, use math mode even if no indexes are contained."
-        }
-        ("svg", "hideTest") => "The test cases are not exported.",
-        ("svg", "noShapeFilling") => "Polygons are not filled.",
-        ("svg", "smallIO") => "Inputs and outputs are represented as small circles.",
-        ("svg", "noPinMarker") => "The blue and red pin markers on the symbols are omitted.",
-        ("svg", "thinnerLines") => "If set, the lines are drawn slightly thinner.",
-        ("svg", "highContrast") => "The wires and the text of the pins are displayed in black.",
-        ("svg", "monochrome") => "Only gray colors are used.",
-        ("stats", "dig") => "File name of the circuit.",
-        ("stats", "csv") => {
-            "Name of the CSV file to be created.\n        If this option is missing, the table is written to stdout.\n    "
-        }
-        ("run", "dig") => "File name of the circuit.",
-        _ => "",
-    };
-    s.to_string()
+fn arg_description(lang: Lang, cmd: &str, arg: &str) -> String {
+    lang.get(&format!("cli_help_{cmd}_{arg}")).to_string()
 }
 
-fn command_help(cmd: &str) -> &'static str {
-    match cmd {
-        "test" => {
-            "The first file name specifies the circuit to be tested.\n        If a second file name is specified, the test cases are executed from this file.\n        If no second file name is specified, the tests are executed from the first file.\n    "
-        }
-        "svg" => "Can be used to create an SVG file from a circuit.",
-        "stats" => {
-            "Creates a CSV file which contains the circuit statistics.\n        All components used are listed in the CSV file.\n    "
-        }
-        "run" => "Runs a circuit headless.",
-        _ => "",
-    }
+fn command_help(lang: Lang, cmd: &str) -> String {
+    lang.get(&format!("cli_help_{cmd}")).to_string()
 }
 
 /// Port of `BasicCommand.printString`: word wrap at column 70, newlines
@@ -219,6 +191,10 @@ fn write_wrapped(out: &mut String, wrap_prefix: &str, message: &str) {
 
 impl Cli {
     pub fn new() -> Self {
+        Self::with_lang(Lang::En)
+    }
+
+    pub fn with_lang(lang: Lang) -> Self {
         let test = Command::new(
             "test",
             vec![
@@ -257,10 +233,11 @@ impl Cli {
         let run = Command::new("run", vec![ArgState::new("dig", false, Kind::Str)]);
         Cli {
             commands: vec![test, svg, stats, run],
+            lang,
         }
     }
 
-    fn print_command_description(out: &mut String, cmd: &Command, prefix: &str) {
+    fn print_command_description(&self, out: &mut String, cmd: &Command, prefix: &str) {
         let mut sb = String::new();
         sb.push_str(cmd.name);
         for a in &cmd.args {
@@ -275,9 +252,10 @@ impl Cli {
         let prefix2 = format!("{prefix}  ");
         let help_prefix = format!("{prefix2}  ");
         out.push_str(&help_prefix);
-        write_wrapped(out, &help_prefix, command_help(cmd.name));
+        write_wrapped(out, &help_prefix, &command_help(self.lang, cmd.name));
         out.push_str(&prefix2);
-        out.push_str("Options:\n");
+        out.push_str(self.lang.get("cli_options"));
+        out.push('\n');
         for a in &cmd.args {
             out.push_str(&prefix2);
             out.push_str("  ");
@@ -285,7 +263,11 @@ impl Cli {
             out.push('\n');
             let desc_prefix = format!("{prefix2}    ");
             out.push_str(&desc_prefix);
-            write_wrapped(out, &desc_prefix, &arg_description(cmd.name, a.name));
+            write_wrapped(
+                out,
+                &desc_prefix,
+                &arg_description(self.lang, cmd.name, a.name),
+            );
         }
     }
 
@@ -293,11 +275,11 @@ impl Cli {
         out.push_str(ROOT_NAME);
         out.push('\n');
         for cmd in &self.commands {
-            Self::print_command_description(out, cmd, "  ");
+            self.print_command_description(out, cmd, "  ");
         }
     }
 
-    fn parse_command_args(cmd: &mut Command, args: &[String]) -> Result<(), CliError> {
+    fn parse_command_args(lang: Lang, cmd: &mut Command, args: &[String]) -> Result<(), CliError> {
         let mut non_optional = 0usize;
         let mut i = 0usize;
         while i < args.len() {
@@ -307,7 +289,7 @@ impl Cli {
                 match cmd.index_of(arg_name) {
                     None => {
                         return Err(CliError::new(
-                            format!("The argument {arg_name} is not defined."),
+                            lang.format("cli_noArgument_N_available", &[arg_name]),
                             104,
                         ));
                     }
@@ -317,7 +299,10 @@ impl Cli {
                             cmd.args[ai].set = true;
                         } else {
                             if i >= args.len() {
-                                return Err(CliError::new("There are not enough arguments.", 100));
+                                return Err(CliError::new(
+                                    lang.get("cli_notEnoughArgumentsGiven"),
+                                    100,
+                                ));
                             }
                             let val = args[i].clone();
                             i += 1;
@@ -330,7 +315,7 @@ impl Cli {
                     non_optional += 1;
                 }
                 if non_optional == cmd.args.len() {
-                    return Err(CliError::new("There are too many arguments.", 105));
+                    return Err(CliError::new(lang.get("cli_toMuchArguments"), 105));
                 }
                 cmd.args[non_optional].set_string(&n);
                 non_optional += 1;
@@ -339,7 +324,7 @@ impl Cli {
         for a in &cmd.args {
             if !a.optional && !a.set {
                 return Err(CliError::new(
-                    format!("The non-optional argument {} is missing.", a.placeholder()),
+                    lang.format("cli_nonOptionalArgumentMissing_N", &[&a.placeholder()]),
                     105,
                 ));
             }
@@ -357,9 +342,31 @@ impl Default for Cli {
 /// Runs the CLI with the arguments after the `CLI` keyword.
 /// Returns `(exit_code, stdout_text)`.
 pub fn run_cli(args: &[String]) -> (i32, String) {
-    let mut cli = Cli::new();
+    let env_lang = std::env::var("DIGITAL_LANG").ok();
+    run_cli_with_env(args, env_lang.as_deref())
+}
+
+/// Like [`run_cli`], with an explicit `DIGITAL_LANG` value (used by tests).
+pub fn run_cli_with_env(args: &[String], env_lang: Option<&str>) -> (i32, String) {
     let mut out = String::new();
-    match run_inner(&mut cli, args, &mut out) {
+    let (clean_args, ext) = match test_runner::extract_extensions(args) {
+        Ok(v) => v,
+        Err(_) => {
+            let lang = env_lang.and_then(Lang::from_code).unwrap_or(Lang::En);
+            let cli = Cli::with_lang(lang);
+            out.push_str(lang.get("cli_notEnoughArgumentsGiven"));
+            out.push('\n');
+            out.push('\n');
+            cli.print_root_description(&mut out);
+            return (100, out);
+        }
+    };
+    let lang = match &ext.lang {
+        Some(code) => Lang::from_code(code).unwrap_or(Lang::En),
+        None => env_lang.and_then(Lang::from_code).unwrap_or(Lang::En),
+    };
+    let mut cli = Cli::with_lang(lang);
+    match run_inner(&mut cli, &clean_args, &ext, &mut out) {
         Ok(code) => (code, out),
         Err(e) => {
             out.push_str(&e.msg);
@@ -377,27 +384,33 @@ pub fn run_cli(args: &[String]) -> (i32, String) {
     }
 }
 
-fn run_inner(cli: &mut Cli, args: &[String], out: &mut String) -> Result<i32, CliError> {
+fn run_inner(
+    cli: &mut Cli,
+    args: &[String],
+    ext: &Extensions,
+    out: &mut String,
+) -> Result<i32, CliError> {
+    let lang = cli.lang;
     if args.is_empty() {
-        return Err(CliError::new("There are not enough arguments.", 100));
+        return Err(CliError::new(lang.get("cli_notEnoughArgumentsGiven"), 100));
     }
     let sub = &args[0];
     let Some(idx) = cli.commands.iter().position(|c| c.name == sub.as_str()) else {
         return Err(CliError::new(
-            format!("The command {ROOT_NAME} has no sub-command {sub}."),
+            lang.format("cli_command_N_hasNoSubCommand_N", &[ROOT_NAME, sub]),
             101,
         ));
     };
-    Cli::parse_command_args(&mut cli.commands[idx], &args[1..])?;
+    Cli::parse_command_args(lang, &mut cli.commands[idx], &args[1..])?;
     let cmd = std::mem::replace(
         &mut cli.commands[idx],
         Command::new("__placeholder", Vec::new()),
     );
     let res = match cmd.name {
-        "test" => run_test_command(&cmd, out),
-        "svg" => run_svg_command(&cmd, out),
-        "stats" => run_stats_command(&cmd, out),
-        "run" => run_run_command(&cmd, out),
+        "test" => run_test_command(&cmd, out, ext, lang),
+        "svg" => run_svg_command(&cmd, out, lang),
+        "stats" => run_stats_command(&cmd, out, lang),
+        "run" => run_run_command(&cmd, out, lang),
         name => Err(CliError::with_cause(
             format!("The sub-command \"{name}\" is not implemented yet."),
             "This Digital-RS build implements `CLI test`, `CLI stats` and `CLI run`.",
@@ -411,11 +424,8 @@ fn run_inner(cli: &mut Cli, args: &[String], out: &mut String) -> Result<i32, Cl
 // `svg` command
 // ---------------------------------------------------------------------------
 
-fn run_svg_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
-    let err = |cause: String| CliError::with_cause("Error while creating the SVG file!", cause);
-    let path = PathBuf::from(cmd.str_arg("dig"));
-    let loaded = load_circuit(&path).map_err(err)?;
-    let opts = svg::SvgOptions {
+fn svg_options_from_cmd(cmd: &Command) -> SvgOptions {
+    SvgOptions {
         ieee: cmd.bool_arg("ieee"),
         latex: cmd.bool_arg("LaTeX"),
         pins_in_math_mode: cmd.bool_arg("pinsInMathMode"),
@@ -426,15 +436,32 @@ fn run_svg_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
         thinner_lines: cmd.bool_arg("thinnerLines"),
         high_contrast: cmd.bool_arg("highContrast"),
         monochrome: cmd.bool_arg("monochrome"),
-    };
+    }
+}
+
+fn localize_svg_error(lang: Lang, msg: String) -> String {
+    if msg == "Circuit contains no components!" {
+        lang.get("err_circuitContainsNoComponents").to_string()
+    } else {
+        msg
+    }
+}
+
+fn run_svg_command(cmd: &Command, _out: &mut String, lang: Lang) -> Result<i32, CliError> {
+    let err = |cause: String| CliError::with_cause(lang.get("cli_errorCreatingSVG"), cause);
+    let path = PathBuf::from(cmd.str_arg("dig"));
+    let loaded = load_circuit(&path).map_err(err)?;
+    let opts = svg_options_from_cmd(cmd);
     let out_name = if cmd.args[1].set {
         PathBuf::from(cmd.str_arg("svg"))
     } else {
         PathBuf::from(format!("{}.svg", cmd.str_arg("dig")))
     };
-    let svg = svg::export_svg(&loaded.data, &loaded.library, &opts, None).map_err(err)?;
-    std::fs::write(&out_name, svg)
-        .map_err(|_| err(format!("Error writing file {}.", out_name.display())))?;
+    let svg = svg::export_svg(&loaded.data, &loaded.library, &opts, None)
+        .map_err(|e| err(localize_svg_error(lang, e)))?;
+    std::fs::write(&out_name, svg).map_err(|_| {
+        err(lang.format("err_errorWritingFile_N", &[&out_name.display().to_string()]))
+    })?;
     Ok(0)
 }
 
@@ -442,9 +469,9 @@ fn run_svg_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
 // `stats` command
 // ---------------------------------------------------------------------------
 
-fn run_stats_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
+fn run_stats_command(cmd: &Command, out: &mut String, lang: Lang) -> Result<i32, CliError> {
     let path = PathBuf::from(cmd.str_arg("dig"));
-    let err = |cause: String| CliError::with_cause("Error while creating the stats file!", cause);
+    let err = |cause: String| CliError::with_cause(lang.get("cli_errorCreatingStats"), cause);
     let loaded = load_circuit(&path).map_err(err)?;
     let model = create_model_with_library(&loaded.data, &loaded.library)
         .map_err(|e| err(format!("{} ({})", path.display(), e.message)))?;
@@ -483,8 +510,8 @@ fn run_stats_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
 // `run` command
 // ---------------------------------------------------------------------------
 
-fn run_run_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
-    let err = |cause: String| CliError::with_cause("Error running the circuit!", cause);
+fn run_run_command(cmd: &Command, _out: &mut String, lang: Lang) -> Result<i32, CliError> {
+    let err = |cause: String| CliError::with_cause(lang.get("cli_errorRunningCircuit"), cause);
     let path = PathBuf::from(cmd.str_arg("dig"));
     let loaded = load_circuit(&path).map_err(err)?;
     let mut model = create_model_with_library(&loaded.data, &loaded.library)
@@ -492,7 +519,7 @@ fn run_run_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
 
     let clocks = model.clocks.clone();
     if clocks.is_empty() {
-        return Err(err("No running clock found in circuit!".into()));
+        return Err(err(lang.get("cli_run_noClock").into()));
     }
     let mut active: Vec<(usize, u32, bool)> = Vec::new();
     let mut thread_runner_count = 0usize;
@@ -508,12 +535,10 @@ fn run_run_command(cmd: &Command, _out: &mut String) -> Result<i32, CliError> {
         }
     }
     if thread_runner_count > 1 {
-        return Err(err(
-            "Only one clock component with high frequency is allowed.".into(),
-        ));
+        return Err(err(lang.get("err_moreThanOneFastClock").into()));
     }
     if active.is_empty() {
-        return Err(err("No running clock found in circuit!".into()));
+        return Err(err(lang.get("cli_run_noClock").into()));
     }
 
     if loaded.data.attributes.bool_or("preloadProgram", false) {
@@ -588,12 +613,13 @@ fn io_cause(path: &Path, e: std::io::Error) -> String {
     }
 }
 
-struct LoadedCircuit {
-    data: digital_formats::CircuitData,
-    library: Library,
+#[derive(Clone)]
+pub(crate) struct LoadedCircuit {
+    pub(crate) data: digital_formats::CircuitData,
+    pub(crate) library: Library,
 }
 
-fn load_circuit(path: &Path) -> Result<LoadedCircuit, String> {
+pub(crate) fn load_circuit(path: &Path) -> Result<LoadedCircuit, String> {
     let bytes = std::fs::read(path).map_err(|e| io_cause(path, e))?;
     let text = String::from_utf8(bytes).map_err(|e| format!("{} ({e})", path.display()))?;
     let file =
@@ -636,106 +662,328 @@ fn err_text(e: &TestError, label: &str) -> String {
     }
 }
 
-fn run_test_command(cmd: &Command, out: &mut String) -> Result<i32, CliError> {
+fn run_test_command(
+    cmd: &Command,
+    out: &mut String,
+    ext: &Extensions,
+    lang: Lang,
+) -> Result<i32, CliError> {
     let circ_path = PathBuf::from(cmd.str_arg("circ"));
     let allow_missing = cmd.bool_arg("allowMissingInputs");
     let verbose = cmd.bool_arg("verbose");
+    let jobs = match &ext.jobs {
+        Some(s) => match s.parse::<usize>() {
+            Ok(n) if n >= 1 => n,
+            _ => return Err(CliError::new(lang.format("cli_invalidJobs", &[s]), 200)),
+        },
+        None => std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+    };
+    let timeout = match &ext.timeout {
+        Some(s) => match s.parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => Some(Duration::from_secs_f64(v)),
+            _ => return Err(CliError::new(lang.format("cli_invalidTimeout", &[s]), 200)),
+        },
+        None => None,
+    };
+    let report = match &ext.report {
+        Some(s) => match parse_report_spec(s) {
+            Ok(r) => Some(r),
+            Err(_) => return Err(CliError::new(lang.format("cli_invalidReport", &[s]), 200)),
+        },
+        None => None,
+    };
+    let start = Instant::now();
+    let tests_path = if cmd.args[1].set {
+        Some(PathBuf::from(cmd.str_arg("tests")))
+    } else {
+        None
+    };
 
-    let loaded = load_circuit(&circ_path).map_err(|cause| {
-        CliError::with_cause(
-            "An error has occurred during the execution of the tests.",
-            cause,
-        )
-    })?;
+    // Directory mode (SUP-14 extension): only when an extension flag was
+    // explicitly given, so the original behavior for directory arguments is
+    // preserved by default.
+    if circ_path.is_dir()
+        && (ext.jobs.is_some() || ext.timeout.is_some() || ext.report.is_some() || ext.fail_fast)
+    {
+        let files = run_folder_tests(&circ_path, jobs, timeout);
+        let exit_code = files
+            .iter()
+            .filter(|f| matches!(f.status, FolderStatus::Failed | FolderStatus::Error))
+            .count() as i32;
+        if let Some(spec) = &report {
+            let text = match spec.format {
+                ReportFormat::Json => {
+                    format_folder_json_report(&circ_path, &files, start.elapsed(), exit_code)
+                }
+                ReportFormat::JUnit => {
+                    format_folder_junit_report(&circ_path, &files, start.elapsed())
+                }
+            };
+            match &spec.dest {
+                ReportDest::Stdout => {
+                    out.push_str(&text);
+                    return Ok(exit_code);
+                }
+                ReportDest::File(p) => {
+                    std::fs::write(p, text).map_err(|e| {
+                        CliError::with_cause(lang.get("cli_errorExecutingTests"), io_cause(p, e))
+                    })?;
+                }
+            }
+        }
+        for f in &files {
+            out.push_str(&format!("{}: {}\n", f.name, f.message));
+        }
+        if exit_code > 0 {
+            return Err(CliError::new(lang.get("cli_thereAreTestFailures"), exit_code).hide());
+        }
+        return Ok(0);
+    }
 
-    let test_cases = if cmd.args[1].set {
-        let tests_path = PathBuf::from(cmd.str_arg("tests"));
-        let tests_loaded = load_circuit(&tests_path).map_err(|cause| {
-            CliError::with_cause(
-                "An error has occurred during the execution of the tests.",
-                cause,
-            )
-        })?;
+    let loaded = load_circuit(&circ_path)
+        .map_err(|cause| CliError::with_cause(lang.get("cli_errorExecutingTests"), cause))?;
+    let test_cases = if let Some(tests_path) = &tests_path {
+        let tests_loaded = load_circuit(tests_path)
+            .map_err(|cause| CliError::with_cause(lang.get("cli_errorExecutingTests"), cause))?;
         tests_loaded.data.test_cases()
     } else {
         loaded.data.test_cases()
     };
 
-    let mut error_count: i32 = 0;
-    if test_cases.is_empty() {
-        out.push_str("no test cases given\n");
-        error_count += 1;
+    let no_test_cases = test_cases.is_empty();
+    let outcomes = if no_test_cases {
+        Vec::new()
     } else {
-        for tc in &test_cases {
-            let label = if tc.label.is_empty() {
-                "unnamed".to_string()
-            } else {
-                tc.label.clone()
-            };
-            match run_one_test(&label, tc, &loaded, allow_missing, verbose, out) {
-                Ok(extra_error) => error_count += extra_error,
-                Err((msg, extra)) => {
-                    out.push_str(&format!("{label}: {msg}\n"));
-                    error_count += 1 + extra;
-                }
+        run_test_cases(
+            &loaded,
+            &test_cases,
+            allow_missing,
+            verbose,
+            jobs,
+            timeout,
+            ext.fail_fast,
+        )
+    };
+    let error_count: i32 = if no_test_cases {
+        1
+    } else {
+        outcomes.iter().map(|o| o.error_count).sum()
+    };
+    let duration = start.elapsed();
+    let tests_file_str = tests_path.as_ref().map(|p| p.to_string_lossy().to_string());
+
+    if let Some(spec) = &report {
+        let text = match spec.format {
+            ReportFormat::Json => format_json_report(
+                &circ_path.to_string_lossy(),
+                tests_file_str.as_deref(),
+                &outcomes,
+                duration,
+                error_count,
+                no_test_cases,
+            ),
+            ReportFormat::JUnit => format_junit_report(
+                &circ_path.to_string_lossy(),
+                &outcomes,
+                duration,
+                no_test_cases,
+            ),
+        };
+        match &spec.dest {
+            ReportDest::Stdout => {
+                out.push_str(&text);
+                return Ok(error_count);
+            }
+            ReportDest::File(p) => {
+                std::fs::write(p, text).map_err(|e| {
+                    CliError::with_cause(lang.get("cli_errorExecutingTests"), io_cause(p, e))
+                })?;
             }
         }
     }
+
+    if no_test_cases {
+        out.push_str("no test cases given\n");
+    } else {
+        for o in &outcomes {
+            out.push_str(&o.text);
+        }
+    }
     if error_count > 0 {
-        Err(CliError::new("Tests have failed.", error_count).hide())
+        Err(CliError::new(lang.get("cli_thereAreTestFailures"), error_count).hide())
     } else {
         Ok(0)
     }
 }
 
-/// Runs one test case. Outer Err carries the message printed as `<label>: msg`
-/// (per-test catch block); the inner `i32` is an additional error count from
-/// `errorDetector.check()` (the double-count seen in the oracle).
-fn run_one_test(
+/// Runs one test case and returns its outcome (text, status, error count).
+pub(crate) fn run_one_test(
     label: &str,
     tc: &digital_formats::TestCaseElement,
     loaded: &LoadedCircuit,
     allow_missing: bool,
     verbose: bool,
-    out: &mut String,
-) -> Result<i32, (String, i32)> {
+) -> TestOutcome {
+    let start = Instant::now();
     let parsed = match parse_test(&tc.test_data) {
         Ok(p) => p,
-        Err(_) => return Err(("Error parsing the test data.".to_string(), 0)),
+        Err(_) => {
+            let msg = "Error parsing the test data.".to_string();
+            return TestOutcome::error(
+                label,
+                format!("{label}: {msg}\n"),
+                1,
+                msg,
+                None,
+                None,
+                0,
+                start.elapsed(),
+            );
+        }
     };
     // Java `Testcase.hasGenericCode()`: non-empty `generic` attribute (no trim).
     let tc_generic = tc.generic.as_deref().filter(|s| !s.is_empty());
     let model = match create_model_with_testcase_generic(&loaded.data, &loaded.library, tc_generic)
     {
         Ok(m) => m,
-        Err(CoreError { message }) => return Err((message, 0)),
+        Err(CoreError { message }) => {
+            return TestOutcome::error(
+                label,
+                format!("{label}: {message}\n"),
+                1,
+                message,
+                None,
+                None,
+                0,
+                start.elapsed(),
+            );
+        }
     };
     let tr = match run_test(label, &parsed, model, allow_missing, None) {
         Ok(tr) => tr,
-        Err(e) => return Err((err_text(&e, label), 0)),
+        Err(e) => {
+            let msg = err_text(&e, label);
+            return TestOutcome::error(
+                label,
+                format!("{label}: {msg}\n"),
+                1,
+                msg,
+                None,
+                None,
+                0,
+                start.elapsed(),
+            );
+        }
     };
+    let rows_tested = tr.passed_count() + tr.failed_count();
     if tr.all_passed() {
-        out.push_str(&format!("{label}: passed\n"));
-        Ok(0)
-    } else {
-        let mut msg = format!("{label}: failed");
-        if tr.error_occurred {
-            msg.push_str(" due to an error");
-        } else {
-            msg.push_str(&format!(" ({}%)", tr.failed_percent()));
-        }
-        out.push_str(&msg);
-        out.push('\n');
-        if verbose {
-            // println(table): ValueTable Display already ends with '\n'
-            out.push_str(&format!("{}\n", tr.value_table()));
-        }
-        // ErrorDetector.check(): throws the recorded model error
-        if let Some(err) = &tr.error {
-            return Err((err.message.clone(), 1));
-        }
-        Ok(1)
+        return TestOutcome::passed(label, tr.passed_count(), start.elapsed());
     }
+    let mut msg = format!("{label}: failed");
+    if tr.error_occurred {
+        msg.push_str(" due to an error");
+    } else {
+        msg.push_str(&format!(" ({}%)", tr.failed_percent()));
+    }
+    let mut text = format!("{msg}\n");
+    let mut value_table = None;
+    if verbose {
+        // println(table): ValueTable Display already ends with '\n'
+        let vt = format!("{}\n", tr.value_table());
+        text.push_str(&vt);
+        value_table = Some(vt);
+    }
+    let failed_percent = if tr.error_occurred {
+        None
+    } else {
+        Some(tr.failed_percent())
+    };
+    // ErrorDetector.check(): throws the recorded model error
+    if let Some(err) = &tr.error {
+        text.push_str(&format!("{label}: {}\n", err.message));
+        return TestOutcome::error(
+            label,
+            text,
+            2,
+            err.message.clone(),
+            failed_percent,
+            value_table,
+            rows_tested,
+            start.elapsed(),
+        );
+    }
+    if tr.error_occurred {
+        TestOutcome::error(
+            label,
+            text,
+            1,
+            "failed due to an error".to_string(),
+            None,
+            value_table,
+            rows_tested,
+            start.elapsed(),
+        )
+    } else {
+        TestOutcome::failed(
+            label,
+            text,
+            msg,
+            failed_percent,
+            value_table,
+            rows_tested,
+            start.elapsed(),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public export helpers (FILE-08/09/11)
+// ---------------------------------------------------------------------------
+
+/// Writes the SVG rendering of `data` to `out_path` (same pipeline as `CLI svg`).
+pub fn export_svg_file(
+    data: &digital_formats::CircuitData,
+    library: &Library,
+    opts: &SvgOptions,
+    out_path: &Path,
+) -> Result<(), String> {
+    let svg = svg::export_svg(data, library, opts, None)?;
+    std::fs::write(out_path, svg).map_err(|_| format!("Error writing file {}.", out_path.display()))
+}
+
+/// Renders `data` to PNG bytes at `scale` (1.0 = small, 2.0 = large).
+pub fn export_png(
+    data: &digital_formats::CircuitData,
+    library: &Library,
+    opts: &SvgOptions,
+    scale: f32,
+) -> Result<Vec<u8>, String> {
+    let (svg, _, _) = svg::export_svg_png(data, library, opts, None)?;
+    digital_formats::render_svg_to_png(&svg, scale).map_err(|e| e.message)
+}
+
+/// Writes the PNG rendering of `data` to `out_path`.
+pub fn export_png_file(
+    data: &digital_formats::CircuitData,
+    library: &Library,
+    opts: &SvgOptions,
+    scale: f32,
+    out_path: &Path,
+) -> Result<(), String> {
+    let bytes = export_png(data, library, opts, scale)?;
+    std::fs::write(out_path, bytes)
+        .map_err(|_| format!("Error writing file {}.", out_path.display()))
+}
+
+/// Packs `circuit_path`, its subcircuits and external files into a ZIP file.
+pub fn export_zip_file(
+    circuit_path: &Path,
+    library: &Library,
+    out_path: &Path,
+) -> Result<(), String> {
+    digital_formats::export_zip_to_file(circuit_path, library, out_path).map_err(|e| e.message)
 }
 
 #[cfg(test)]
@@ -744,7 +992,7 @@ mod tests {
 
     fn run(args: &[&str]) -> (i32, String) {
         let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        run_cli(&v)
+        run_cli_with_env(&v, None)
     }
 
     #[test]

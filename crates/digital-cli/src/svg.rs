@@ -3212,19 +3212,22 @@ fn write_text(
     }
 }
 
-pub fn export_svg(
+fn export_svg_impl(
     data: &CircuitData,
     lib: &Library,
     opts: &SvgOptions,
     source: Option<&str>,
-) -> Result<String, String> {
+    margin: f64,
+    pixel_size: bool,
+) -> Result<(String, u32, u32), String> {
     let draw = build_draw(data, opts, lib);
     let Some((min, max)) = compute_minmax(&draw.groups) else {
         return Err("Circuit contains no components!".to_string());
     };
-    let line_corr = MAXLINETHICK / 2.0;
-    let width_mm = (max.0 - min.0) as f64 + MAXLINETHICK;
-    let height_mm = (max.1 - min.1) as f64 + MAXLINETHICK;
+    let width = (max.0 - min.0) as f64 + margin * 2.0;
+    let height = (max.1 - min.1) as f64 + margin * 2.0;
+    let width_px = width.round().max(1.0) as u32;
+    let height_px = height.round().max(1.0) as u32;
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n");
     out.push_str("<!-- Created with Digital by H.Neemann -->\n");
@@ -3236,20 +3239,25 @@ pub fn export_svg(
     out.push_str("<svg\n");
     out.push_str("   xmlns:svg=\"http://www.w3.org/2000/svg\"\n");
     out.push_str("   xmlns=\"http://www.w3.org/2000/svg\"\n");
-    out.push_str(&format!(
-        "   width=\"{}mm\"\n",
-        java_float((width_mm * 15.0 / 100.0) as f32)
-    ));
-    out.push_str(&format!(
-        "   height=\"{}mm\"\n",
-        java_float((height_mm * 15.0 / 100.0) as f32)
-    ));
+    if pixel_size {
+        out.push_str(&format!("   width=\"{width_px}\"\n"));
+        out.push_str(&format!("   height=\"{height_px}\"\n"));
+    } else {
+        out.push_str(&format!(
+            "   width=\"{}mm\"\n",
+            java_float((width * 15.0 / 100.0) as f32)
+        ));
+        out.push_str(&format!(
+            "   height=\"{}mm\"\n",
+            java_float((height * 15.0 / 100.0) as f32)
+        ));
+    }
     out.push_str(&format!(
         "   viewBox=\"{} {} {} {}\">\n",
-        min.0 - line_corr as i64,
-        min.1 - line_corr as i64,
-        max.0 - min.0 + MAXLINETHICK as i64,
-        max.1 - min.1 + MAXLINETHICK as i64
+        min.0 - margin as i64,
+        min.1 - margin as i64,
+        width.round() as i64,
+        height.round() as i64
     ));
     out.push_str("<g stroke-linecap=\"square\">\n");
 
@@ -3279,5 +3287,25 @@ pub fn export_svg(
     }
     out.push_str("</g>\n");
     out.push_str("</svg>");
-    Ok(out)
+    Ok((out, width_px, height_px))
+}
+
+pub fn export_svg(
+    data: &CircuitData,
+    lib: &Library,
+    opts: &SvgOptions,
+    source: Option<&str>,
+) -> Result<String, String> {
+    export_svg_impl(data, lib, opts, source, MAXLINETHICK / 2.0, false).map(|(s, _, _)| s)
+}
+
+/// SVG variant used for PNG export: pixel dimensions and the 4 px margin of
+/// Java `GraphicsImage` (`Style.MAXLINETHICK`).
+pub fn export_svg_png(
+    data: &CircuitData,
+    lib: &Library,
+    opts: &SvgOptions,
+    source: Option<&str>,
+) -> Result<(String, u32, u32), String> {
+    export_svg_impl(data, lib, opts, source, MAXLINETHICK, true)
 }
