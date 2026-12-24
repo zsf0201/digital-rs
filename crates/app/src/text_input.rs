@@ -109,6 +109,15 @@ impl TextInput {
 
     /// True while an IME composition (e.g. pinyin) is in progress and has not
     /// been committed yet. Callers usually ignore intermediate text.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()
     }

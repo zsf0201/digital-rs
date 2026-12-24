@@ -1,0 +1,1 @@
+//! Interactive GPUI schematic canvas.

@@ -1,7 +1,9 @@
 //! Digital-RS application library: pure state, document model, simulation
 //! bridge and UI state modules shared with the GPUI binary.
 
+pub mod canvas;
 pub mod commands;
+pub mod dialogs;
 pub mod document;
 pub mod library;
 pub mod palette_state;
