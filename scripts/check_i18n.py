@@ -17,9 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 I18N = ROOT / "crates" / "digital-ui" / "src" / "i18n.rs"
 APP_SRC = ROOT / "crates" / "app" / "src"
-# The GPUI spike (being replaced by the M1 shell) still contains legacy
-# hard-coded Chinese labels; it is removed when crates/app is rewritten.
-LEGACY_FILES = {"main.rs", "text_input.rs"}
+LEGACY_FILES: set[str] = set()
 
 TUPLE = re.compile(
     r'\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)',

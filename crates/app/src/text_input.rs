@@ -107,6 +107,19 @@ impl TextInput {
         &self.content
     }
 
+    /// Programmatically replace content without a window reference (e.g. from
+    /// a selection-changed event callback).
+    pub fn set_value(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.content.as_ref() == text {
+            return;
+        }
+        self.content = text.to_owned().into();
+        self.selected_range = self.content.len()..self.content.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
+
     /// True while an IME composition (e.g. pinyin) is in progress and has not
     /// been committed yet. Callers usually ignore intermediate text.
     pub fn set_placeholder(

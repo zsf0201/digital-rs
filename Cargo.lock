@@ -919,7 +919,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rfd",
- "scene",
  "unicode-segmentation",
 ]
 
