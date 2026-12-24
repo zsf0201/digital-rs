@@ -14,14 +14,55 @@ pub const TOKENS_JSON: &str = include_str!("../../../docs/design/tokens.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ThemeId {
+    ClearLight,
+    ClearDark,
+    FrostLight,
+    FrostDark,
     Inkline,
     Graphite,
     Blueprint,
     Phosphor,
 }
 
+/// Visual family of a theme. `Classic` is the original instrument look,
+/// `Clear` is the airy translucent style and `Frost` is the frosted-glass
+/// (acrylic) style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeStyle {
+    Classic,
+    Clear,
+    Frost,
+}
+
+/// How the OS window behind the app is composited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowBackdrop {
+    Opaque,
+    Blurred,
+}
+
 impl ThemeId {
-    pub const ALL: [ThemeId; 4] = [
+    pub const ALL: [ThemeId; 8] = [
+        ThemeId::ClearLight,
+        ThemeId::ClearDark,
+        ThemeId::FrostLight,
+        ThemeId::FrostDark,
+        ThemeId::Inkline,
+        ThemeId::Graphite,
+        ThemeId::Blueprint,
+        ThemeId::Phosphor,
+    ];
+
+    /// The four modern themes (clear + frosted glass, light + dark).
+    pub const MODERN: [ThemeId; 4] = [
+        ThemeId::ClearLight,
+        ThemeId::ClearDark,
+        ThemeId::FrostLight,
+        ThemeId::FrostDark,
+    ];
+
+    /// The four original instrument themes.
+    pub const CLASSIC: [ThemeId; 4] = [
         ThemeId::Inkline,
         ThemeId::Graphite,
         ThemeId::Blueprint,
@@ -30,6 +71,10 @@ impl ThemeId {
 
     pub fn as_id(self) -> &'static str {
         match self {
+            ThemeId::ClearLight => "clear-light",
+            ThemeId::ClearDark => "clear-dark",
+            ThemeId::FrostLight => "frost-light",
+            ThemeId::FrostDark => "frost-dark",
             ThemeId::Inkline => "inkline",
             ThemeId::Graphite => "graphite",
             ThemeId::Blueprint => "blueprint",
@@ -39,6 +84,10 @@ impl ThemeId {
 
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
+            "clear-light" => Some(ThemeId::ClearLight),
+            "clear-dark" => Some(ThemeId::ClearDark),
+            "frost-light" => Some(ThemeId::FrostLight),
+            "frost-dark" => Some(ThemeId::FrostDark),
             "inkline" => Some(ThemeId::Inkline),
             "graphite" => Some(ThemeId::Graphite),
             "blueprint" => Some(ThemeId::Blueprint),
@@ -47,22 +96,44 @@ impl ThemeId {
         }
     }
 
-    /// First-launch default: follow the system appearance (light → Inkline,
-    /// dark → Graphite); afterwards the user's choice is persisted.
+    /// First-launch default: follow the system appearance (light → Clear Dawn,
+    /// dark → Clear Night); afterwards the user's choice is persisted.
     pub fn for_system(dark: bool) -> Self {
         if dark {
-            ThemeId::Graphite
+            ThemeId::ClearDark
         } else {
-            ThemeId::Inkline
+            ThemeId::ClearLight
         }
     }
 
     pub fn is_dark(self) -> bool {
-        matches!(self, ThemeId::Graphite | ThemeId::Phosphor)
+        matches!(
+            self,
+            ThemeId::ClearDark | ThemeId::FrostDark | ThemeId::Graphite | ThemeId::Phosphor
+        )
+    }
+
+    pub fn style(self) -> ThemeStyle {
+        match self {
+            ThemeId::ClearLight | ThemeId::ClearDark => ThemeStyle::Clear,
+            ThemeId::FrostLight | ThemeId::FrostDark => ThemeStyle::Frost,
+            _ => ThemeStyle::Classic,
+        }
+    }
+
+    pub fn backdrop(self) -> WindowBackdrop {
+        match self.style() {
+            ThemeStyle::Frost => WindowBackdrop::Blurred,
+            _ => WindowBackdrop::Opaque,
+        }
     }
 
     pub fn name_zh(self) -> &'static str {
         match self {
+            ThemeId::ClearLight => "清透·晨",
+            ThemeId::ClearDark => "清透·夜",
+            ThemeId::FrostLight => "毛玻璃·昼",
+            ThemeId::FrostDark => "毛玻璃·夜",
             ThemeId::Inkline => "墨线",
             ThemeId::Graphite => "石墨",
             ThemeId::Blueprint => "蓝图",
@@ -72,6 +143,10 @@ impl ThemeId {
 
     pub fn name_en(self) -> &'static str {
         match self {
+            ThemeId::ClearLight => "Clear Dawn",
+            ThemeId::ClearDark => "Clear Night",
+            ThemeId::FrostLight => "Frost Light",
+            ThemeId::FrostDark => "Frost Dark",
             ThemeId::Inkline => "Inkline",
             ThemeId::Graphite => "Graphite",
             ThemeId::Blueprint => "Blueprint",
@@ -100,6 +175,8 @@ pub struct ThemeMeta {
     pub appearance: Appearance,
     pub mood: String,
     pub canvas_pattern: CanvasPattern,
+    pub style: ThemeStyle,
+    pub backdrop: WindowBackdrop,
 }
 
 macro_rules! theme_colors {
@@ -168,6 +245,12 @@ theme_colors!(
     info => "info",
     scrim => "scrim",
     shadow => "shadow",
+    glass => "glass",
+    glass_strong => "glassStrong",
+    glass_border => "glassBorder",
+    glow_a => "glowA",
+    glow_b => "glowB",
+    window_tint => "windowTint",
 );
 
 /// Fixed layout dimensions (logical pixels) from `tokens.json.layout`.
@@ -203,6 +286,7 @@ pub struct Radii {
     pub sm: f32,
     pub md: f32,
     pub lg: f32,
+    pub xl: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -271,6 +355,10 @@ struct RawTheme {
     mood: String,
     #[serde(rename = "canvasPattern")]
     canvas_pattern: String,
+    #[serde(default)]
+    style: Option<String>,
+    #[serde(default)]
+    backdrop: Option<String>,
     color: BTreeMap<String, String>,
 }
 
@@ -295,6 +383,17 @@ fn parse_tokens(json: &str) -> Result<DesignTokens, String> {
             "grid" => CanvasPattern::Grid,
             other => return Err(format!("{key}: unknown canvasPattern `{other}`")),
         };
+        let style = match t.style.as_deref().unwrap_or("classic") {
+            "classic" => ThemeStyle::Classic,
+            "clear" => ThemeStyle::Clear,
+            "frost" => ThemeStyle::Frost,
+            other => return Err(format!("{key}: unknown style `{other}`")),
+        };
+        let backdrop = match t.backdrop.as_deref().unwrap_or("opaque") {
+            "opaque" => WindowBackdrop::Opaque,
+            "blurred" => WindowBackdrop::Blurred,
+            other => return Err(format!("{key}: unknown backdrop `{other}`")),
+        };
         let meta = ThemeMeta {
             id,
             name_zh: t.name.get("zh").cloned().unwrap_or_else(|| key.clone()),
@@ -302,6 +401,8 @@ fn parse_tokens(json: &str) -> Result<DesignTokens, String> {
             appearance,
             mood: t.mood,
             canvas_pattern,
+            style,
+            backdrop,
         };
         themes.insert(
             id,
@@ -350,6 +451,7 @@ fn parse_tokens(json: &str) -> Result<DesignTokens, String> {
         sm: px(&raw.radius, "sm")?,
         md: px(&raw.radius, "md")?,
         lg: px(&raw.radius, "lg")?,
+        xl: px(&raw.radius, "xl")?,
     };
     let motion = MotionTokens {
         instant_ms: parse_ms(&raw.motion, "durInstant")?,
@@ -484,9 +586,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_all_four_themes_and_key_tokens() {
+    fn parses_all_eight_themes_and_key_tokens() {
         let d = design();
-        assert_eq!(d.themes.len(), 4);
+        assert_eq!(d.themes.len(), 8);
         for id in ThemeId::ALL {
             let spec = theme_spec(id);
             assert_eq!(spec.meta.id, id);
@@ -541,7 +643,21 @@ mod tests {
 
     #[test]
     fn system_default_maps_light_and_dark() {
-        assert_eq!(ThemeId::for_system(false), ThemeId::Inkline);
-        assert_eq!(ThemeId::for_system(true), ThemeId::Graphite);
+        assert_eq!(ThemeId::for_system(false), ThemeId::ClearLight);
+        assert_eq!(ThemeId::for_system(true), ThemeId::ClearDark);
+    }
+
+    #[test]
+    fn modern_themes_have_expected_styles_and_backdrops() {
+        assert_eq!(ThemeId::ClearLight.style(), ThemeStyle::Clear);
+        assert_eq!(ThemeId::FrostDark.style(), ThemeStyle::Frost);
+        assert_eq!(ThemeId::FrostLight.backdrop(), WindowBackdrop::Blurred);
+        assert_eq!(ThemeId::ClearLight.backdrop(), WindowBackdrop::Opaque);
+        assert_eq!(ThemeId::Inkline.style(), ThemeStyle::Classic);
+        let frost = &theme_spec(ThemeId::FrostLight).tokens;
+        assert!(frost.glass.a < 0.9);
+        assert!(frost.window_tint.a < 1.0);
+        let clear = &theme_spec(ThemeId::ClearLight).tokens;
+        assert!(clear.glow_a.a > 0.0);
     }
 }

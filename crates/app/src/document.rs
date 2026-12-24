@@ -131,12 +131,14 @@ impl SchematicDocument {
         }
         let tmp = temp_sibling_path(path);
         let text = self.file.to_xml();
+        let mut created = false;
         let write_result = (|| -> Result<(), String> {
             let mut f = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&tmp)
                 .map_err(|e| format!("failed to create {}: {e}", tmp.display()))?;
+            created = true;
             f.write_all(text.as_bytes())
                 .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
             f.sync_all()
@@ -145,26 +147,37 @@ impl SchematicDocument {
             Ok(())
         })();
         if let Err(e) = write_result {
-            let _ = fs::remove_file(&tmp);
+            if created {
+                let _ = fs::remove_file(&tmp);
+            }
             return Err(e);
         }
 
         if let Err(first_err) = fs::rename(&tmp, path) {
-            // Some platforms refuse rename-over-existing; retry after removing
-            // the old file (tmp is already fully written and fsynced).
-            if path.exists() {
-                fs::remove_file(path).map_err(|e| {
-                    let _ = fs::remove_file(&tmp);
-                    format!(
-                        "failed to replace {}: {e} (initial rename: {first_err})",
-                        path.display()
-                    )
-                })?;
+            // Some platforms refuse rename-over-existing (or another writer
+            // recreated the target between remove and rename); retry a few
+            // times, removing the old file each round (tmp is fsynced).
+            let mut last_err = first_err;
+            let mut moved = false;
+            for _ in 0..8 {
+                if path.exists() {
+                    let _ = fs::remove_file(path);
+                }
+                match fs::rename(&tmp, path) {
+                    Ok(()) => {
+                        moved = true;
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = e;
+                        std::thread::yield_now();
+                    }
+                }
             }
-            if let Err(second_err) = fs::rename(&tmp, path) {
+            if !moved {
                 let _ = fs::remove_file(&tmp);
                 return Err(format!(
-                    "failed to move {} to {}: {second_err} (initial rename: {first_err})",
+                    "failed to move {} to {}: {last_err}",
                     tmp.display(),
                     path.display()
                 ));
@@ -855,24 +868,21 @@ fn make_wire_xml(p1: (i64, i64), p2: (i64, i64)) -> XmlElement {
 }
 
 fn temp_sibling_path(target: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut name = target
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    name.push(".tmp");
-    let candidate = match target.parent() {
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    name.push(format!(".tmp.{}-{seq}-{stamp}", std::process::id()));
+    match target.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.join(&name),
         _ => PathBuf::from(&name),
-    };
-    if candidate.exists() {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        name.push(format!(".{}-{stamp}", std::process::id()));
-        return candidate.with_file_name(name);
     }
-    candidate
 }
 
 #[cfg(test)]

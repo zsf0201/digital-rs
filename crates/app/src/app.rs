@@ -23,16 +23,18 @@ use digital_rs::library::{
 };
 use digital_rs::palette_state::{PaletteAction, build_rows};
 use digital_rs::simulation::{Simulation, level_u8};
+use digital_rs::skin::{self, hover_key};
 use digital_rs::text_input::{TextInput, TextInputEvent};
 use digital_rs::theme_fade::ThemeFade;
 use digital_rs::theme_map::palette_from_tokens;
 use digital_rs::toast::{Toast, ToastAction, ToastTone, Toasts};
 use digital_scene::Schematic;
 use digital_ui::config::{self, AppConfig, ThemeChoice};
-use digital_ui::{Language, Theme, ThemeId, t, theme_spec};
+use digital_ui::{Language, Theme, ThemeId, WindowBackdrop, t, theme_spec};
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Render, SharedString, Stateful, Subscription, Window, WindowAppearance, div,
+    AnimationExt, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Stateful, Subscription,
+    Window, WindowAppearance, WindowBackgroundAppearance, div, linear_color_stop, linear_gradient,
     prelude::*, px,
 };
 
@@ -43,16 +45,6 @@ enum ViewMode {
     Schematic,
     Waveform,
     Tests,
-}
-
-impl ViewMode {
-    fn label_key(self) -> &'static str {
-        match self {
-            ViewMode::Schematic => "toolbar.schematic",
-            ViewMode::Waveform => "toolbar.waveform",
-            ViewMode::Tests => "toolbar.tests",
-        }
-    }
 }
 
 fn is_dark_window(window: &Window) -> bool {
@@ -169,34 +161,118 @@ fn pick_dig_file(title: &str, save: bool) -> Option<PathBuf> {
     }
 }
 
-fn button_base(id: impl Into<ElementId>, theme: &Theme, accent: bool) -> Stateful<Div> {
-    let tokens = &theme.tokens;
-    let (bg, fg, border, hover_bg) = if accent {
-        (
-            tokens.accent,
-            tokens.accent_ink,
-            tokens.accent,
-            tokens.accent,
-        )
-    } else {
-        (tokens.raised, tokens.ink, tokens.line_control, tokens.hover)
-    };
-    div()
-        .id(id)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BtnKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Tool,
+    ToolActive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WinAction {
+    Minimize,
+    Zoom,
+    Close,
+}
+
+struct ButtonStyle {
+    bg: Rgba,
+    fg: Rgba,
+    border: Rgba,
+    hover_bg: Rgba,
+    hover_fg: Rgba,
+    hover_border: Rgba,
+}
+
+fn button_style(theme: &Theme, kind: BtnKind) -> ButtonStyle {
+    let tk = &theme.tokens;
+    match kind {
+        BtnKind::Primary => ButtonStyle {
+            bg: tk.accent,
+            fg: tk.accent_ink,
+            border: tk.accent,
+            hover_bg: skin::mix(tk.accent, tk.ink, 0.14),
+            hover_fg: tk.accent_ink,
+            hover_border: tk.accent,
+        },
+        BtnKind::Secondary => ButtonStyle {
+            bg: tk.raised,
+            fg: tk.ink,
+            border: tk.line_control,
+            hover_bg: tk.hover,
+            hover_fg: tk.ink,
+            hover_border: tk.line_strong,
+        },
+        BtnKind::Ghost | BtnKind::Tool => ButtonStyle {
+            bg: skin::alpha(tk.raised, 0.0),
+            fg: tk.ink2,
+            border: skin::alpha(tk.line, 0.0),
+            hover_bg: tk.hover,
+            hover_fg: tk.ink,
+            hover_border: tk.line,
+        },
+        BtnKind::ToolActive => ButtonStyle {
+            bg: tk.accent_soft,
+            fg: tk.accent,
+            border: skin::alpha(tk.accent, 0.35),
+            hover_bg: tk.accent_soft,
+            hover_fg: tk.accent,
+            hover_border: tk.accent,
+        },
+    }
+}
+
+fn styled_button_ex(
+    el: Stateful<Div>,
+    id: impl Into<ElementId>,
+    theme: &Theme,
+    kind: BtnKind,
+    hovered: bool,
+    full: bool,
+) -> gpui::SpringAnimationElement<Stateful<Div>> {
+    let s = button_style(theme, kind);
+    let active_bg = s.hover_bg;
+    let mut el = el
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .h(px(theme.layout.control))
         .px(px(theme.sizes.sm))
-        .rounded(px(theme.radii.sm))
+        .rounded(px(theme.radii.md))
         .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
+        .bg(s.bg)
+        .border_color(s.border)
+        .text_color(s.fg)
         .text_size(px(theme.sizes.sm))
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
+        .active(move |st| st.bg(active_bg).opacity(0.82));
+    if full {
+        el = el.w_full();
+    }
+    skin::spring_hover(
+        el,
+        id,
+        hovered,
+        s.bg,
+        s.hover_bg,
+        s.border,
+        s.hover_border,
+        s.fg,
+        s.hover_fg,
+    )
+}
+
+fn styled_button(
+    el: Stateful<Div>,
+    id: impl Into<ElementId>,
+    theme: &Theme,
+    kind: BtnKind,
+    hovered: bool,
+) -> gpui::SpringAnimationElement<Stateful<Div>> {
+    styled_button_ex(el, id, theme, kind, hovered, false)
 }
 
 fn kv_row(
@@ -213,10 +289,10 @@ fn kv_row(
         .items_center()
         .justify_between()
         .gap_2()
+        .mx(px(theme.radii.xs))
         .px(px(theme.sizes.sm))
-        .py(px(theme.sizes.xs))
-        .border_b_1()
-        .border_color(theme.tokens.line)
+        .py(px(theme.radii.xs + 2.0))
+        .rounded(px(theme.radii.sm))
         .child(
             div()
                 .text_size(px(theme.sizes.xs))
@@ -231,7 +307,6 @@ fn kv_row(
                 .child(value),
         )
 }
-
 fn section_header(
     title: impl Into<SharedString>,
     meta: impl Into<SharedString>,
@@ -244,10 +319,7 @@ fn section_header(
         .items_center()
         .justify_between()
         .h(px(theme.layout.panel_header))
-        .px(px(theme.sizes.sm))
-        .bg(theme.tokens.surface)
-        .border_b_1()
-        .border_color(theme.tokens.line)
+        .px(px(theme.sizes.md))
         .child(
             div()
                 .text_size(px(theme.sizes.sm))
@@ -261,7 +333,6 @@ fn section_header(
                 .child(meta),
         )
 }
-
 fn overlay_scrim(theme: &Theme, centered: bool) -> Div {
     div()
         .absolute()
@@ -273,9 +344,10 @@ fn overlay_scrim(theme: &Theme, centered: bool) -> Div {
         .flex_col()
         .items_center()
         .when(centered, |d| d.justify_center())
-        .when(!centered, |d| d.items_start())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
 }
-
 /// Main application shell view.
 pub struct Shell {
     focus_handle: FocusHandle,
@@ -314,6 +386,12 @@ pub struct Shell {
     pending_palette_command: Option<CommandId>,
     pending_open_path: Option<PathBuf>,
     palette_needs_focus: bool,
+    hovered: Option<u64>,
+    menu_bounds: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    theme_btn_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    menu_seq: u64,
+    overlay_seq: u64,
+    applied_backdrop: Option<WindowBackgroundAppearance>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -429,9 +507,16 @@ impl Shell {
             pending_palette_command: None,
             pending_open_path: None,
             palette_needs_focus: false,
+            hovered: None,
+            menu_bounds: Rc::new(RefCell::new(Vec::new())),
+            theme_btn_bounds: Rc::new(RefCell::new(None)),
+            menu_seq: 0,
+            overlay_seq: 0,
+            applied_backdrop: None,
             _subscriptions: subs,
         };
         shell.apply_canvas_grid(cx);
+        shell.canvas.update(cx, |c, cx| c.fit(cx));
         shell.sync_label_input(cx);
         let handle = shell.canvas.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
@@ -606,6 +691,7 @@ impl Shell {
     }
 
     fn open_palette(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
         self.settings_dialog = None;
         self.shortcuts_dialog = None;
         self.about_dialog = None;
@@ -644,6 +730,7 @@ impl Shell {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
         self.palette_dialog = None;
         self.shortcuts_dialog = None;
         self.about_dialog = None;
@@ -694,6 +781,7 @@ impl Shell {
     }
 
     fn open_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
         let lang = self.lang;
         let dlg = cx.new(|cx| ShortcutsDialog::new(lang, cx));
         let sub = cx.subscribe(&dlg, |this: &mut Self, _d, _: &ShortcutsDialogEvent, cx| {
@@ -706,6 +794,7 @@ impl Shell {
     }
 
     fn open_about(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
         let lang = self.lang;
         let dlg = cx.new(|cx| AboutDialog::new(lang, cx));
         let sub = cx.subscribe(&dlg, |this: &mut Self, _d, _: &AboutDialogEvent, cx| {
@@ -736,7 +825,12 @@ impl Shell {
             self.sync_canvas_palette(cx);
         }
         self.refresh_settings_state(cx);
-        self.show_toast(t(self.lang, "toast.theme"), ToastTone::Info, cx);
+        let msg = format!(
+            "{}: {}",
+            t(self.lang, "toast.theme"),
+            t(self.lang, theme_key_for(target))
+        );
+        self.show_toast(msg, ToastTone::Info, cx);
         cx.notify();
     }
 
@@ -1192,6 +1286,10 @@ impl Shell {
                 self.set_language(next, cx);
             }
             C::ThemeSystem => self.set_theme_choice(ThemeChoice::System, cx),
+            C::ThemeClearLight => self.set_theme_choice(ThemeChoice::ClearLight, cx),
+            C::ThemeClearDark => self.set_theme_choice(ThemeChoice::ClearDark, cx),
+            C::ThemeFrostLight => self.set_theme_choice(ThemeChoice::FrostLight, cx),
+            C::ThemeFrostDark => self.set_theme_choice(ThemeChoice::FrostDark, cx),
             C::ThemeInkline => self.set_theme_choice(ThemeChoice::Inkline, cx),
             C::ThemeGraphite => self.set_theme_choice(ThemeChoice::Graphite, cx),
             C::ThemeBlueprint => self.set_theme_choice(ThemeChoice::Blueprint, cx),
@@ -1213,60 +1311,308 @@ impl Shell {
     // Layout pieces
     // -----------------------------------------------------------------------
 
+    fn hover_listener(
+        &self,
+        cx: &Context<Self>,
+        key: u64,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        cx.listener(move |this: &mut Self, hovered: &bool, _window, cx| {
+            let next = if *hovered {
+                Some(key)
+            } else if this.hovered == Some(key) {
+                None
+            } else {
+                this.hovered
+            };
+            if next != this.hovered {
+                this.hovered = next;
+                cx.notify();
+            }
+        })
+    }
+
+    fn window_button(
+        &self,
+        id: &'static str,
+        glyph: &'static str,
+        action: WinAction,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        let key = hover_key(id);
+        let hovered = self.hovered == Some(key);
+        let base_bg = skin::alpha(tk.raised, 0.0);
+        let hover_bg = if action == WinAction::Close {
+            tk.err
+        } else {
+            tk.hover
+        };
+        let base_fg = tk.ink2;
+        let hover_fg = if action == WinAction::Close {
+            tk.accent_ink
+        } else {
+            tk.ink
+        };
+        let el = div()
+            .id(id)
+            .w(px(theme.layout.control))
+            .h(px(theme.layout.control))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme.radii.md))
+            .text_size(px(theme.sizes.sm))
+            .text_color(base_fg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(MouseButton::Left, move |_, window, _| match action {
+                WinAction::Minimize => window.minimize_window(),
+                WinAction::Zoom => window.zoom_window(),
+                WinAction::Close => window.remove_window(),
+            })
+            .child(glyph);
+        skin::spring_hover(
+            el, key, hovered, base_bg, hover_bg, base_bg, hover_bg, base_fg, hover_fg,
+        )
+    }
+
+    fn cmd_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        kind: BtnKind,
+        cmd: CommandId,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let key = hover_key(id);
+        let hovered = self.hovered == Some(key);
+        let el = div()
+            .id(id)
+            .on_hover(self.hover_listener(cx, key))
+            .on_click(
+                cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                    this.execute_command(cmd, window, cx);
+                }),
+            )
+            .child(label.into());
+        styled_button(el, key, &theme, kind, hovered)
+    }
+
+    fn view_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        mode: ViewMode,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        let key = hover_key(id);
+        let hovered = self.hovered == Some(key);
+        let active = self.view_mode == mode;
+        let base_bg = if active {
+            tk.accent
+        } else {
+            skin::alpha(tk.raised, 0.0)
+        };
+        let base_fg = if active { tk.accent_ink } else { tk.ink2 };
+        let base_border = if active {
+            tk.accent
+        } else {
+            skin::alpha(tk.line, 0.0)
+        };
+        let hover_bg = if active {
+            skin::mix(tk.accent, tk.ink, 0.12)
+        } else {
+            tk.hover
+        };
+        let hover_fg = if active { tk.accent_ink } else { tk.ink };
+        let hover_border = if active { tk.accent } else { tk.line };
+        let el = div()
+            .id(id)
+            .h(px(theme.layout.control - 2.0))
+            .px(px(theme.sizes.sm))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme.radii.md))
+            .border_1()
+            .bg(base_bg)
+            .border_color(base_border)
+            .text_size(px(theme.sizes.sm))
+            .text_color(base_fg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.view_mode = mode;
+                cx.notify();
+            }))
+            .child(label);
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            hover_bg,
+            base_border,
+            hover_border,
+            base_fg,
+            hover_fg,
+        )
+    }
+
     fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let mut menus = div().flex().items_center().gap_1().flex_shrink_0();
+        let tk = &theme.tokens;
+        let _ = window;
+
+        let mut menus = div().flex().items_center().gap(px(2.)).flex_shrink_0();
+        let menu_bounds = self.menu_bounds.clone();
         for (idx, m) in MENUS.iter().enumerate() {
             let label = t(lang, m.label_key);
             let active = self.open_menu == Some(idx);
-            let mut item = div()
+            let key = hover_key(&format!("menu-top-{idx}"));
+            let hovered = self.hovered == Some(key);
+            let base_bg = if active {
+                tk.accent_soft
+            } else {
+                skin::alpha(tk.raised, 0.0)
+            };
+            let base_fg = if active { tk.accent } else { tk.ink2 };
+            let base_border = if active {
+                skin::alpha(tk.accent, 0.3)
+            } else {
+                skin::alpha(tk.line, 0.0)
+            };
+            let item = div()
                 .id(("menu-top", idx))
                 .px(px(theme.sizes.sm))
-                .py(px(theme.radii.xs))
-                .rounded(px(theme.radii.sm))
+                .h(px(theme.layout.control))
+                .flex()
+                .items_center()
+                .rounded(px(theme.radii.md))
+                .border_1()
+                .bg(base_bg)
+                .border_color(base_border)
                 .text_size(px(theme.sizes.sm))
-                .text_color(if active {
-                    theme.tokens.accent
-                } else {
-                    theme.tokens.ink
-                })
+                .text_color(base_fg)
                 .cursor_pointer()
-                .hover(|s| s.bg(theme.tokens.hover));
-            if active {
-                item = item.bg(theme.tokens.accent_soft);
-            }
-            menus = menus.child(item.child(label).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this: &mut Self, _, _, cx| {
-                    this.open_menu = if this.open_menu == Some(idx) {
-                        None
-                    } else {
-                        Some(idx)
-                    };
-                    this.theme_menu_open = false;
-                    cx.notify();
-                }),
+                .on_hover(self.hover_listener(cx, key))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this: &mut Self, _, _, cx| {
+                        this.open_menu = if this.open_menu == Some(idx) {
+                            None
+                        } else {
+                            Some(idx)
+                        };
+                        this.theme_menu_open = false;
+                        this.menu_seq = this.menu_seq.wrapping_add(1);
+                        cx.notify();
+                    }),
+                )
+                .child(label);
+            menus = menus.child(skin::spring_hover(
+                item,
+                key,
+                hovered,
+                base_bg,
+                tk.hover,
+                base_border,
+                tk.line,
+                base_fg,
+                tk.ink,
             ));
         }
+        menus = menus.on_children_prepainted(move |bounds, _window, _cx| {
+            *menu_bounds.borrow_mut() = bounds;
+        });
 
-        let theme_label = t(lang, theme_key_for(Theme::of(cx).id));
-        let min_b = button_base("win-min", &theme, false)
-            .w(px(theme.layout.control))
-            .px(px(0.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.minimize_window())
-            .child("-");
-        let zoom_b = button_base("win-zoom", &theme, false)
-            .w(px(theme.layout.control))
-            .px(px(0.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.zoom_window())
-            .child("[]");
-        let close_b = button_base("win-close", &theme, false)
-            .w(px(theme.layout.control))
-            .px(px(0.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
-            .child("x");
-        let _ = window;
+        let theme_id = Theme::of(cx).id;
+        let theme_label = t(lang, theme_key_for(theme_id));
+
+        let switcher_key = hover_key("theme-switcher");
+        let switcher_hovered = self.hovered == Some(switcher_key);
+        let switcher_bg = skin::alpha(tk.glass, 0.85);
+        let switcher = div()
+            .id("theme-switcher")
+            .flex()
+            .items_center()
+            .gap(px(theme.radii.xs))
+            .h(px(theme.layout.control))
+            .px(px(theme.sizes.sm))
+            .rounded(px(theme.radii.xl))
+            .border_1()
+            .bg(switcher_bg)
+            .border_color(tk.glass_border)
+            .text_size(px(theme.sizes.xs))
+            .text_color(tk.ink)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, switcher_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.theme_menu_open = !this.theme_menu_open;
+                    this.open_menu = None;
+                    this.menu_seq = this.menu_seq.wrapping_add(1);
+                    cx.notify();
+                }),
+            )
+            .child(skin::swatch(tk.accent, 10.0))
+            .child(skin::swatch(tk.bg, 10.0))
+            .child(skin::swatch(tk.ink, 10.0))
+            .child(div().ml(px(theme.radii.xs)).child(theme_label))
+            .child(div().text_color(tk.ink3).child("▾"));
+        let switcher = skin::spring_hover(
+            switcher,
+            switcher_key,
+            switcher_hovered,
+            switcher_bg,
+            tk.hover,
+            tk.glass_border,
+            tk.line_strong,
+            tk.ink,
+            tk.ink,
+        );
+
+        let lang_key = hover_key("lang-switch");
+        let lang_hovered = self.hovered == Some(lang_key);
+        let lang_bg = skin::alpha(tk.glass, 0.85);
+        let lang_btn = div()
+            .id("lang-switch")
+            .h(px(theme.layout.control))
+            .px(px(theme.sizes.sm))
+            .flex()
+            .items_center()
+            .rounded(px(theme.radii.xl))
+            .border_1()
+            .bg(lang_bg)
+            .border_color(tk.glass_border)
+            .text_size(px(theme.sizes.xs))
+            .text_color(tk.ink2)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, lang_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.set_language(this.lang.toggled(), cx);
+                }),
+            )
+            .child(t(lang, "status.language"));
+        let lang_btn = skin::spring_hover(
+            lang_btn,
+            lang_key,
+            lang_hovered,
+            lang_bg,
+            tk.hover,
+            tk.glass_border,
+            tk.line_strong,
+            tk.ink2,
+            tk.ink,
+        );
 
         div()
             .flex()
@@ -1275,22 +1621,47 @@ impl Shell {
             .w_full()
             .h(px(theme.layout.titlebar))
             .px(px(theme.sizes.sm))
-            .gap_2()
-            .bg(theme.tokens.surface)
-            .border_b_1()
-            .border_color(theme.tokens.line)
+            .gap(px(theme.radii.sm))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(theme.radii.sm))
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(px(theme.sizes.md))
-                            .font_family(theme.fonts.display.clone())
-                            .text_color(theme.tokens.accent)
-                            .child(t(lang, "app.title")),
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.radii.sm))
+                            .child(
+                                div()
+                                    .w(px(theme.sizes.lg))
+                                    .h(px(theme.sizes.lg))
+                                    .rounded(px(theme.radii.sm))
+                                    .bg(linear_gradient(
+                                        135.0,
+                                        linear_color_stop(tk.accent, 0.0),
+                                        linear_color_stop(skin::mix(tk.accent, tk.info, 0.55), 1.0),
+                                    ))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(tk.accent_ink)
+                                    .text_size(px(theme.sizes.xs))
+                                    .font_family(theme.fonts.display.clone())
+                                    .child("D"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(px(1.))
+                                    .font_family(theme.fonts.display.clone())
+                                    .text_size(px(theme.sizes.md))
+                                    .text_color(tk.ink)
+                                    .child("Digital")
+                                    .child(div().text_color(tk.accent).child("RS")),
+                            ),
                     )
                     .child(menus),
             )
@@ -1315,394 +1686,509 @@ impl Shell {
                     )
                     .child(
                         div()
-                            .text_size(px(theme.sizes.sm))
-                            .text_color(theme.tokens.ink2)
+                            .px(px(theme.sizes.sm))
+                            .h(px(theme.radii.xl))
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme.radii.xl))
+                            .bg(skin::alpha(tk.glass, 0.75))
+                            .border_1()
+                            .border_color(tk.glass_border)
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tk.ink2)
                             .child(doc_title(&self.doc, lang)),
                     ),
             )
-            .child(
+            .child({
+                let theme_btn_bounds = self.theme_btn_bounds.clone();
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(2.))
                     .flex_shrink_0()
-                    .child(
-                        button_base("theme-switcher", &theme, false)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.theme_menu_open = !this.theme_menu_open;
-                                    this.open_menu = None;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(theme_label),
-                    )
-                    .child(
-                        div()
-                            .id("lang-switch")
-                            .h(px(theme.layout.control))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .rounded(px(theme.radii.sm))
-                            .text_size(px(theme.sizes.sm))
-                            .text_color(theme.tokens.ink2)
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.set_language(this.lang.toggled(), cx);
-                                }),
-                            )
-                            .child(t(lang, "status.language")),
-                    )
-                    .child(min_b)
-                    .child(zoom_b)
-                    .child(close_b),
-            )
+                    .child(switcher)
+                    .child(lang_btn)
+                    .child(self.window_button("win-min", "−", WinAction::Minimize, cx))
+                    .child(self.window_button("win-zoom", "□", WinAction::Zoom, cx))
+                    .child(self.window_button("win-close", "✕", WinAction::Close, cx))
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        *theme_btn_bounds.borrow_mut() = bounds.first().copied();
+                    })
+            })
     }
-
-    fn render_menu_dropdown(&self, idx: usize, cx: &Context<Self>) -> Option<Div> {
+    fn render_menu_dropdown(&self, idx: usize, cx: &mut Context<Self>) -> Option<Div> {
         let menu = MENUS.get(idx)?;
-        let theme = Theme::of(cx);
+        let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let left_px =
-            theme.layout.left_panel * 0.35 + idx as f32 * (theme.layout.menu_width * 0.45);
-        let mut col = div()
+        let tk = &theme.tokens;
+        let left_px = self
+            .menu_bounds
+            .borrow()
+            .get(idx)
+            .map(|b| b.origin.x.as_f32())
+            .unwrap_or(122.0 + idx as f32 * 52.0);
+        let mut col = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(2.))
             .w(px(theme.layout.menu_width))
-            .p(px(theme.radii.sm))
-            .rounded(px(theme.radii.md))
-            .border_1()
-            .border_color(theme.tokens.line_control)
-            .bg(theme.tokens.overlay);
+            .p(px(theme.radii.xs + 2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (row_i, entry) in menu.entries.iter().enumerate() {
             match entry {
                 MenuEntry::Item(id) => {
                     let label = id.label(lang);
                     let hint = id.shortcut_label();
-                    col = col.child(
-                        div()
-                            .id(("menu-item", row_i))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .h(px(theme.layout.row))
-                            .px(px(theme.sizes.sm))
-                            .rounded(px(theme.radii.sm))
-                            .text_size(px(theme.sizes.sm))
-                            .text_color(theme.tokens.ink)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.tokens.hover))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this: &mut Self, _, window, cx| {
-                                    this.execute_command(*id, window, cx);
-                                }),
-                            )
-                            .child(label)
-                            .child(
-                                div()
-                                    .text_size(px(theme.sizes.xs))
-                                    .text_color(theme.tokens.ink3)
-                                    .child(hint),
-                            ),
-                    );
+                    let key = hover_key(&format!("menu-{idx}-{row_i}"));
+                    let hovered = self.hovered == Some(key);
+                    let base_bg = skin::alpha(tk.raised, 0.0);
+                    let base_border = skin::alpha(tk.line, 0.0);
+                    let el = div()
+                        .id(("menu-item", row_i))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(theme.layout.row + 2.0))
+                        .px(px(theme.sizes.sm))
+                        .rounded(px(theme.radii.md))
+                        .border_1()
+                        .bg(base_bg)
+                        .border_color(base_border)
+                        .text_size(px(theme.sizes.sm))
+                        .text_color(tk.ink)
+                        .cursor_pointer()
+                        .on_hover(self.hover_listener(cx, key))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this: &mut Self, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_menu = None;
+                                this.execute_command(*id, window, cx);
+                            }),
+                        )
+                        .child(label)
+                        .child(
+                            div()
+                                .text_size(px(theme.sizes.xs))
+                                .text_color(tk.ink3)
+                                .font_family(theme.fonts.mono.clone())
+                                .child(hint),
+                        );
+                    col = col.child(skin::spring_hover(
+                        el,
+                        key,
+                        hovered,
+                        base_bg,
+                        tk.hover,
+                        base_border,
+                        tk.line,
+                        tk.ink,
+                        tk.ink,
+                    ));
                 }
                 MenuEntry::Separator => {
-                    col = col.child(div().h(px(1.)).mx_2().bg(theme.tokens.line));
+                    col = col.child(
+                        div()
+                            .h(px(1.))
+                            .mx(px(theme.sizes.xs))
+                            .my(px(2.))
+                            .bg(tk.line),
+                    );
                 }
             }
         }
         Some(
             div()
                 .absolute()
-                .top(px(theme.layout.titlebar))
+                .top(px(theme.layout.titlebar + 2.0))
                 .left(px(left_px))
-                .child(col),
+                .child(skin::fade_slide_in(
+                    col,
+                    hover_key(&format!("menu-anim-{}-{idx}", self.menu_seq)),
+                    140,
+                    6.0,
+                )),
         )
     }
-
     fn render_theme_dropdown(&self, cx: &Context<Self>) -> Div {
-        let theme = Theme::of(cx);
+        let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let mut col = div()
+        let tk = &theme.tokens;
+        let mut col = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .gap_1()
-            .w(px(theme.layout.menu_width))
-            .p(px(theme.radii.sm))
-            .rounded(px(theme.radii.md))
-            .border_1()
-            .border_color(theme.tokens.line_control)
-            .bg(theme.tokens.overlay);
-        let items = [
-            (ThemeChoice::System, "settings.theme_system"),
-            (ThemeChoice::Inkline, "theme.inkline"),
-            (ThemeChoice::Graphite, "theme.graphite"),
-            (ThemeChoice::Blueprint, "theme.blueprint"),
-            (ThemeChoice::Phosphor, "theme.phosphor"),
-        ];
-        for (i, (choice, key)) in items.into_iter().enumerate() {
-            let selected = self.theme_choice == choice;
-            col = col.child(
-                div()
-                    .id(("theme-choice", i))
-                    .h(px(theme.layout.row))
-                    .px(px(theme.sizes.sm))
-                    .flex()
-                    .items_center()
-                    .rounded(px(theme.radii.sm))
-                    .bg(if selected {
-                        theme.tokens.accent_soft
-                    } else {
-                        theme.tokens.overlay
-                    })
-                    .text_color(if selected {
-                        theme.tokens.accent
-                    } else {
-                        theme.tokens.ink
-                    })
-                    .text_size(px(theme.sizes.sm))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.tokens.hover))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.theme_menu_open = false;
-                            this.set_theme_choice(choice, cx);
-                        }),
-                    )
-                    .child(t(lang, key)),
-            );
-        }
-        div()
-            .absolute()
-            .top(px(theme.layout.titlebar))
-            .right(px(theme.layout.control * 3.0 + theme.sizes.xl))
-            .child(col)
-    }
+            .gap(px(2.))
+            .w(px(theme.layout.menu_width + 44.0))
+            .p(px(theme.radii.xs + 2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
-    fn render_tabbar(&self, cx: &Context<Self>) -> Div {
-        let theme = Theme::of(cx);
+        let items: [(ThemeChoice, &'static str, ThemeId); 9] = [
+            (
+                ThemeChoice::System,
+                "settings.theme_system",
+                Theme::of(cx).id,
+            ),
+            (
+                ThemeChoice::ClearLight,
+                "theme.clear_light",
+                ThemeId::ClearLight,
+            ),
+            (
+                ThemeChoice::ClearDark,
+                "theme.clear_dark",
+                ThemeId::ClearDark,
+            ),
+            (
+                ThemeChoice::FrostLight,
+                "theme.frost_light",
+                ThemeId::FrostLight,
+            ),
+            (
+                ThemeChoice::FrostDark,
+                "theme.frost_dark",
+                ThemeId::FrostDark,
+            ),
+            (ThemeChoice::Inkline, "theme.inkline", ThemeId::Inkline),
+            (ThemeChoice::Graphite, "theme.graphite", ThemeId::Graphite),
+            (
+                ThemeChoice::Blueprint,
+                "theme.blueprint",
+                ThemeId::Blueprint,
+            ),
+            (ThemeChoice::Phosphor, "theme.phosphor", ThemeId::Phosphor),
+        ];
+        let mut modern = div().flex().flex_col().gap(px(2.));
+        let mut classic = div().flex().flex_col().gap(px(2.));
+        for (i, (choice, key, preview)) in items.into_iter().enumerate() {
+            let selected = self.theme_choice == choice;
+            let hkey = hover_key(&format!("theme-choice-{i}"));
+            let hovered = self.hovered == Some(hkey);
+            let spec = theme_spec(preview);
+            let pt = &spec.tokens;
+            let base_bg = if selected {
+                tk.accent_soft
+            } else {
+                skin::alpha(tk.raised, 0.0)
+            };
+            let base_fg = if selected { tk.accent } else { tk.ink };
+            let base_border = if selected {
+                skin::alpha(tk.accent, 0.35)
+            } else {
+                skin::alpha(tk.line, 0.0)
+            };
+            let el = div()
+                .id(("theme-choice", i))
+                .h(px(theme.layout.row + 4.0))
+                .px(px(theme.sizes.sm))
+                .flex()
+                .items_center()
+                .gap(px(theme.radii.sm))
+                .rounded(px(theme.radii.md))
+                .border_1()
+                .bg(base_bg)
+                .border_color(base_border)
+                .text_color(base_fg)
+                .text_size(px(theme.sizes.sm))
+                .cursor_pointer()
+                .on_hover(self.hover_listener(cx, hkey))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.theme_menu_open = false;
+                        this.set_theme_choice(choice, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(skin::swatch(pt.bg, 12.0))
+                        .child(skin::swatch(pt.accent, 12.0))
+                        .child(skin::swatch(pt.ink, 12.0)),
+                )
+                .child(div().flex_1().child(t(lang, key)))
+                .child(if selected {
+                    div().text_color(tk.accent).child("✓")
+                } else {
+                    div()
+                });
+            let el = skin::spring_hover(
+                el,
+                hkey,
+                hovered,
+                base_bg,
+                tk.hover,
+                base_border,
+                tk.line,
+                base_fg,
+                tk.ink,
+            );
+            if i < 5 {
+                modern = modern.child(el);
+            } else {
+                classic = classic.child(el);
+            }
+        }
+        col = col.child(
+            div()
+                .px(px(theme.sizes.sm))
+                .pt(px(theme.radii.xs))
+                .pb(px(2.))
+                .text_size(px(theme.sizes.xs))
+                .text_color(tk.ink3)
+                .child(t(lang, "theme.group_modern")),
+        );
+        col = col.child(modern);
+        col = col.child(
+            div()
+                .h(px(1.))
+                .mx(px(theme.sizes.xs))
+                .my(px(2.))
+                .bg(tk.line),
+        );
+        col = col.child(
+            div()
+                .px(px(theme.sizes.sm))
+                .pt(px(theme.radii.xs))
+                .pb(px(2.))
+                .text_size(px(theme.sizes.xs))
+                .text_color(tk.ink3)
+                .child(t(lang, "theme.group_classic")),
+        );
+        col = col.child(classic);
+
+        let anchor = self.theme_btn_bounds.borrow().map(|b| b.origin.x.as_f32());
+        let mut wrap = div().absolute().top(px(theme.layout.titlebar + 2.0));
+        wrap = match anchor {
+            Some(x) => wrap.left(px(x)),
+            None => wrap.right(px(theme.layout.control * 3.0
+                + theme.sizes.xl
+                + theme.sizes.sm)),
+        };
+        wrap.child(skin::fade_slide_in(
+            col,
+            hover_key(&format!("theme-anim-{}", self.menu_seq)),
+            140,
+            6.0,
+        ))
+    }
+    fn render_tabbar(&self, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::of(cx).clone();
         let lang = self.lang;
+        let tk = &theme.tokens;
+        let key = hover_key("tab-close");
+        let hovered = self.hovered == Some(key);
+        let close = div()
+            .id("tab-close")
+            .w(px(theme.sizes.lg))
+            .h(px(theme.sizes.lg))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme.radii.sm))
+            .text_color(tk.ink3)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.execute_command(CommandId::Close, window, cx);
+                }),
+            )
+            .child("✕");
+        let close = skin::spring_hover(
+            close,
+            key,
+            hovered,
+            skin::alpha(tk.raised, 0.0),
+            tk.hover,
+            skin::alpha(tk.line, 0.0),
+            tk.line,
+            tk.ink3,
+            tk.ink,
+        );
+
         div()
             .flex()
             .items_center()
             .w_full()
             .h(px(theme.layout.tabbar))
             .px(px(theme.sizes.sm))
-            .bg(theme.tokens.surface)
-            .border_b_1()
-            .border_color(theme.tokens.line)
+            .gap(px(theme.radii.xs))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .h_full()
+                    .gap(px(theme.radii.sm))
+                    .h(px(theme.layout.tabbar - 6.0))
                     .px(px(theme.sizes.sm))
-                    .border_b_2()
-                    .border_color(theme.tokens.accent)
+                    .rounded(px(theme.radii.md))
+                    .bg(skin::alpha(tk.glass, 0.9))
+                    .border_1()
+                    .border_color(tk.glass_border)
+                    .shadow(skin::shadow_sm(&theme))
                     .text_size(px(theme.sizes.sm))
-                    .text_color(theme.tokens.ink)
+                    .text_color(tk.ink)
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(tk.accent))
                     .child(doc_title(&self.doc, lang))
-                    .child(
-                        div()
-                            .id("tab-close")
-                            .px_1()
-                            .text_color(theme.tokens.ink3)
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.execute_command(CommandId::Close, window, cx);
-                                }),
-                            )
-                            .child("x"),
-                    ),
+                    .child(close),
             )
     }
-
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-
-        let cmd_btn = |id: &'static str, label: String, cid: CommandId, accent: bool| {
-            button_base(id, &theme, accent)
-                .child(label)
-                .on_click(
-                    cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
-                        this.execute_command(cid, window, cx);
-                    }),
-                )
-        };
-
-        let view_seg = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .p(px(theme.radii.xs))
-            .rounded(px(theme.radii.md))
-            .bg(theme.tokens.raised);
-        let mut view_seg = view_seg;
-        for mode in [ViewMode::Schematic, ViewMode::Waveform, ViewMode::Tests] {
-            let active = self.view_mode == mode;
-            let vid = match mode {
-                ViewMode::Schematic => "view-schematic",
-                ViewMode::Waveform => "view-waveform",
-                ViewMode::Tests => "view-tests",
-            };
-            view_seg = view_seg.child(
-                button_base(vid, &theme, active)
-                    .border_0()
-                    .child(t(lang, mode.label_key()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.view_mode = mode;
-                        cx.notify();
-                    })),
-            );
-        }
-
-        let sep = |theme: &Theme| {
-            div()
-                .w(px(1.))
-                .h(px(theme.layout.control))
-                .bg(theme.tokens.line)
-                .mx_1()
-        };
+        let tk = &theme.tokens;
 
         let sim_running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
         let zoom_pct = format!("{}%", (self.canvas.read(cx).zoom() * 100.0).round() as i32);
+        let tool_kind = |on: bool| {
+            if on {
+                BtnKind::ToolActive
+            } else {
+                BtnKind::Tool
+            }
+        };
+        let sep = || div().w(px(1.)).h(px(theme.sizes.md)).bg(tk.line).mx(px(2.));
+
+        let left = skin::pill_group(&theme)
+            .child(self.cmd_button(
+                "tb-open",
+                t(lang, "toolbar.open"),
+                BtnKind::Ghost,
+                CommandId::Open,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-save",
+                t(lang, "toolbar.save"),
+                BtnKind::Ghost,
+                CommandId::Save,
+                cx,
+            ))
+            .child(sep())
+            .child(self.cmd_button(
+                "tb-undo",
+                t(lang, "toolbar.undo"),
+                BtnKind::Ghost,
+                CommandId::Undo,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-redo",
+                t(lang, "toolbar.redo"),
+                BtnKind::Ghost,
+                CommandId::Redo,
+                cx,
+            ))
+            .child(sep())
+            .child(self.cmd_button(
+                "tb-select",
+                t(lang, "toolbar.select"),
+                tool_kind(matches!(self.tool, CanvasTool::Select)),
+                CommandId::ToolSelect,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-wire",
+                t(lang, "toolbar.wire"),
+                tool_kind(matches!(self.tool, CanvasTool::Wire)),
+                CommandId::ToolWire,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-rotate",
+                t(lang, "canvas.rotate"),
+                BtnKind::Ghost,
+                CommandId::Rotate,
+                cx,
+            ));
+
+        let view_seg = skin::pill_group(&theme)
+            .child(self.view_button(
+                "view-schematic",
+                t(lang, "toolbar.schematic"),
+                ViewMode::Schematic,
+                cx,
+            ))
+            .child(self.view_button(
+                "view-waveform",
+                t(lang, "toolbar.waveform"),
+                ViewMode::Waveform,
+                cx,
+            ))
+            .child(self.view_button("view-tests", t(lang, "toolbar.tests"), ViewMode::Tests, cx));
+
+        let right = skin::pill_group(&theme)
+            .child(self.cmd_button(
+                "tb-run",
+                t(lang, "toolbar.run"),
+                if sim_running {
+                    BtnKind::Primary
+                } else {
+                    BtnKind::Ghost
+                },
+                CommandId::Run,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-stop",
+                t(lang, "toolbar.stop"),
+                BtnKind::Ghost,
+                CommandId::Stop,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-step",
+                t(lang, "toolbar.step"),
+                BtnKind::Ghost,
+                CommandId::Step,
+                cx,
+            ))
+            .child(self.cmd_button(
+                "tb-reset",
+                t(lang, "toolbar.reset"),
+                BtnKind::Ghost,
+                CommandId::ResetSim,
+                cx,
+            ))
+            .child(sep())
+            .child(self.cmd_button("tb-zoom-out", "−", BtnKind::Ghost, CommandId::ZoomOut, cx))
+            .child(
+                div()
+                    .min_w(px(theme.sizes.xxl))
+                    .text_center()
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tk.ink2)
+                    .child(zoom_pct),
+            )
+            .child(self.cmd_button("tb-zoom-in", "+", BtnKind::Ghost, CommandId::ZoomIn, cx))
+            .child(self.cmd_button(
+                "tb-fit",
+                t(lang, "toolbar.fit"),
+                BtnKind::Ghost,
+                CommandId::Fit,
+                cx,
+            ));
 
         div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap(px(theme.radii.sm))
             .w_full()
             .h(px(theme.layout.toolbar))
             .px(px(theme.sizes.sm))
-            .bg(theme.tokens.surface)
-            .border_b_1()
-            .border_color(theme.tokens.line)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(cmd_btn(
-                        "tb-open",
-                        t(lang, "toolbar.open").to_string(),
-                        CommandId::Open,
-                        false,
-                    ))
-                    .child(cmd_btn(
-                        "tb-save",
-                        t(lang, "toolbar.save").to_string(),
-                        CommandId::Save,
-                        false,
-                    ))
-                    .child(sep(&theme))
-                    .child(cmd_btn(
-                        "tb-undo",
-                        t(lang, "toolbar.undo").to_string(),
-                        CommandId::Undo,
-                        false,
-                    ))
-                    .child(cmd_btn(
-                        "tb-redo",
-                        t(lang, "toolbar.redo").to_string(),
-                        CommandId::Redo,
-                        false,
-                    ))
-                    .child(sep(&theme))
-                    .child(cmd_btn(
-                        "tb-select",
-                        t(lang, "toolbar.select").to_string(),
-                        CommandId::ToolSelect,
-                        matches!(self.tool, CanvasTool::Select),
-                    ))
-                    .child(cmd_btn(
-                        "tb-wire",
-                        t(lang, "toolbar.wire").to_string(),
-                        CommandId::ToolWire,
-                        matches!(self.tool, CanvasTool::Wire),
-                    ))
-                    .child(cmd_btn(
-                        "tb-rotate",
-                        t(lang, "canvas.rotate").to_string(),
-                        CommandId::Rotate,
-                        false,
-                    )),
-            )
+            .child(left)
             .child(view_seg)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(cmd_btn(
-                        "tb-run",
-                        t(lang, "toolbar.run").to_string(),
-                        CommandId::Run,
-                        sim_running,
-                    ))
-                    .child(cmd_btn(
-                        "tb-stop",
-                        t(lang, "toolbar.stop").to_string(),
-                        CommandId::Stop,
-                        false,
-                    ))
-                    .child(cmd_btn(
-                        "tb-step",
-                        t(lang, "toolbar.step").to_string(),
-                        CommandId::Step,
-                        false,
-                    ))
-                    .child(cmd_btn(
-                        "tb-reset",
-                        t(lang, "toolbar.reset").to_string(),
-                        CommandId::ResetSim,
-                        false,
-                    ))
-                    .child(sep(&theme))
-                    .child(cmd_btn(
-                        "tb-zoom-out",
-                        "-".to_string(),
-                        CommandId::ZoomOut,
-                        false,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.xs))
-                            .text_color(theme.tokens.ink2)
-                            .min_w(px(theme.sizes.xxl * 1.4))
-                            .text_center()
-                            .child(zoom_pct),
-                    )
-                    .child(cmd_btn(
-                        "tb-zoom-in",
-                        "+".to_string(),
-                        CommandId::ZoomIn,
-                        false,
-                    ))
-                    .child(cmd_btn(
-                        "tb-fit",
-                        t(lang, "toolbar.fit").to_string(),
-                        CommandId::Fit,
-                        false,
-                    )),
-            )
+            .child(right)
     }
-
     fn render_left_panel(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let mut list = div().flex().flex_col().p(px(theme.sizes.xs)).gap_1();
+        let tk = &theme.tokens;
+        let mut list = div().flex().flex_col().gap(px(2.)).p(px(theme.radii.xs));
 
         let query = self.library_query.trim();
         let builtin_hits = search_builtins(query);
@@ -1714,9 +2200,9 @@ impl Shell {
         list = list.child(
             div()
                 .text_size(px(theme.sizes.xs))
-                .text_color(theme.tokens.ink3)
-                .px_2()
-                .py_1()
+                .text_color(tk.ink3)
+                .px(px(theme.sizes.sm))
+                .py(px(theme.radii.xs))
                 .child(format!(
                     "{} ({})",
                     t(lang, "panel.library_builtin"),
@@ -1726,12 +2212,14 @@ impl Shell {
         for (_, b) in builtin_hits.into_iter().take(shown_builtins) {
             let name = b.element_name;
             let selected = matches!(&self.tool, CanvasTool::Place(p) if p == name);
+            let hkey = hover_key(&format!("lib-{name}"));
             list = list.child(library_row(
                 b.label.to_string(),
                 b.category.label(lang).to_string(),
                 &theme,
                 selected,
                 name.to_string(),
+                self.hovered == Some(hkey),
                 cx,
             ));
         }
@@ -1740,10 +2228,10 @@ impl Shell {
             list = list.child(
                 div()
                     .text_size(px(theme.sizes.xs))
-                    .text_color(theme.tokens.ink3)
-                    .px_2()
-                    .py_1()
-                    .mt_2()
+                    .text_color(tk.ink3)
+                    .px(px(theme.sizes.sm))
+                    .py(px(theme.radii.xs))
+                    .mt(px(theme.radii.xs))
                     .child(format!(
                         "{} ({})",
                         t(lang, "panel.library_circuits"),
@@ -1756,26 +2244,26 @@ impl Shell {
                 };
                 let name = c.element_name.clone();
                 let selected = matches!(&self.tool, CanvasTool::Place(p) if *p == name);
+                let hkey = hover_key(&format!("lib-{name}"));
                 list = list.child(library_row(
                     c.display_name.clone(),
                     c.element_name.clone(),
                     &theme,
                     selected,
                     name,
+                    self.hovered == Some(hkey),
                     cx,
                 ));
             }
         }
 
-        div()
+        let panel = skin::glass_panel(&theme)
             .flex()
             .flex_col()
             .h_full()
             .w(px(theme.layout.left_panel))
             .flex_shrink_0()
-            .bg(theme.tokens.bg)
-            .border_r_1()
-            .border_color(theme.tokens.line)
+            .overflow_hidden()
             .child(section_header(
                 t(lang, "panel.library").to_string(),
                 String::new(),
@@ -1783,47 +2271,89 @@ impl Shell {
             ))
             .child(
                 div()
-                    .px(px(theme.sizes.sm))
-                    .py(px(theme.sizes.xs))
-                    .border_b_1()
-                    .border_color(theme.tokens.line)
+                    .px(px(theme.radii.xs + 2.0))
+                    .pb(px(theme.radii.xs))
                     .child(self.search_input.clone()),
             )
-            .child(list)
+            .child(div().flex_1().min_h(px(0.)).overflow_hidden().child(list));
+        let target = if self.left_visible {
+            theme.layout.left_panel
+        } else {
+            0.0
+        };
+        div().child(skin::spring_width(
+            panel,
+            hover_key("left-panel-spring"),
+            target,
+            target,
+        ))
     }
-
     fn render_center(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let mut wrap = div()
+        let tk = &theme.tokens;
+        let mut wrap = skin::canvas_frame(&theme)
             .relative()
             .flex_1()
             .h_full()
             .min_w(px(0.))
             .overflow_hidden()
-            .bg(theme.tokens.bg);
+            .flex()
+            .flex_col();
 
         match self.view_mode {
             ViewMode::Schematic => {
-                wrap = wrap.child(self.canvas.clone()).child(
-                    div()
-                        .absolute()
-                        .top(px(theme.sizes.sm))
-                        .left(px(theme.sizes.sm))
-                        .px(px(theme.sizes.sm))
-                        .py(px(theme.radii.xs))
-                        .rounded(px(theme.radii.md))
-                        .bg(theme.tokens.surface)
-                        .border_1()
-                        .border_color(theme.tokens.line)
-                        .text_size(px(theme.sizes.xs))
-                        .text_color(theme.tokens.ink2)
-                        .child(format!(
-                            "{} · {}",
-                            t(lang, "canvas.sheet_label"),
-                            doc_title(&self.doc, lang)
-                        )),
-                );
+                wrap = wrap
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .child(self.canvas.clone()),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(theme.radii.md))
+                            .left(px(theme.radii.md))
+                            .px(px(theme.sizes.sm))
+                            .h(px(theme.radii.xl))
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme.radii.xl))
+                            .bg(skin::alpha(tk.glass_strong, 0.9))
+                            .border_1()
+                            .border_color(tk.glass_border)
+                            .shadow(skin::shadow_sm(&theme))
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tk.ink2)
+                            .child(format!(
+                                "{} · {}",
+                                t(lang, "canvas.sheet_label"),
+                                doc_title(&self.doc, lang)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(theme.radii.md))
+                            .right(px(theme.radii.md))
+                            .px(px(theme.sizes.sm))
+                            .h(px(theme.radii.xl))
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme.radii.xl))
+                            .bg(skin::alpha(tk.glass_strong, 0.9))
+                            .border_1()
+                            .border_color(tk.glass_border)
+                            .shadow(skin::shadow_sm(&theme))
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tk.ink2)
+                            .child(format!(
+                                "{}%",
+                                (self.canvas.read(cx).zoom() * 100.0).round() as i32
+                            )),
+                    );
             }
             ViewMode::Waveform => {
                 wrap = wrap.child(
@@ -1833,41 +2363,69 @@ impl Shell {
                         .flex_col()
                         .items_center()
                         .justify_center()
-                        .gap_2()
+                        .gap(px(theme.radii.sm))
+                        .child(
+                            div()
+                                .w(px(theme.sizes.xxl * 1.6))
+                                .h(px(theme.sizes.xxl * 1.6))
+                                .rounded(px(theme.radii.xl))
+                                .bg(tk.accent_soft)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(theme.sizes.xl))
+                                .text_color(tk.accent)
+                                .child("∿"),
+                        )
                         .child(
                             div()
                                 .text_size(px(theme.sizes.lg))
-                                .text_color(theme.tokens.ink)
+                                .text_color(tk.ink)
                                 .child(t(lang, "toolbar.waveform")),
                         )
                         .child(
                             div()
                                 .text_size(px(theme.sizes.sm))
-                                .text_color(theme.tokens.ink3)
+                                .text_color(tk.ink3)
                                 .child(t(lang, "status.no_document")),
                         ),
                 );
             }
             ViewMode::Tests => {
                 let cases = self.doc.circuit().test_cases();
-                let mut list = div().flex().flex_col().gap_1().p_2();
+                let mut list = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.radii.xs))
+                    .p(px(theme.radii.md))
+                    .overflow_hidden();
                 for tc in cases.into_iter().take(40) {
                     list = list.child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .px_3()
-                            .py_1()
-                            .rounded(px(theme.radii.sm))
-                            .bg(theme.tokens.raised)
+                            .px(px(theme.sizes.sm))
+                            .h(px(theme.layout.row + 4.0))
+                            .rounded(px(theme.radii.md))
+                            .bg(skin::alpha(tk.raised, 0.7))
+                            .border_1()
+                            .border_color(tk.line)
                             .text_size(px(theme.sizes.sm))
-                            .text_color(theme.tokens.ink)
+                            .text_color(tk.ink)
                             .child(tc.label)
                             .child(
                                 div()
+                                    .px(px(theme.radii.sm))
+                                    .py(px(2.))
+                                    .rounded(px(theme.radii.sm))
+                                    .bg(if tc.enabled {
+                                        skin::alpha(tk.ok, 0.14)
+                                    } else {
+                                        tk.hover
+                                    })
                                     .text_size(px(theme.sizes.xs))
-                                    .text_color(theme.tokens.ink3)
+                                    .text_color(if tc.enabled { tk.ok } else { tk.ink3 })
                                     .child(if tc.enabled { "enabled" } else { "disabled" }),
                             ),
                     );
@@ -1888,11 +2446,11 @@ impl Shell {
         }
         wrap
     }
-
     fn render_right_panel(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let mut body = div().flex().flex_col().gap_1().pb_2();
+        let tk = &theme.tokens;
+        let mut body = div().flex().flex_col().gap(px(2.)).pb(px(theme.radii.sm));
 
         body = body.child(section_header(
             t(lang, "panel.inspector").to_string(),
@@ -1922,32 +2480,37 @@ impl Shell {
                         &theme,
                         false,
                     ));
+                let apply_key = hover_key("apply-label");
+                let apply_hovered = self.hovered == Some(apply_key);
+                let apply = div()
+                    .id("apply-label")
+                    .on_hover(self.hover_listener(cx, apply_key))
+                    .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _window, cx| {
+                        let text = this.label_input.read(cx).content().to_string();
+                        this.apply_label_text(text, cx);
+                    }))
+                    .child(t(lang, "dialog.ok"));
                 body = body.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .p(px(theme.sizes.sm))
+                        .gap(px(theme.radii.xs))
+                        .px(px(theme.sizes.sm))
+                        .pt(px(theme.radii.xs))
                         .child(
                             div()
                                 .text_size(px(theme.sizes.xs))
-                                .text_color(theme.tokens.ink3)
+                                .text_color(tk.ink3)
                                 .child(t(lang, "panel.field_label")),
                         )
                         .child(self.label_input.clone())
-                        .child(
-                            div().flex().gap_1().child(
-                                button_base("apply-label", &theme, true)
-                                    .child(t(lang, "dialog.ok"))
-                                    .on_click(cx.listener(
-                                        |this: &mut Self, _: &ClickEvent, _window, cx| {
-                                            let text =
-                                                this.label_input.read(cx).content().to_string();
-                                            this.apply_label_text(text, cx);
-                                        },
-                                    )),
-                            ),
-                        ),
+                        .child(div().flex().justify_end().child(styled_button(
+                            apply,
+                            apply_key,
+                            &theme,
+                            BtnKind::Primary,
+                            apply_hovered,
+                        ))),
                 );
 
                 if el.element_name == "In" {
@@ -1961,15 +2524,25 @@ impl Shell {
                                 .map(|(_, _, v, _)| v)
                         })
                         .unwrap_or(0);
+                    let key = hover_key("toggle-insp-in");
+                    let hovered = self.hovered == Some(key);
+                    let kind = if cur & 1 == 1 {
+                        BtnKind::Primary
+                    } else {
+                        BtnKind::Secondary
+                    };
+                    let btn = div()
+                        .id("toggle-insp-in")
+                        .on_hover(self.hover_listener(cx, key))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_sim_input(idx, cx);
+                        }))
+                        .child(format!("{}: {}", t(lang, "panel.field_state"), cur & 1));
                     body = body.child(
-                        div().px(px(theme.sizes.sm)).py_1().child(
-                            button_base("toggle-insp-in", &theme, cur & 1 == 1)
-                                .w_full()
-                                .child(format!("{}: {}", t(lang, "panel.field_state"), cur & 1))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_sim_input(idx, cx);
-                                })),
-                        ),
+                        div()
+                            .px(px(theme.sizes.sm))
+                            .py(px(theme.radii.xs))
+                            .child(styled_button_ex(btn, key, &theme, kind, hovered, true)),
                     );
                 }
 
@@ -1978,9 +2551,9 @@ impl Shell {
                     body = body.child(
                         div()
                             .text_size(px(theme.sizes.xs))
-                            .text_color(theme.tokens.ink3)
+                            .text_color(tk.ink3)
                             .px(px(theme.sizes.sm))
-                            .pt_2()
+                            .pt(px(theme.radii.sm))
                             .child(t(lang, "panel.field_pins")),
                     );
                     for p in pins.into_iter().take(24) {
@@ -2005,9 +2578,9 @@ impl Shell {
                 body = body.child(
                     div()
                         .px(px(theme.sizes.sm))
-                        .py_2()
+                        .py(px(theme.radii.sm))
                         .text_size(px(theme.sizes.sm))
-                        .text_color(theme.tokens.ink3)
+                        .text_color(tk.ink3)
                         .child(t(lang, "panel.inspector_empty")),
                 );
             }
@@ -2028,9 +2601,9 @@ impl Shell {
             body = body.child(
                 div()
                     .text_size(px(theme.sizes.xs))
-                    .text_color(theme.tokens.ink3)
+                    .text_color(tk.ink3)
                     .px(px(theme.sizes.sm))
-                    .pt_2()
+                    .pt(px(theme.radii.sm))
                     .child(t(lang, "panel.sim_inputs")),
             );
             let inputs = self
@@ -2039,50 +2612,66 @@ impl Shell {
                 .map(|s| s.input_signals())
                 .unwrap_or_default();
             for (i, label, value, bits) in inputs.into_iter().take(12) {
+                let key = hover_key(&format!("sim-in-{i}"));
+                let hovered = self.hovered == Some(key);
+                let kind = if value != 0 {
+                    BtnKind::Primary
+                } else {
+                    BtnKind::Secondary
+                };
+                let btn = div()
+                    .id(("sim-in-btn", i))
+                    .on_hover(self.hover_listener(cx, key))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_sim_input(i, cx);
+                    }))
+                    .child(format!("{}b: {}", bits, value));
                 body = body.child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
                         .px(px(theme.sizes.sm))
-                        .py_1()
+                        .py(px(2.))
                         .child(
                             div()
                                 .text_size(px(theme.sizes.sm))
-                                .text_color(theme.tokens.ink)
+                                .text_color(tk.ink)
                                 .child(if label.is_empty() {
                                     format!("#{i}")
                                 } else {
                                     label
                                 }),
                         )
-                        .child(
-                            button_base(("sim-in-btn", i), &theme, value != 0)
-                                .h(px(theme.layout.row))
-                                .child(format!("{}b: {}", bits, value))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_sim_input(i, cx);
-                                })),
-                        ),
+                        .child(styled_button(btn, key, &theme, kind, hovered)),
                 );
             }
         }
 
-        div()
+        let panel = skin::glass_panel(&theme)
             .flex()
             .flex_col()
             .h_full()
             .w(px(theme.layout.right_panel))
             .flex_shrink_0()
-            .bg(theme.tokens.bg)
-            .border_l_1()
-            .border_color(theme.tokens.line)
-            .child(body)
+            .overflow_hidden()
+            .child(body);
+        let target = if self.right_visible {
+            theme.layout.right_panel
+        } else {
+            0.0
+        };
+        div().child(skin::spring_width(
+            panel,
+            hover_key("right-panel-spring"),
+            target,
+            target,
+        ))
     }
-
     fn render_statusbar(&self, cx: &Context<Self>) -> Div {
-        let theme = Theme::of(cx);
+        let theme = Theme::of(cx).clone();
         let lang = self.lang;
+        let tk = &theme.tokens;
         let running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
         let status_text = if self.doc.dirty {
             t(lang, "status.editing")
@@ -2097,6 +2686,29 @@ impl Shell {
             .status_note
             .clone()
             .unwrap_or_else(|| status_text.to_string());
+        let dot_color = if running {
+            tk.ok
+        } else if self.doc.dirty {
+            tk.warn
+        } else {
+            tk.ink3
+        };
+
+        let badge = |content: Div| -> Div {
+            div()
+                .h(px(theme.layout.status - 6.0))
+                .px(px(theme.sizes.sm))
+                .flex()
+                .items_center()
+                .gap(px(theme.radii.xs))
+                .rounded(px(theme.radii.xl))
+                .bg(skin::alpha(tk.glass, 0.75))
+                .border_1()
+                .border_color(tk.glass_border)
+                .text_size(px(theme.sizes.xs))
+                .text_color(tk.ink2)
+                .child(content)
+        };
 
         div()
             .flex()
@@ -2105,49 +2717,62 @@ impl Shell {
             .w_full()
             .h(px(theme.layout.status))
             .px(px(theme.sizes.sm))
-            .bg(theme.tokens.surface)
-            .border_t_1()
-            .border_color(theme.tokens.line)
             .text_size(px(theme.sizes.xs))
-            .text_color(theme.tokens.ink2)
+            .text_color(tk.ink2)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(status_msg)
-                    .child(format!(
+                    .gap(px(theme.radii.xs))
+                    .child(badge(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.radii.xs))
+                            .when(running, |d| {
+                                d.child(skin::pulse_dot("status-pulse", dot_color, 7.0))
+                            })
+                            .when(!running, |d| {
+                                d.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(dot_color))
+                            })
+                            .child(status_msg),
+                    ))
+                    .child(badge(div().child(format!(
                         "{}: {}",
                         t(lang, "status.elements"),
                         self.doc.circuit().elements.len()
-                    ))
-                    .child(format!(
+                    ))))
+                    .child(badge(div().child(format!(
                         "{}: {}",
                         t(lang, "status.wires"),
                         self.doc.circuit().wires.len()
-                    )),
+                    )))),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(format!(
+                    .gap(px(theme.radii.xs))
+                    .child(badge(div().child(format!(
                         "{}: {}",
                         t(lang, "status.theme"),
                         t(lang, theme_key_for(Theme::of(cx).id))
-                    ))
-                    .child(format!(
+                    ))))
+                    .child(badge(div().child(format!(
                         "{}: {}",
                         t(lang, "status.language"),
                         self.lang.name()
-                    )),
+                    )))),
             )
     }
 }
 
 fn theme_key_for(id: ThemeId) -> &'static str {
     match id {
+        ThemeId::ClearLight => "theme.clear_light",
+        ThemeId::ClearDark => "theme.clear_dark",
+        ThemeId::FrostLight => "theme.frost_light",
+        ThemeId::FrostDark => "theme.frost_dark",
         ThemeId::Inkline => "theme.inkline",
         ThemeId::Graphite => "theme.graphite",
         ThemeId::Blueprint => "theme.blueprint",
@@ -2161,24 +2786,49 @@ fn library_row(
     theme: &Theme,
     selected: bool,
     element_name: String,
+    hovered: bool,
     cx: &mut Context<Shell>,
-) -> Stateful<Div> {
+) -> gpui::SpringAnimationElement<Stateful<Div>> {
     let title: SharedString = title.into();
     let detail: SharedString = detail.into();
-    div()
+    let tk = &theme.tokens;
+    let key = hover_key(&format!("lib-{element_name}"));
+    let base_bg = if selected {
+        tk.accent_soft
+    } else {
+        skin::alpha(tk.raised, 0.0)
+    };
+    let base_fg = if selected { tk.accent } else { tk.ink };
+    let base_border = if selected {
+        skin::alpha(tk.accent, 0.35)
+    } else {
+        skin::alpha(tk.line, 0.0)
+    };
+    let el = div()
         .id(SharedString::from(format!("lib-{element_name}")))
         .flex()
         .flex_col()
-        .px_2()
-        .py_1()
-        .rounded(px(theme.radii.sm))
-        .bg(if selected {
-            theme.tokens.accent_soft
-        } else {
-            theme.tokens.bg
-        })
+        .gap(px(1.))
+        .px(px(theme.sizes.sm))
+        .py(px(theme.radii.xs + 2.0))
+        .rounded(px(theme.radii.md))
+        .border_1()
+        .bg(base_bg)
+        .border_color(base_border)
         .cursor_pointer()
-        .hover(|s| s.bg(theme.tokens.hover))
+        .on_hover(cx.listener(move |this: &mut Shell, hovered: &bool, _, cx| {
+            let next = if *hovered {
+                Some(key)
+            } else if this.hovered == Some(key) {
+                None
+            } else {
+                this.hovered
+            };
+            if next != this.hovered {
+                this.hovered = next;
+                cx.notify();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this: &mut Shell, _, _, cx| {
@@ -2188,21 +2838,27 @@ fn library_row(
         .child(
             div()
                 .text_size(px(theme.sizes.sm))
-                .text_color(if selected {
-                    theme.tokens.accent
-                } else {
-                    theme.tokens.ink
-                })
+                .text_color(base_fg)
                 .child(title),
         )
         .child(
             div()
                 .text_size(px(theme.sizes.xs))
-                .text_color(theme.tokens.ink3)
+                .text_color(tk.ink3)
                 .child(detail),
-        )
+        );
+    skin::spring_hover(
+        el,
+        key,
+        hovered,
+        base_bg,
+        tk.hover,
+        base_border,
+        tk.line,
+        base_fg,
+        if selected { tk.accent } else { tk.ink },
+    )
 }
-
 impl Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -2256,6 +2912,17 @@ impl Render for Shell {
 
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
+        let tk = &theme.tokens;
+
+        let want_backdrop = if theme.meta.backdrop == WindowBackdrop::Blurred {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        if self.applied_backdrop != Some(want_backdrop) {
+            window.set_background_appearance(want_backdrop);
+            self.applied_backdrop = Some(want_backdrop);
+        }
 
         let mut root = div()
             .id("shell-root")
@@ -2264,33 +2931,35 @@ impl Render for Shell {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(theme.tokens.bg)
-            .text_color(theme.tokens.ink)
+            .text_color(tk.ink)
             .font_family(theme.fonts.ui.clone())
             .track_focus(&self.focus_handle(cx))
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.render_titlebar(window, cx))
-            .child(self.render_tabbar(cx))
-            .child(self.render_toolbar(cx))
+            .child(skin::ambient_backdrop(&theme))
             .child(
                 div()
+                    .relative()
                     .flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h(px(0.))
-                    .children(if self.left_visible {
-                        Some(self.render_left_panel(cx))
-                    } else {
-                        None
-                    })
-                    .child(self.render_center(cx))
-                    .children(if self.right_visible {
-                        Some(self.render_right_panel(cx))
-                    } else {
-                        None
-                    }),
-            )
-            .child(self.render_statusbar(cx));
+                    .flex_col()
+                    .size_full()
+                    .child(self.render_titlebar(window, cx))
+                    .child(self.render_tabbar(cx))
+                    .child(self.render_toolbar(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .w_full()
+                            .min_h(px(0.))
+                            .gap(px(theme.radii.sm))
+                            .px(px(theme.radii.sm))
+                            .pb(px(theme.radii.sm))
+                            .child(self.render_left_panel(cx))
+                            .child(self.render_center(cx))
+                            .child(self.render_right_panel(cx)),
+                    )
+                    .child(self.render_statusbar(cx)),
+            );
 
         if let Some(idx) = self.open_menu
             && let Some(menu) = self.render_menu_dropdown(idx, cx)
@@ -2303,38 +2972,74 @@ impl Render for Shell {
 
         // Overlays (painted last, above everything else).
         let mut overlays: Vec<gpui::AnyElement> = Vec::new();
+        let seq = self.overlay_seq;
         if let Some(d) = &self.palette_dialog {
-            let panel = overlay_scrim(&theme, false).pt(px(theme.layout.titlebar
-                + theme.layout.tabbar
-                + theme.layout.toolbar));
-            overlays.push(panel.child(d.clone()).into_any_element());
+            let anim = skin::fade_slide_in(
+                div().child(d.clone()),
+                hover_key(&format!("palette-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, false).pt(px(92.0)).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
         }
         if let Some(d) = &self.settings_dialog {
+            let anim = skin::fade_slide_in(
+                div().child(d.clone()),
+                hover_key(&format!("settings-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
             overlays.push(
-                overlay_scrim(&theme, true)
-                    .child(d.clone())
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
                     .into_any_element(),
             );
         }
         if let Some(d) = &self.shortcuts_dialog {
+            let anim = skin::fade_slide_in(
+                div().child(d.clone()),
+                hover_key(&format!("shortcuts-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
             overlays.push(
-                overlay_scrim(&theme, true)
-                    .child(d.clone())
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
                     .into_any_element(),
             );
         }
         if let Some(d) = &self.about_dialog {
+            let anim = skin::fade_slide_in(
+                div().child(d.clone()),
+                hover_key(&format!("about-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
             overlays.push(
-                overlay_scrim(&theme, true)
-                    .child(d.clone())
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
                     .into_any_element(),
             );
         }
         if let Some(toast) = self.toasts.current().cloned() {
+            let toast_base = theme.layout.status + theme.sizes.lg;
+            let toast_id = hover_key(&format!("toast-{}", toast.message));
+            let toast_inner = div()
+                .with_animation(
+                    toast_id,
+                    gpui::Animation::new(Duration::from_millis(220))
+                        .with_easing(gpui::ease_out_quint()),
+                    move |el, t| el.opacity(t).mt(px(10.0 * (1.0 - t))),
+                )
+                .child(toast_box(&theme, &toast, lang));
             let toast_view = div()
                 .absolute()
                 .right(px(theme.sizes.lg))
-                .bottom(px(theme.layout.status + theme.sizes.lg))
+                .bottom(px(toast_base))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -2352,7 +3057,7 @@ impl Render for Shell {
                         cx.notify();
                     }),
                 )
-                .child(toast_box(&theme, &toast, lang));
+                .child(toast_inner);
             overlays.push(toast_view.into_any_element());
         }
         for o in overlays {

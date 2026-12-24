@@ -66,6 +66,10 @@ pub enum CommandId {
     SwitchLanguage,
     // Theme choices
     ThemeSystem,
+    ThemeClearLight,
+    ThemeClearDark,
+    ThemeFrostLight,
+    ThemeFrostDark,
     ThemeInkline,
     ThemeGraphite,
     ThemeBlueprint,
@@ -122,6 +126,10 @@ impl CommandId {
         CommandId::Shortcuts,
         CommandId::About,
         CommandId::ThemeSystem,
+        CommandId::ThemeClearLight,
+        CommandId::ThemeClearDark,
+        CommandId::ThemeFrostLight,
+        CommandId::ThemeFrostDark,
         CommandId::ThemeInkline,
         CommandId::ThemeGraphite,
         CommandId::ThemeBlueprint,
@@ -143,9 +151,8 @@ impl CommandId {
             }
             Run | Stop | Step | ResetSim | ClockStep => CommandGroup::Simulation,
             CommandPalette | Settings | Shortcuts | About | SwitchLanguage => CommandGroup::View,
-            ThemeSystem | ThemeInkline | ThemeGraphite | ThemeBlueprint | ThemePhosphor => {
-                CommandGroup::Theme
-            }
+            ThemeSystem | ThemeClearLight | ThemeClearDark | ThemeFrostLight | ThemeFrostDark
+            | ThemeInkline | ThemeGraphite | ThemeBlueprint | ThemePhosphor => CommandGroup::Theme,
         }
     }
 
@@ -201,6 +208,10 @@ impl CommandId {
             About => "cmd.about",
             SwitchLanguage => "cmd.language",
             ThemeSystem => "settings.theme_system",
+            ThemeClearLight => "theme.clear_light",
+            ThemeClearDark => "theme.clear_dark",
+            ThemeFrostLight => "theme.frost_light",
+            ThemeFrostDark => "theme.frost_dark",
             ThemeInkline => "theme.inkline",
             ThemeGraphite => "theme.graphite",
             ThemeBlueprint => "theme.blueprint",
@@ -265,6 +276,10 @@ impl CommandId {
             About => "about version license",
             SwitchLanguage => "language english chinese",
             ThemeSystem => "theme system auto",
+            ThemeClearLight => "theme clear light blue glass",
+            ThemeClearDark => "theme clear dark blue glass",
+            ThemeFrostLight => "theme frost light acrylic glass",
+            ThemeFrostDark => "theme frost dark acrylic glass",
             ThemeInkline => "theme inkline paper light",
             ThemeGraphite => "theme graphite dark",
             ThemeBlueprint => "theme blueprint blue light",
@@ -405,6 +420,7 @@ pub const MENUS: &[MenuDef] = &[
             I(C::ProgramElement),
             S,
             I(C::SwitchLanguage),
+            I(C::Settings),
         ],
     },
     MenuDef {
@@ -600,9 +616,13 @@ pub fn palette_commands(lang: Language, query: &str) -> Vec<PaletteItem> {
 }
 
 /// Theme commands in the order shown in the theme switcher.
-pub fn theme_commands() -> [(CommandId, Option<ThemeId>); 5] {
-    [
+pub fn theme_commands() -> Vec<(CommandId, Option<ThemeId>)> {
+    vec![
         (C::ThemeSystem, None),
+        (C::ThemeClearLight, Some(ThemeId::ClearLight)),
+        (C::ThemeClearDark, Some(ThemeId::ClearDark)),
+        (C::ThemeFrostLight, Some(ThemeId::FrostLight)),
+        (C::ThemeFrostDark, Some(ThemeId::FrostDark)),
         (C::ThemeInkline, Some(ThemeId::Inkline)),
         (C::ThemeGraphite, Some(ThemeId::Graphite)),
         (C::ThemeBlueprint, Some(ThemeId::Blueprint)),
@@ -702,9 +722,9 @@ mod tests {
     }
 
     #[test]
-    fn theme_switcher_lists_system_and_all_four_themes() {
+    fn theme_switcher_lists_system_and_all_themes() {
         let list = theme_commands();
-        assert_eq!(list.len(), 5);
+        assert_eq!(list.len(), 1 + ThemeId::ALL.len());
         assert_eq!(list[0].1, None);
         let ids: Vec<ThemeId> = list.iter().filter_map(|(_, t)| *t).collect();
         assert_eq!(ids, ThemeId::ALL.to_vec());

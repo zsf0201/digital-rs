@@ -1,10 +1,22 @@
-//! Chinese-first internationalization. Chinese is the source language and
-//! English is maintained in parallel; `scripts/check_i18n.py` verifies key
-//! parity and catches empty strings. View code must not hard-code UI text.
+//! Chinese-first internationalization.
+//!
+//! Two layers live here:
+//!
+//! * `STRINGS` — the new-UI keys (Chinese source + English, `Language::Zh/En`)
+//!   used by the GPUI shell. `t(lang, key)` keeps its original signature.
+//! * The migrated 7-language table (`en/de/es/fr/it/pt/zh`, 1634 keys from the
+//!   original `lang_*.xml`, with the 19 missing zh keys completed per D-01),
+//!   embedded as a compact binary blob (`i18n_data/lang.bin`) and exposed via
+//!   `LangCode`, `t_lang(code, key)` and `t_lang_fmt(code, key, args)`.
+//!
+//! `scripts/check_i18n.py` and `scripts/check_lang.py` verify key parity,
+//! placeholders and call sites. View code must not hard-code UI text.
+
+use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     #[default]
@@ -42,6 +54,160 @@ impl Language {
             Language::Zh => Language::En,
             Language::En => Language::Zh,
         }
+    }
+
+    /// Bridges the legacy two-language UI enum to the 7-language table.
+    pub fn lang_code(self) -> LangCode {
+        match self {
+            Language::Zh => LangCode::Zh,
+            Language::En => LangCode::En,
+        }
+    }
+}
+
+/// The seven languages shipped with Digital (`lang_*.xml`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LangCode {
+    En,
+    De,
+    Es,
+    Fr,
+    It,
+    Pt,
+    #[default]
+    Zh,
+}
+
+impl LangCode {
+    /// UI order: Chinese first, then English, then the other five.
+    pub const ALL: [LangCode; 7] = [
+        LangCode::Zh,
+        LangCode::En,
+        LangCode::De,
+        LangCode::Es,
+        LangCode::Fr,
+        LangCode::It,
+        LangCode::Pt,
+    ];
+
+    /// Order of the language tables inside `i18n_data/lang.bin` (en baseline
+    /// first so fallback is table 0).
+    const TABLE_ORDER: [LangCode; 7] = [
+        LangCode::En,
+        LangCode::De,
+        LangCode::Es,
+        LangCode::Fr,
+        LangCode::It,
+        LangCode::Pt,
+        LangCode::Zh,
+    ];
+
+    pub fn as_id(self) -> &'static str {
+        match self {
+            LangCode::En => "en",
+            LangCode::De => "de",
+            LangCode::Es => "es",
+            LangCode::Fr => "fr",
+            LangCode::It => "it",
+            LangCode::Pt => "pt",
+            LangCode::Zh => "zh",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "en" => Some(LangCode::En),
+            "de" => Some(LangCode::De),
+            "es" => Some(LangCode::Es),
+            "fr" => Some(LangCode::Fr),
+            "it" => Some(LangCode::It),
+            "pt" => Some(LangCode::Pt),
+            "zh" => Some(LangCode::Zh),
+            _ => None,
+        }
+    }
+
+    /// Resolves a locale tag such as `zh_CN.UTF-8`, `de-DE` or `pt_BR`.
+    pub fn from_locale(locale: &str) -> Option<Self> {
+        let base = locale
+            .split(['.', '@'])
+            .next()
+            .unwrap_or(locale)
+            .split(['-', '_'])
+            .next()
+            .unwrap_or(locale);
+        LangCode::from_id(base)
+    }
+
+    /// `DIGITAL_LANG` > `LC_ALL` > `LC_MESSAGES` > `LANG` > Chinese-first
+    /// default. CLI `--lang` is handled by the CLI layer before this.
+    pub fn from_env() -> Self {
+        for var in ["DIGITAL_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(value) = std::env::var(var)
+                && let Some(code) = LangCode::from_locale(&value)
+            {
+                return code;
+            }
+        }
+        LangCode::default()
+    }
+
+    /// Native display name.
+    pub fn name(self) -> &'static str {
+        match self {
+            LangCode::En => "English",
+            LangCode::De => "Deutsch",
+            LangCode::Es => "Español",
+            LangCode::Fr => "Français",
+            LangCode::It => "Italiano",
+            LangCode::Pt => "Português",
+            LangCode::Zh => "简体中文",
+        }
+    }
+
+    /// English display name (for language pickers in non-native locales).
+    pub fn english_name(self) -> &'static str {
+        match self {
+            LangCode::En => "English",
+            LangCode::De => "German",
+            LangCode::Es => "Spanish",
+            LangCode::Fr => "French",
+            LangCode::It => "Italian",
+            LangCode::Pt => "Portuguese",
+            LangCode::Zh => "Chinese (Simplified)",
+        }
+    }
+
+    pub fn fallback(self) -> LangCode {
+        LangCode::En
+    }
+
+    fn table_index(self) -> usize {
+        Self::TABLE_ORDER
+            .iter()
+            .position(|&c| c == self)
+            .unwrap_or(0)
+    }
+
+    /// Legacy two-language view (`Some` only for zh/en).
+    pub fn to_language(self) -> Option<Language> {
+        match self {
+            LangCode::Zh => Some(Language::Zh),
+            LangCode::En => Some(Language::En),
+            _ => None,
+        }
+    }
+
+    /// Looks up `key` in this language (falling back to English, then to the
+    /// new-UI `STRINGS` table, then to the key itself).
+    pub fn t(self, key: &str) -> &str {
+        t_lang(self, key)
+    }
+
+    /// Like [`LangCode::t`] but substitutes `{0}`, `{1}`, … placeholders.
+    pub fn t_fmt(self, key: &str, args: &[&str]) -> String {
+        t_lang_fmt(self, key, args)
     }
 }
 
@@ -200,8 +366,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "settings.theme_hint",
-        "四套主题等权，切换不重排画布",
-        "Four equal themes; switching never reflows the canvas",
+        "八套主题等权，切换不重排画布",
+        "Eight equal themes; switching never reflows the canvas",
     ),
     (
         "settings.about_body",
@@ -229,6 +395,12 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
         "Arrows to select · Enter to run · Esc to close",
     ),
     // Theme names
+    ("theme.clear_light", "清透·晨", "Clear Dawn"),
+    ("theme.clear_dark", "清透·夜", "Clear Night"),
+    ("theme.frost_light", "毛玻璃·昼", "Frost Light"),
+    ("theme.frost_dark", "毛玻璃·夜", "Frost Dark"),
+    ("theme.group_modern", "现代", "Modern"),
+    ("theme.group_classic", "经典", "Classic"),
     ("theme.inkline", "墨线", "Inkline"),
     ("theme.graphite", "石墨", "Graphite"),
     ("theme.blueprint", "蓝图", "Blueprint"),
@@ -383,26 +555,231 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("library.cat.misc", "其他", "Misc"),
 ];
 
-/// Looks up a UI string. Unknown keys fall back to the key itself so missing
+/// Looks up a new-UI string. Unknown keys fall back to the migrated
+/// 7-language table (zh/en) and finally to the key itself so missing
 /// translations are visible instead of silently blank.
 pub fn t(lang: Language, key: &'static str) -> &'static str {
-    STRINGS
-        .iter()
-        .find(|(k, _, _)| *k == key)
-        .map(|(_, zh, en)| match lang {
-            Language::Zh => *zh,
-            Language::En => *en,
-        })
-        .unwrap_or(key)
+    if let Some((_, zh, en)) = STRINGS.iter().find(|(k, _, _)| *k == key) {
+        return match lang {
+            Language::Zh => zh,
+            Language::En => en,
+        };
+    }
+    if let Some(s) = lang_table_lookup(lang.lang_code(), key) {
+        return s;
+    }
+    key
+}
+
+// ---------------------------------------------------------------------------
+// Migrated 7-language table (DRIL v1 binary, see scripts/gen_i18n_data.py)
+// ---------------------------------------------------------------------------
+
+const LANG_DATA: &[u8] = include_bytes!("i18n_data/lang.bin");
+const LANG_MAGIC: &[u8; 4] = b"DRIL";
+const LANG_VERSION: u32 = 1;
+
+fn read_u32(off: usize) -> Option<u32> {
+    let bytes = LANG_DATA.get(off..off.checked_add(4)?)?;
+    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// `(key_count, keys_off, key_blob_off)` after validating the header.
+fn lang_header() -> Option<(usize, usize, usize)> {
+    if LANG_DATA.get(0..4)? != LANG_MAGIC || read_u32(4)? != LANG_VERSION {
+        return None;
+    }
+    if read_u32(8)? as usize != LangCode::TABLE_ORDER.len() {
+        return None;
+    }
+    Some((
+        read_u32(12)? as usize,
+        read_u32(16)? as usize,
+        read_u32(20)? as usize,
+    ))
+}
+
+fn lang_key_at(i: usize) -> Option<&'static str> {
+    let (key_count, keys_off, key_blob_off) = lang_header()?;
+    if i >= key_count {
+        return None;
+    }
+    let start = read_u32(keys_off + i * 4)? as usize;
+    let end = read_u32(keys_off + (i + 1) * 4)? as usize;
+    let bytes = LANG_DATA.get(key_blob_off + start..key_blob_off + end)?;
+    std::str::from_utf8(bytes).ok()
+}
+
+fn lang_key_index(key: &str) -> Option<usize> {
+    let (key_count, _, _) = lang_header()?;
+    let (mut lo, mut hi) = (0usize, key_count);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let candidate = lang_key_at(mid)?;
+        match candidate.as_bytes().cmp(key.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Some(mid),
+        }
+    }
+    None
+}
+
+fn lang_string_at(lang_idx: usize, key_idx: usize) -> Option<&'static str> {
+    let (key_count, _, _) = lang_header()?;
+    if key_idx >= key_count || lang_idx >= LangCode::TABLE_ORDER.len() {
+        return None;
+    }
+    let lang_off_off = read_u32(24)? as usize;
+    let table = read_u32(lang_off_off + lang_idx * 4)? as usize;
+    let start = read_u32(table + key_idx * 4)? as usize;
+    let end = read_u32(table + (key_idx + 1) * 4)? as usize;
+    let blob = table + 4 * (key_count + 1);
+    let bytes = LANG_DATA.get(blob + start..blob + end)?;
+    std::str::from_utf8(bytes).ok()
+}
+
+/// Raw string for `code` without English fallback (empty when the translation
+/// is missing; `None` when the key is unknown).
+pub fn lang_table_raw(code: LangCode, key: &str) -> Option<&'static str> {
+    let idx = lang_key_index(key)?;
+    lang_string_at(code.table_index(), idx)
+}
+
+/// Raw lookup in the 7-language table: `code` first, then English fallback.
+/// Returns `None` when the key is unknown or empty in both languages.
+pub fn lang_table_lookup(code: LangCode, key: &str) -> Option<&'static str> {
+    let idx = lang_key_index(key)?;
+    let lang_idx = code.table_index();
+    if let Some(s) = lang_string_at(lang_idx, idx)
+        && !s.is_empty()
+    {
+        return Some(s);
+    }
+    if lang_idx != 0
+        && let Some(s) = lang_string_at(0, idx)
+        && !s.is_empty()
+    {
+        return Some(s);
+    }
+    None
+}
+
+/// Number of keys in the migrated 7-language table (1634).
+pub fn lang_key_count() -> usize {
+    lang_header().map(|(count, _, _)| count).unwrap_or(0)
+}
+
+/// Iterates over all keys of the migrated table in sorted order.
+pub fn lang_keys() -> impl Iterator<Item = &'static str> {
+    (0..lang_key_count()).filter_map(lang_key_at)
+}
+
+/// True if `key` exists in the migrated table or in the new-UI `STRINGS`.
+pub fn has_lang_key(key: &str) -> bool {
+    lang_key_index(key).is_some() || STRINGS.iter().any(|(k, _, _)| *k == key)
+}
+
+/// Looks up `key` in the 7-language table (`code` → English → new-UI
+/// `STRINGS` → key itself). Placeholders are left untouched; use
+/// [`t_lang_fmt`] to substitute `{0}`, `{1}`, … arguments.
+pub fn t_lang(code: LangCode, key: &str) -> &str {
+    if let Some(s) = lang_table_lookup(code, key) {
+        return s;
+    }
+    if let Some((_, zh, en)) = STRINGS.iter().find(|(k, _, _)| *k == key) {
+        return match code {
+            LangCode::Zh => zh,
+            _ => en,
+        };
+    }
+    key
+}
+
+/// Looks up `key` and substitutes `{0}`, `{1}`, … placeholders using the
+/// Java `MessageFormat` subset used by the original `Lang.get(key, args…)`:
+/// `''` is a literal single quote, quoted literals are not substituted, and
+/// missing arguments keep their `{N}` placeholder.
+pub fn t_lang_fmt(code: LangCode, key: &str, args: &[&str]) -> String {
+    format_placeholders(t_lang(code, key), args)
+}
+
+/// Formats `{0}`, `{1}`, … placeholders in `template`. With no arguments the
+/// template is returned verbatim (matching `Lang.decodeString`, which only
+/// invokes `MessageFormat` when parameters are present).
+pub fn format_placeholders(template: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        return template.to_string();
+    }
+    let chars: Vec<char> = template.chars().collect();
+    let mut out = String::with_capacity(template.len());
+    let mut i = 0;
+    let mut in_quote = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            if i + 1 < chars.len() && chars[i + 1] == '\'' {
+                out.push('\'');
+                i += 2;
+            } else {
+                in_quote = !in_quote;
+                i += 1;
+            }
+        } else if !in_quote && c == '{' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&x| x == '}') {
+                let end = i + 1 + rel_end;
+                let inner: String = chars[i + 1..end].iter().collect();
+                if let Ok(idx) = inner.trim().parse::<usize>()
+                    && let Some(arg) = args.get(idx)
+                {
+                    out.push_str(arg);
+                } else {
+                    out.push('{');
+                    out.push_str(&inner);
+                    out.push('}');
+                }
+                i = end + 1;
+            } else {
+                out.push(c);
+                i += 1;
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    fn placeholders(text: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '{' {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > i + 1 && j < chars.len() && chars[j] == '}' {
+                    out.insert(chars[i + 1..j].iter().collect());
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out
+    }
 
     #[test]
     fn every_key_has_both_languages_and_no_duplicates() {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for (key, zh, en) in STRINGS {
             assert!(seen.insert(*key), "duplicate i18n key {key}");
             assert!(!zh.trim().is_empty(), "empty zh for {key}");
@@ -417,5 +794,203 @@ mod tests {
         assert_eq!(t(Language::Zh, "missing.key"), "missing.key");
         assert_eq!(Language::Zh.toggled(), Language::En);
         assert_eq!(Language::from_id("en"), Some(Language::En));
+    }
+
+    #[test]
+    fn modern_theme_keys_are_present() {
+        for (key, zh, en) in [
+            ("theme.clear_light", "清透·晨", "Clear Dawn"),
+            ("theme.clear_dark", "清透·夜", "Clear Night"),
+            ("theme.frost_light", "毛玻璃·昼", "Frost Light"),
+            ("theme.frost_dark", "毛玻璃·夜", "Frost Dark"),
+            ("theme.group_modern", "现代", "Modern"),
+            ("theme.group_classic", "经典", "Classic"),
+        ] {
+            assert_eq!(t(Language::Zh, key), zh);
+            assert_eq!(t(Language::En, key), en);
+        }
+    }
+
+    #[test]
+    fn lang_code_ids_locales_and_names() {
+        assert_eq!(LangCode::ALL.len(), 7);
+        for code in LangCode::ALL {
+            assert_eq!(LangCode::from_id(code.as_id()), Some(code));
+            assert_eq!(LangCode::from_locale(code.as_id()), Some(code));
+            assert!(!code.name().is_empty());
+            assert!(!code.english_name().is_empty());
+        }
+        assert_eq!(LangCode::from_id("ZH"), Some(LangCode::Zh));
+        assert_eq!(LangCode::from_locale("zh_CN.UTF-8"), Some(LangCode::Zh));
+        assert_eq!(LangCode::from_locale("de-DE"), Some(LangCode::De));
+        assert_eq!(LangCode::from_locale("pt_BR"), Some(LangCode::Pt));
+        assert_eq!(LangCode::from_id("xx"), None);
+        assert_eq!(LangCode::from_locale("C"), None);
+        assert_eq!(LangCode::default(), LangCode::Zh);
+        assert_eq!(Language::Zh.lang_code(), LangCode::Zh);
+        assert_eq!(LangCode::En.to_language(), Some(Language::En));
+        assert_eq!(LangCode::De.to_language(), None);
+        assert_eq!(LangCode::De.fallback(), LangCode::En);
+    }
+
+    #[test]
+    fn seven_language_lookup_and_fallback() {
+        assert_eq!(t_lang(LangCode::En, "menu_file"), "File");
+        assert_eq!(t_lang(LangCode::De, "menu_file"), "Datei");
+        assert_eq!(t_lang(LangCode::Es, "menu_file"), "Archivo");
+        assert_eq!(t_lang(LangCode::Fr, "menu_file"), "Fichier");
+        assert_eq!(t_lang(LangCode::Pt, "menu_file"), "Arquivo");
+        assert_eq!(t_lang(LangCode::Zh, "menu_file"), "文件");
+        assert_eq!(t_lang(LangCode::It, "menu_open"), "Apri");
+        // Italian lacks menu_file in master -> English fallback.
+        assert_eq!(t_lang(LangCode::It, "menu_file"), "File");
+        assert_eq!(t_lang(LangCode::En, "no.such.key"), "no.such.key");
+        // New-UI keys are reachable through t_lang as well.
+        assert_eq!(t_lang(LangCode::Zh, "menu.file"), "文件");
+        assert_eq!(t_lang(LangCode::De, "menu.file"), "File");
+        assert_eq!(t(Language::Zh, "elem_And"), "与门");
+        assert_eq!(t(Language::En, "elem_And"), "And");
+        assert!(has_lang_key("elem_And"));
+        assert!(has_lang_key("menu.file"));
+        assert!(!has_lang_key("no.such.key"));
+    }
+
+    #[test]
+    fn d01_missing_zh_keys_are_translated() {
+        let d01 = [
+            "cli_errorRunningCircuit",
+            "cli_help_run",
+            "cli_help_run_dig",
+            "cli_run_noClock",
+            "elem_RegisterFile",
+            "err_pinMap_noEqualsfound",
+            "key_atf1502Fitter",
+            "key_recoverFromOscillation",
+            "key_recoverFromOscillation_tt",
+            "key_renameLabels",
+            "key_renameLabels_tt",
+            "key_shapeType_MINIMIZED",
+            "menu_fsm_oneBitPerState",
+            "menu_fsm_oneBitPerState_tt",
+            "msg_and_N_More",
+            "msg_expressionHelp",
+            "msg_fsmHelp",
+            "msg_testExp_N0_found_N1",
+            "msg_testVectorHelp",
+        ];
+        for key in d01 {
+            let zh = t_lang(LangCode::Zh, key);
+            assert_ne!(zh, key, "missing zh translation for {key}");
+            assert!(!zh.trim().is_empty(), "empty zh for {key}");
+            if key != "msg_testExp_N0_found_N1" {
+                assert_ne!(zh, t_lang(LangCode::En, key), "untranslated zh for {key}");
+            }
+        }
+        assert_eq!(t_lang(LangCode::Zh, "elem_RegisterFile"), "寄存器堆");
+        assert_eq!(t_lang(LangCode::Zh, "cli_help_run"), "无界面运行电路。");
+        assert_eq!(
+            t_lang(LangCode::Zh, "msg_testExp_N0_found_N1"),
+            "E: {0} / F: {1}"
+        );
+        assert!(t_lang(LangCode::Zh, "msg_testVectorHelp").contains("测试向量"));
+        assert!(t_lang(LangCode::Zh, "msg_fsmHelp").contains("鼠标操作"));
+        assert!(t_lang(LangCode::Zh, "msg_expressionHelp").contains("表达式"));
+    }
+
+    #[test]
+    fn placeholder_formatting_matches_message_format() {
+        assert_eq!(
+            format_placeholders(
+                "Pin ''{0}'' in component ''{1}'' exists twice.",
+                &["A", "x"]
+            ),
+            "Pin 'A' in component 'x' exists twice."
+        );
+        assert_eq!(
+            format_placeholders("E: {0} / F: {1}", &["0", "1"]),
+            "E: 0 / F: 1"
+        );
+        assert_eq!(format_placeholders("and {0} more.", &["3"]), "and 3 more.");
+        // Missing arguments keep their placeholder (Java MessageFormat).
+        assert_eq!(format_placeholders("x {1}", &["a"]), "x {1}");
+        assert_eq!(format_placeholders("x {0} {2}", &["a", "b"]), "x a {2}");
+        // No arguments: returned verbatim, including doubled quotes.
+        assert_eq!(format_placeholders("Pin ''{0}''", &[]), "Pin ''{0}''");
+        // Non-placeholder braces (CSS in msg_testVectorHelp) are preserved.
+        assert_eq!(
+            format_placeholders("pre { background-color: #E0E0E0;}", &["x"]),
+            "pre { background-color: #E0E0E0;}"
+        );
+        // Quoted literals are not substituted.
+        assert_eq!(format_placeholders("'{0}' {0}", &["a"]), "{0} a");
+    }
+
+    #[test]
+    fn t_lang_fmt_uses_translations() {
+        assert_eq!(
+            t_lang_fmt(LangCode::Zh, "msg_and_N_More", &["3"]),
+            "以及另外 3 项。"
+        );
+        assert_eq!(
+            t_lang_fmt(LangCode::En, "err_duplicatePinLabel", &["A", "x"]),
+            "Pin 'A' in component 'x' exists twice."
+        );
+        assert_eq!(
+            t_lang_fmt(LangCode::Zh, "err_duplicatePinLabel", &["A", "x"]),
+            "管脚 'A' 在组件 'x' 中重复"
+        );
+        assert_eq!(
+            t_lang_fmt(LangCode::De, "err_duplicatePinLabel", &["A", "x"]),
+            "Pin 'A' in Element 'x' existiert mehrfach."
+        );
+        assert_eq!(
+            LangCode::Zh.t_fmt("msg_testExp_N0_found_N1", &["0", "1"]),
+            "E: 0 / F: 1"
+        );
+    }
+
+    #[test]
+    fn lang_table_integrity_and_placeholders() {
+        let keys: Vec<&str> = lang_keys().collect();
+        assert_eq!(keys.len(), 1634);
+        assert_eq!(lang_key_count(), 1634);
+        let mut sorted = keys.clone();
+        sorted.sort_by_key(|k| k.as_bytes());
+        assert_eq!(keys, sorted, "keys must be sorted for binary search");
+        assert_eq!(
+            keys.iter().collect::<BTreeSet<_>>().len(),
+            keys.len(),
+            "duplicate keys"
+        );
+        let mut missing = std::collections::BTreeMap::new();
+        for key in &keys {
+            let en = lang_table_lookup(LangCode::En, key).unwrap();
+            assert!(!en.trim().is_empty(), "empty en for {key}");
+            let zh = lang_table_lookup(LangCode::Zh, key).unwrap();
+            assert!(!zh.trim().is_empty(), "empty zh for {key}");
+            let en_ph = placeholders(en);
+            for code in LangCode::ALL {
+                let value = lang_table_raw(code, key).unwrap();
+                if value.is_empty() {
+                    *missing.entry(code.as_id()).or_insert(0usize) += 1;
+                    continue;
+                }
+                assert_eq!(
+                    placeholders(value),
+                    en_ph,
+                    "placeholder mismatch {}/{}",
+                    code.as_id(),
+                    key
+                );
+            }
+        }
+        // Master baseline: es 15, fr 18, it 99, pt 15 missing keys.
+        assert_eq!(missing.get("es"), Some(&15));
+        assert_eq!(missing.get("fr"), Some(&18));
+        assert_eq!(missing.get("it"), Some(&99));
+        assert_eq!(missing.get("pt"), Some(&15));
+        assert_eq!(missing.get("en"), None);
+        assert_eq!(missing.get("zh"), None);
+        assert_eq!(missing.get("de"), None);
     }
 }

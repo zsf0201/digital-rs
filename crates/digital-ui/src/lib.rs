@@ -3,14 +3,31 @@
 //! atomic JSON configuration.
 
 pub mod config;
+pub mod help;
 pub mod i18n;
 pub mod theme;
 pub mod tokens;
+pub mod value_format;
+pub mod views;
+pub mod widgets;
 
 pub use config::{AppConfig, ThemeChoice};
-pub use i18n::{Language, STRINGS, t};
+pub use help::{
+    HelpContext, HelpData, HelpEntry, HelpKind, HelpPin, SearchHit, component, context_help,
+    help_data, help_for_cli_exit, help_for_dialog, help_for_error, help_for_key, help_for_shortcut,
+    help_for_view, search, search_first, search_limit,
+};
+pub use i18n::{
+    LangCode, Language, STRINGS, format_placeholders, has_lang_key, lang_key_count, lang_keys,
+    lang_table_lookup, lang_table_raw, t, t_lang, t_lang_fmt,
+};
 pub use theme::Theme;
 pub use tokens::{
     CanvasPattern, DesignTokens, LayoutTokens, MotionTokens, Radii, Sizes, ThemeId, ThemeMeta,
-    ThemeTokens, design, theme_spec,
+    ThemeStyle, ThemeTokens, WindowBackdrop, design, theme_spec,
+};
+pub use value_format::{
+    DEFAULT_FORMATTER, FormatOptions, Formatter, HEX_FORMATTER, IntFormat, ValueFormatter,
+    java_double_to_long_bits, java_double_to_string, java_float_to_int_bits, java_float_to_string,
+    to_short_hex,
 };

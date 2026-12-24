@@ -93,6 +93,7 @@ pub struct SchematicCanvas {
     mouse_world: Vec2,
     drag: Option<DragState>,
     press_on_in: Option<usize>,
+    pending_fit: bool,
 }
 
 impl EventEmitter<CanvasEvent> for SchematicCanvas {}
@@ -132,6 +133,7 @@ impl SchematicCanvas {
             mouse_world: Vec2::ZERO,
             drag: None,
             press_on_in: None,
+            pending_fit: false,
         }
     }
 
@@ -200,7 +202,11 @@ impl SchematicCanvas {
     }
 
     pub fn fit(&mut self, cx: &mut Context<Self>) {
-        self.camera.fit(self.scene.bbox, 40.0);
+        if self.camera.viewport_w <= 0.0 || self.camera.viewport_h <= 0.0 {
+            self.pending_fit = true;
+        } else {
+            self.camera.fit(self.scene.bbox, 40.0);
+        }
         cx.notify();
     }
 
@@ -504,33 +510,44 @@ impl Render for SchematicCanvas {
                     width: w,
                     height: h,
                 };
-                let this = entity.read(cx);
-                let mut cam = this.camera;
-                cam.set_viewport(w, h);
-                let grid_style = if this.grid_lines {
-                    GridStyle::Lines
-                } else {
-                    GridStyle::Dots
-                };
-                let opts = DrawOptions {
-                    show_grid: this.show_grid,
-                    grid_style,
-                    selected_elements: &this.selected_elements,
-                    selected_wires: &this.selected_wires,
-                    hover: this.hover,
-                    marquee: this.marquee,
-                    wire_preview: this.wire_start.map(|s| (s, snap_point(this.mouse_world))),
-                    wire_levels: if this.wire_levels.is_empty() {
-                        None
+                let (dl, cam, font_ui, pending_fit) = {
+                    let this = entity.read(cx);
+                    let mut cam = this.camera;
+                    cam.set_viewport(w, h);
+                    let pending_fit = this.pending_fit;
+                    if pending_fit {
+                        cam.fit(this.scene.bbox, 40.0);
+                    }
+                    let grid_style = if this.grid_lines {
+                        GridStyle::Lines
                     } else {
-                        Some(this.wire_levels.as_slice())
-                    },
+                        GridStyle::Dots
+                    };
+                    let opts = DrawOptions {
+                        show_grid: this.show_grid,
+                        grid_style,
+                        selected_elements: &this.selected_elements,
+                        selected_wires: &this.selected_wires,
+                        hover: this.hover,
+                        marquee: this.marquee,
+                        wire_preview: this.wire_start.map(|s| (s, snap_point(this.mouse_world))),
+                        wire_levels: if this.wire_levels.is_empty() {
+                            None
+                        } else {
+                            Some(this.wire_levels.as_slice())
+                        },
+                    };
+                    let dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
+                    (dl, cam, this.font_ui.clone(), pending_fit)
                 };
-                let dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
-                PaintFrame {
-                    dl,
-                    font_ui: this.font_ui.clone(),
+                if pending_fit {
+                    entity.update(cx, |this, cx| {
+                        this.pending_fit = false;
+                        this.camera = cam;
+                        cx.notify();
+                    });
                 }
+                PaintFrame { dl, font_ui }
             }
         };
 

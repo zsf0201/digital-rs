@@ -1,13 +1,17 @@
 //! GPUI overlay dialogs (command palette, settings, shortcuts, about) and toast box.
+//!
+//! All surfaces use the shared [`crate::skin`] glass primitives so the modern
+//! themes (Clear / Frost) and the classic themes stay visually consistent.
 
 use digital_ui::{Language, Theme, ThemeChoice, ThemeId, ThemeTokens, t, theme_spec};
 use gpui::{
-    Context, Div, EventEmitter, Focusable, KeyDownEvent, MouseButton, Rgba, Subscription, Window,
-    div, prelude::*, px,
+    Context, Div, EventEmitter, Focusable, KeyDownEvent, MouseButton, Rgba, SharedString, Stateful,
+    Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::palette_state::{PaletteAction, PaletteGroup, PaletteRow};
 use crate::shortcuts::SHORTCUT_GROUPS;
+use crate::skin;
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::toast::{Toast, ToastAction, ToastTone};
 
@@ -28,6 +32,10 @@ fn step_selection(current: usize, len: usize, forward: bool) -> usize {
 
 fn theme_name_key(id: ThemeId) -> &'static str {
     match id {
+        ThemeId::ClearLight => "theme.clear_light",
+        ThemeId::ClearDark => "theme.clear_dark",
+        ThemeId::FrostLight => "theme.frost_light",
+        ThemeId::FrostDark => "theme.frost_dark",
         ThemeId::Inkline => "theme.inkline",
         ThemeId::Graphite => "theme.graphite",
         ThemeId::Blueprint => "theme.blueprint",
@@ -44,19 +52,116 @@ fn toast_tone_color(tokens: &ThemeTokens, tone: ToastTone) -> Rgba {
     }
 }
 
-fn close_button(lang: Language, theme: &Theme, label: &'static str, _id: &'static str) -> Div {
-    div()
-        .px_2()
-        .py(px(theme.radii.xs))
-        .rounded(px(theme.radii.sm))
+/// Shared hover-state listener for dialog-local spring animations.
+macro_rules! hover_listener_fn {
+    () => {
+        fn hover_listener(
+            &self,
+            cx: &mut Context<Self>,
+            key: u64,
+        ) -> impl Fn(&bool, &mut Window, &mut gpui::App) + 'static {
+            cx.listener(move |this: &mut Self, hovered: &bool, _window, cx| {
+                let next = if *hovered {
+                    Some(key)
+                } else if this.hovered == Some(key) {
+                    None
+                } else {
+                    this.hovered
+                };
+                if next != this.hovered {
+                    this.hovered = next;
+                    cx.notify();
+                }
+            })
+        }
+    };
+}
+
+/// Style a stateful button with the modern glass look and spring hover.
+fn style_button(
+    el: Stateful<Div>,
+    key: u64,
+    theme: &Theme,
+    primary: bool,
+    hovered: bool,
+) -> gpui::SpringAnimationElement<Stateful<Div>> {
+    let t = &theme.tokens;
+    let (bg, fg, border, hover_bg, hover_fg, hover_border) = if primary {
+        (
+            t.accent,
+            t.accent_ink,
+            t.accent,
+            skin::mix(t.accent, t.ink, 0.14),
+            t.accent_ink,
+            t.accent,
+        )
+    } else {
+        (
+            t.raised,
+            t.ink,
+            t.line_control,
+            t.hover,
+            t.ink,
+            t.line_strong,
+        )
+    };
+    let el = el
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(px(theme.layout.control))
+        .px(px(theme.sizes.md))
+        .rounded(px(theme.radii.md))
         .border_1()
-        .border_color(theme.tokens.line_control)
-        .bg(theme.tokens.raised)
-        .text_size(px(theme.sizes.xs))
-        .text_color(theme.tokens.ink2)
+        .bg(bg)
+        .border_color(border)
+        .text_color(fg)
+        .text_size(px(theme.sizes.sm))
         .cursor_pointer()
-        .hover(|style| style.bg(theme.tokens.hover).text_color(theme.tokens.ink))
-        .child(t(lang, label))
+        .active(move |s| s.opacity(0.82));
+    skin::spring_hover(
+        el,
+        key,
+        hovered,
+        bg,
+        hover_bg,
+        border,
+        hover_border,
+        fg,
+        hover_fg,
+    )
+}
+
+fn kbd_chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    let t = &theme.tokens;
+    div()
+        .px(px(theme.radii.sm))
+        .py(px(1.))
+        .rounded(px(theme.radii.sm))
+        .bg(skin::alpha(t.raised, 0.85))
+        .border_1()
+        .border_color(t.line)
+        .font_family(theme.fonts.mono.clone())
+        .text_size(px(theme.sizes.xs))
+        .text_color(t.ink2)
+        .child(text.into())
+}
+
+fn dialog_header(title: impl Into<SharedString>, theme: &Theme, close: impl IntoElement) -> Div {
+    let t = &theme.tokens;
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme.radii.sm))
+        .child(
+            div()
+                .text_size(px(theme.sizes.lg))
+                .text_color(t.ink)
+                .child(title.into()),
+        )
+        .child(close)
 }
 
 // ---------------------------------------------------------------------------
@@ -75,6 +180,7 @@ pub struct CommandPaletteDialog {
     rows: Vec<PaletteRow>,
     query: String,
     selected: usize,
+    hovered: Option<u64>,
     _subscription: Subscription,
 }
 
@@ -103,9 +209,12 @@ impl CommandPaletteDialog {
             rows: Vec::new(),
             query: String::new(),
             selected: 0,
+            hovered: None,
             _subscription: subscription,
         }
     }
+
+    hover_listener_fn!();
 
     pub fn set_rows(&mut self, rows: Vec<PaletteRow>, cx: &mut Context<Self>) {
         self.rows = rows;
@@ -162,20 +271,37 @@ impl CommandPaletteDialog {
                 cx.stop_propagation();
                 cx.emit(PaletteDialogEvent::Close);
             }
+            "enter" | "return" => {
+                if let Some(action) = self.selected_action() {
+                    cx.stop_propagation();
+                    cx.emit(PaletteDialogEvent::Execute(action));
+                }
+            }
             _ => {}
         }
     }
 
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn render_row(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
         let row = &self.rows[index];
         let selected = index == self.selected;
         let action = row.action.clone();
-        let left_border = if selected {
-            tokens.accent
+        let key = skin::hover_key(&format!("palette-row-{index}"));
+        let hovered = self.hovered == Some(key);
+        let base_bg = if selected {
+            tokens.accent_soft
         } else {
-            tokens.surface
+            skin::alpha(tokens.raised, 0.0)
+        };
+        let base_border = if selected {
+            skin::alpha(tokens.accent, 0.35)
+        } else {
+            skin::alpha(tokens.line, 0.0)
         };
         let label_color = if selected { tokens.accent } else { tokens.ink };
 
@@ -198,36 +324,26 @@ impl CommandPaletteDialog {
 
         let mut right = div().flex().items_center().gap_2().flex_shrink_0();
         if !row.shortcut.is_empty() {
-            right = right.child(
-                div()
-                    .px_1()
-                    .rounded(px(theme.radii.xs))
-                    .bg(tokens.raised)
-                    .font_family(theme.fonts.mono.clone())
-                    .text_size(px(theme.sizes.xs))
-                    .text_color(tokens.ink3)
-                    .child(row.shortcut.clone()),
-            );
+            right = right.child(kbd_chip(row.shortcut.clone(), &theme));
         }
 
-        div()
+        let el = div()
+            .id(("palette-row", index))
             .flex()
             .flex_row()
+            .flex_shrink_0()
             .items_center()
             .justify_between()
             .gap_2()
-            .px_3()
-            .py_1()
+            .px(px(theme.sizes.sm))
+            .py(px(theme.radii.xs + 2.0))
             .min_h(px(theme.layout.row))
-            .border_l_2()
-            .border_color(left_border)
-            .bg(if selected {
-                tokens.accent_soft
-            } else {
-                tokens.surface
-            })
-            .hover(|style| style.bg(tokens.hover))
+            .rounded(px(theme.radii.md))
+            .border_1()
+            .bg(base_bg)
+            .border_color(base_border)
             .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _window, cx| {
@@ -237,7 +353,18 @@ impl CommandPaletteDialog {
                 }),
             )
             .child(left)
-            .child(right)
+            .child(right);
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            tokens.hover,
+            base_border,
+            tokens.line,
+            label_color,
+            if selected { tokens.accent } else { tokens.ink },
+        )
     }
 }
 
@@ -250,14 +377,16 @@ impl Render for CommandPaletteDialog {
             .id("palette-list")
             .flex()
             .flex_col()
+            .gap(px(2.))
+            .p(px(theme.radii.xs))
             .max_h(px(theme.layout.row * 14.))
             .overflow_y_scroll();
 
         if self.rows.is_empty() {
             list = list.child(
                 div()
-                    .px_3()
-                    .py_3()
+                    .px(px(theme.sizes.md))
+                    .py(px(theme.sizes.lg))
                     .text_size(px(theme.sizes.sm))
                     .text_color(tokens.ink3)
                     .child(t(self.lang, "palette.empty")),
@@ -269,9 +398,9 @@ impl Render for CommandPaletteDialog {
                 if prev_group != Some(group) {
                     list = list.child(
                         div()
-                            .px_3()
-                            .pt_2()
-                            .pb_1()
+                            .px(px(theme.sizes.sm))
+                            .pt(px(theme.radii.sm))
+                            .pb(px(2.))
                             .text_size(px(theme.sizes.xs))
                             .text_color(tokens.ink3)
                             .child(group.label(self.lang)),
@@ -282,28 +411,51 @@ impl Render for CommandPaletteDialog {
             }
         }
 
-        div()
+        skin::glass_overlay(&theme)
             .flex()
             .flex_col()
             .w(px(theme.layout.palette_width))
-            .bg(tokens.surface)
-            .border_1()
-            .border_color(tokens.line)
-            .rounded(px(theme.radii.lg))
             .overflow_hidden()
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(div().p_3().child(self.input.clone()))
-            .child(div().border_t_1().border_color(tokens.line).child(list))
             .child(
                 div()
-                    .px_3()
-                    .py_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme.radii.sm))
+                    .px(px(theme.sizes.md))
+                    .h(px(theme.layout.toolbar))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.lg))
+                            .text_color(tokens.accent)
+                            .child("⌕"),
+                    )
+                    .child(div().flex_1().min_w(px(0.)).child(self.input.clone()))
+                    .child(kbd_chip("Esc", &theme)),
+            )
+            .child(div().h(px(1.)).bg(tokens.line))
+            .child(list)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(theme.sizes.md))
+                    .py(px(theme.radii.xs + 2.0))
                     .border_t_1()
                     .border_color(tokens.line)
-                    .bg(tokens.raised)
+                    .bg(skin::alpha(tokens.raised, 0.5))
                     .text_size(px(theme.sizes.xs))
                     .text_color(tokens.ink3)
-                    .child(t(self.lang, "palette.hint")),
+                    .child(t(self.lang, "palette.hint"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.radii.xs))
+                            .child(kbd_chip("↑↓", &theme))
+                            .child(kbd_chip("Enter", &theme)),
+                    ),
             )
     }
 }
@@ -325,6 +477,7 @@ pub struct SettingsDialog {
     lang: Language,
     show_grid: bool,
     reduce_motion: bool,
+    hovered: Option<u64>,
 }
 
 impl EventEmitter<SettingsDialogEvent> for SettingsDialog {}
@@ -345,8 +498,11 @@ impl SettingsDialog {
             lang,
             show_grid,
             reduce_motion,
+            hovered: None,
         }
     }
+
+    hover_listener_fn!();
 
     pub fn update_state(
         &mut self,
@@ -365,51 +521,98 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    fn render_theme_card(&self, id: ThemeId, cx: &mut Context<Self>) -> Div {
+    fn render_theme_card(
+        &self,
+        id: ThemeId,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
         let card_choice = ThemeChoice::from_theme(id);
         let selected = self.choice == card_choice;
         let is_active = self.active == id;
         let spec = theme_spec(id);
+        let pt = &spec.tokens;
+        let key = skin::hover_key(&format!("theme-card-{id:?}"));
+        let hovered = self.hovered == Some(key);
+        let base_bg = if selected {
+            tokens.accent_soft
+        } else {
+            skin::alpha(tokens.raised, 0.75)
+        };
+        let base_border = if selected {
+            tokens.accent
+        } else {
+            tokens.line_control
+        };
+        let base_fg = if selected { tokens.accent } else { tokens.ink };
 
-        let mut swatches = div().flex().flex_row().gap_1();
-        for color in [
-            spec.tokens.surface,
-            spec.tokens.accent,
-            spec.tokens.accent_soft,
-            spec.tokens.ink,
-        ] {
-            swatches = swatches.child(
+        let preview = div()
+            .relative()
+            .h(px(theme.sizes.xxl * 1.2))
+            .w_full()
+            .rounded(px(theme.radii.md))
+            .bg(pt.bg)
+            .border_1()
+            .border_color(skin::alpha(pt.line, 0.9))
+            .overflow_hidden()
+            .child(
                 div()
-                    .w(px(theme.sizes.md))
-                    .h(px(theme.sizes.md))
-                    .rounded(px(theme.radii.xs))
+                    .absolute()
+                    .top(px(6.))
+                    .left(px(6.))
+                    .right(px(6.))
+                    .h(px(10.))
+                    .rounded(px(3.))
+                    .bg(skin::alpha(pt.glass_strong, 0.9))
                     .border_1()
-                    .border_color(spec.tokens.line_control)
-                    .bg(color),
+                    .border_color(pt.glass_border),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(22.))
+                    .left(px(6.))
+                    .w(px(26.))
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(pt.accent),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(22.))
+                    .left(px(38.))
+                    .w(px(18.))
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(skin::alpha(pt.ink, 0.35)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(6.))
+                    .right(px(6.))
+                    .w(px(10.))
+                    .h(px(10.))
+                    .rounded_full()
+                    .bg(pt.accent),
             );
-        }
 
-        div()
+        let el = div()
+            .id(SharedString::from(format!("theme-card-{id:?}")))
             .flex()
             .flex_col()
             .flex_1()
-            .gap_2()
-            .p_2()
-            .rounded(px(theme.radii.md))
+            .min_w(px(0.))
+            .gap(px(theme.radii.xs + 2.0))
+            .p(px(theme.radii.xs + 2.0))
+            .rounded(px(theme.radii.lg))
             .border_1()
-            .border_color(if selected {
-                tokens.accent
-            } else {
-                tokens.line_control
-            })
-            .bg(if selected {
-                tokens.accent_soft
-            } else {
-                tokens.raised
-            })
+            .bg(base_bg)
+            .border_color(base_border)
             .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _window, cx| {
@@ -418,40 +621,76 @@ impl SettingsDialog {
                     cx.notify();
                 }),
             )
-            .child(swatches)
+            .child(preview)
             .child(
                 div()
-                    .text_size(px(theme.sizes.sm))
-                    .text_color(if is_active { tokens.accent } else { tokens.ink })
-                    .child(t(self.lang, theme_name_key(id))),
-            )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(base_fg)
+                            .truncate()
+                            .child(t(self.lang, theme_name_key(id))),
+                    )
+                    .when(is_active, |d| {
+                        d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(tokens.accent))
+                    }),
+            );
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            tokens.hover,
+            base_border,
+            if selected {
+                tokens.accent
+            } else {
+                tokens.line_strong
+            },
+            base_fg,
+            tokens.ink,
+        )
     }
 
-    fn render_system_row(&self, cx: &mut Context<Self>) -> Div {
+    fn render_system_row(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
         let selected = self.choice == ThemeChoice::System;
-        div()
+        let key = skin::hover_key("theme-system");
+        let hovered = self.hovered == Some(key);
+        let base_bg = if selected {
+            tokens.accent_soft
+        } else {
+            skin::alpha(tokens.raised, 0.75)
+        };
+        let base_border = if selected {
+            tokens.accent
+        } else {
+            tokens.line_control
+        };
+        let base_fg = if selected { tokens.accent } else { tokens.ink };
+        let el = div()
+            .id("theme-system")
             .flex()
             .items_center()
             .justify_between()
-            .px_3()
-            .py_2()
+            .px(px(theme.sizes.md))
+            .h(px(theme.layout.control + 8.0))
             .rounded(px(theme.radii.md))
             .border_1()
-            .border_color(if selected {
-                tokens.accent
-            } else {
-                tokens.line_control
-            })
-            .bg(if selected {
-                tokens.accent_soft
-            } else {
-                tokens.raised
-            })
-            .text_size(px(theme.sizes.md))
-            .text_color(if selected { tokens.accent } else { tokens.ink })
+            .bg(base_bg)
+            .border_color(base_border)
+            .text_size(px(theme.sizes.sm))
+            .text_color(base_fg)
             .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _window, cx| {
@@ -466,87 +705,189 @@ impl SettingsDialog {
                     .text_size(px(theme.sizes.xs))
                     .text_color(tokens.ink3)
                     .child(t(self.lang, theme_name_key(self.active))),
-            )
+            );
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            tokens.hover,
+            base_border,
+            tokens.line_strong,
+            base_fg,
+            tokens.ink,
+        )
     }
 
-    fn render_grid_row(&self, cx: &mut Context<Self>) -> Div {
+    fn render_toggle(
+        &self,
+        id: &'static str,
+        on: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
+        let key = skin::hover_key(id);
+        let hovered = self.hovered == Some(key);
+        let track_w = theme.layout.control;
+        let knob = theme.sizes.md;
+        let pad = 2.0;
+        let travel = track_w - knob - pad * 2.0;
+        let target = if on { pad + travel } else { pad };
+        let knob_el = div()
+            .absolute()
+            .top(px(pad))
+            .left(px(target))
+            .w(px(knob))
+            .h(px(knob))
+            .rounded_full()
+            .bg(tokens.surface)
+            .shadow(skin::shadow_sm(&theme));
+        let el = div()
+            .id(id)
+            .relative()
+            .w(px(track_w))
+            .h(px(knob + pad * 2.0))
+            .rounded(px(theme.radii.lg))
+            .bg(if on {
+                tokens.accent
+            } else {
+                tokens.line_control
+            })
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    on_click(this, cx);
+                    cx.notify();
+                }),
+            )
+            .child(skin::spring_left(knob_el, key, target, target));
+        skin::spring_colors(
+            el,
+            key,
+            hovered,
+            if on {
+                tokens.accent
+            } else {
+                tokens.line_control
+            },
+            if on {
+                skin::mix(tokens.accent, tokens.ink, 0.1)
+            } else {
+                tokens.line_strong
+            },
+            skin::alpha(tokens.line, 0.0),
+            skin::alpha(tokens.line, 0.0),
+            tokens.ink,
+            tokens.ink,
+        )
+    }
+
+    fn render_grid_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let toggle = self.render_toggle("toggle-grid", self.show_grid, cx, |this, cx| {
+            this.show_grid = !this.show_grid;
+            cx.emit(SettingsDialogEvent::ToggleGrid(this.show_grid));
+        });
         div()
             .flex()
             .items_center()
             .justify_between()
-            .px_3()
-            .py_2()
+            .px(px(theme.sizes.md))
+            .py(px(theme.radii.sm))
             .rounded(px(theme.radii.md))
             .border_1()
-            .border_color(tokens.line_control)
-            .bg(tokens.raised)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _window, cx| {
-                    this.show_grid = !this.show_grid;
-                    cx.emit(SettingsDialogEvent::ToggleGrid(this.show_grid));
-                    cx.notify();
-                }),
-            )
+            .border_color(tokens.line)
+            .bg(skin::alpha(tokens.raised, 0.75))
             .child(
                 div()
-                    .text_size(px(theme.sizes.md))
+                    .text_size(px(theme.sizes.sm))
                     .text_color(tokens.ink)
                     .child(t(self.lang, "settings.show_grid")),
             )
+            .child(toggle)
+    }
+
+    fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let toggle = self.render_toggle(
+            "toggle-reduce-motion",
+            self.reduce_motion,
+            cx,
+            |_this, _cx| {},
+        );
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(theme.radii.sm))
+            .px(px(theme.sizes.md))
+            .py(px(theme.radii.sm))
+            .rounded(px(theme.radii.md))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(skin::alpha(tokens.raised, 0.75))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .w(px(theme.layout.control))
-                    .h(px(theme.sizes.md))
-                    .px(px(theme.radii.xs))
-                    .rounded(px(theme.radii.lg))
-                    .bg(if self.show_grid {
-                        tokens.accent
-                    } else {
-                        tokens.line_control
-                    })
-                    .when(self.show_grid, |d| d.justify_end())
-                    .when(!self.show_grid, |d| d.justify_start())
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
                     .child(
                         div()
-                            .w(px(theme.sizes.xs))
-                            .h(px(theme.sizes.xs))
-                            .rounded(px(theme.radii.lg))
-                            .bg(tokens.surface),
+                            .text_size(px(theme.sizes.sm))
+                            .text_color(tokens.ink)
+                            .child(t(self.lang, "settings.reduce_motion")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.ink3)
+                            .child(t(self.lang, "settings.reduce_motion_hint")),
                     ),
             )
+            .child(toggle)
     }
 
-    fn render_language_row(&self, cx: &mut Context<Self>) -> Div {
+    fn render_language_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
 
-        let lang_button = |_id: &'static str, lang: Language, label_key: &'static str| {
+        let mut lang_button = |id: &'static str, lang: Language, label_key: &'static str| {
             let selected = self.lang == lang;
-            div()
+            let key = skin::hover_key(id);
+            let hovered = self.hovered == Some(key);
+            let base_bg = if selected {
+                tokens.accent_soft
+            } else {
+                skin::alpha(tokens.raised, 0.75)
+            };
+            let base_border = if selected {
+                tokens.accent
+            } else {
+                tokens.line_control
+            };
+            let base_fg = if selected { tokens.accent } else { tokens.ink };
+            let el = div()
+                .id(id)
+                .flex()
                 .flex_1()
-                .px_3()
-                .py_2()
+                .items_center()
+                .justify_center()
+                .h(px(theme.layout.control))
                 .rounded(px(theme.radii.md))
                 .border_1()
-                .border_color(if selected {
-                    tokens.accent
-                } else {
-                    tokens.line_control
-                })
-                .bg(if selected {
-                    tokens.accent_soft
-                } else {
-                    tokens.raised
-                })
+                .bg(base_bg)
+                .border_color(base_border)
                 .text_size(px(theme.sizes.sm))
-                .text_color(if selected { tokens.accent } else { tokens.ink })
+                .text_color(base_fg)
                 .cursor_pointer()
+                .on_hover(self.hover_listener(cx, key))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _window, cx| {
@@ -555,24 +896,35 @@ impl SettingsDialog {
                         cx.notify();
                     }),
                 )
-                .child(t(self.lang, label_key))
+                .child(t(self.lang, label_key));
+            skin::spring_hover(
+                el,
+                key,
+                hovered,
+                base_bg,
+                tokens.hover,
+                base_border,
+                tokens.line_strong,
+                base_fg,
+                tokens.ink,
+            )
         };
 
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(theme.radii.xs + 2.0))
             .child(
                 div()
-                    .text_size(px(theme.sizes.sm))
-                    .text_color(tokens.ink2)
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tokens.ink3)
                     .child(t(self.lang, "settings.language")),
             )
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap_2()
+                    .gap(px(theme.radii.sm))
                     .child(lang_button("lang-zh", Language::Zh, "settings.language_zh"))
                     .child(lang_button("lang-en", Language::En, "settings.language_en")),
             )
@@ -584,102 +936,92 @@ impl Render for SettingsDialog {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
 
-        let cards = div().flex().flex_row().gap_2().children(
-            ThemeId::ALL
-                .into_iter()
-                .map(|id| self.render_theme_card(id, cx)),
-        );
+        let mut modern = div().flex().flex_row().gap(px(theme.radii.sm));
+        for id in [
+            ThemeId::ClearLight,
+            ThemeId::ClearDark,
+            ThemeId::FrostLight,
+            ThemeId::FrostDark,
+        ] {
+            modern = modern.child(self.render_theme_card(id, cx));
+        }
+        let mut classic = div().flex().flex_row().gap(px(theme.radii.sm));
+        for id in [
+            ThemeId::Inkline,
+            ThemeId::Graphite,
+            ThemeId::Blueprint,
+            ThemeId::Phosphor,
+        ] {
+            classic = classic.child(self.render_theme_card(id, cx));
+        }
 
-        div()
+        let close_key = skin::hover_key("settings-close");
+        let close_hovered = self.hovered == Some(close_key);
+        let close = div()
+            .id("settings-close")
+            .on_hover(self.hover_listener(cx, close_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(SettingsDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.close"));
+
+        skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .w(px(theme.layout.left_panel + theme.layout.right_panel))
-            .p_3()
-            .gap_3()
-            .bg(tokens.surface)
-            .border_1()
-            .border_color(tokens.line)
-            .rounded(px(theme.radii.lg))
+            .w(px(theme.layout.palette_width + theme.sizes.xxl))
+            .max_h(px(theme.layout.row * 26.))
+            .overflow_hidden()
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap(px(theme.radii.md))
+                    .p(px(theme.sizes.lg))
+                    .child(dialog_header(
+                        t(self.lang, "dialog.settings_title"),
+                        &theme,
+                        style_button(close, close_key, &theme, false, close_hovered),
+                    ))
                     .child(
                         div()
-                            .text_size(px(theme.sizes.lg))
-                            .text_color(tokens.ink)
-                            .child(t(self.lang, "dialog.settings_title")),
-                    )
-                    .child(
-                        close_button(self.lang, &theme, "dialog.close", "settings-close")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _window, cx| {
-                                    cx.emit(SettingsDialogEvent::Close);
-                                }),
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme.radii.xs + 2.0))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink3)
+                                    .child(t(self.lang, "theme.group_modern")),
+                            )
+                            .child(modern)
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink3)
+                                    .pt(px(theme.radii.xs))
+                                    .child(t(self.lang, "theme.group_classic")),
+                            )
+                            .child(classic)
+                            .child(self.render_system_row(cx))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink3)
+                                    .child(t(self.lang, "settings.theme_hint")),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.sm))
-                            .text_color(tokens.ink2)
-                            .child(t(self.lang, "settings.theme")),
                     )
-                    .child(cards)
-                    .child(self.render_system_row(cx))
+                    .child(self.render_grid_row(cx))
+                    .child(self.render_reduce_motion_row(cx))
+                    .child(self.render_language_row(cx))
                     .child(
                         div()
                             .text_size(px(theme.sizes.xs))
                             .text_color(tokens.ink3)
-                            .child(t(self.lang, "settings.theme_hint")),
+                            .child(t(self.lang, "settings.about_body")),
                     ),
-            )
-            .child(self.render_grid_row(cx))
-            .child(self.render_language_row(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(theme.radii.md))
-                    .bg(tokens.raised)
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.md))
-                            .text_color(tokens.ink)
-                            .child(t(self.lang, "settings.reduce_motion")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.xs))
-                            .text_color(tokens.ink3)
-                            .child(t(self.lang, "settings.reduce_motion_hint")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.xs))
-                            .text_color(if self.reduce_motion {
-                                tokens.accent
-                            } else {
-                                tokens.ink3
-                            })
-                            .child(if self.reduce_motion { "ON" } else { "OFF" }),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.sizes.xs))
-                    .text_color(tokens.ink3)
-                    .child(t(self.lang, "settings.about_body")),
             )
     }
 }
@@ -694,14 +1036,20 @@ pub enum ShortcutsDialogEvent {
 
 pub struct ShortcutsDialog {
     lang: Language,
+    hovered: Option<u64>,
 }
 
 impl EventEmitter<ShortcutsDialogEvent> for ShortcutsDialog {}
 
 impl ShortcutsDialog {
     pub fn new(lang: Language, _cx: &mut Context<Self>) -> Self {
-        Self { lang }
+        Self {
+            lang,
+            hovered: None,
+        }
     }
+
+    hover_listener_fn!();
 
     pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
         self.lang = lang;
@@ -718,13 +1066,15 @@ impl Render for ShortcutsDialog {
             .id("shortcuts-scroll")
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(theme.radii.md))
             .max_h(px(theme.layout.row * 16.))
             .overflow_y_scroll();
 
         for group in SHORTCUT_GROUPS {
-            let mut group_div = div().flex().flex_col().gap_1().child(
+            let mut group_div = div().flex().flex_col().gap(px(2.)).child(
                 div()
+                    .px(px(theme.radii.xs))
+                    .pb(px(2.))
                     .text_size(px(theme.sizes.xs))
                     .text_color(tokens.ink3)
                     .child(group.title(self.lang)),
@@ -736,21 +1086,12 @@ impl Render for ShortcutsDialog {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .gap_3()
+                        .gap(px(theme.radii.md))
                         .min_h(px(theme.layout.row))
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(theme.radii.xs))
-                                .rounded(px(theme.radii.sm))
-                                .bg(tokens.raised)
-                                .border_1()
-                                .border_color(tokens.line)
-                                .font_family(theme.fonts.mono.clone())
-                                .text_size(px(theme.sizes.xs))
-                                .text_color(tokens.ink)
-                                .child(row.keys),
-                        )
+                        .px(px(theme.radii.xs))
+                        .rounded(px(theme.radii.sm))
+                        .hover(move |s| s.bg(skin::alpha(tokens.hover, 0.7)))
+                        .child(kbd_chip(row.keys, &theme))
                         .child(
                             div()
                                 .flex_1()
@@ -763,16 +1104,24 @@ impl Render for ShortcutsDialog {
             body = body.child(group_div);
         }
 
-        div()
+        let close_key = skin::hover_key("shortcuts-close");
+        let close_hovered = self.hovered == Some(close_key);
+        let close = div()
+            .id("shortcuts-close")
+            .on_hover(self.hover_listener(cx, close_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(ShortcutsDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.close"));
+
+        skin::glass_overlay(&theme)
             .flex()
             .flex_col()
             .w(px(theme.layout.palette_width))
-            .p_3()
-            .gap_3()
-            .bg(tokens.surface)
-            .border_1()
-            .border_color(tokens.line)
-            .rounded(px(theme.radii.lg))
+            .overflow_hidden()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -782,25 +1131,16 @@ impl Render for ShortcutsDialog {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.lg))
-                            .text_color(tokens.ink)
-                            .child(t(self.lang, "shortcuts.title")),
-                    )
-                    .child(
-                        close_button(self.lang, &theme, "dialog.close", "shortcuts-close")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _window, cx| {
-                                    cx.emit(ShortcutsDialogEvent::Close);
-                                }),
-                            ),
-                    ),
+                    .flex_col()
+                    .gap(px(theme.radii.md))
+                    .p(px(theme.sizes.lg))
+                    .child(dialog_header(
+                        t(self.lang, "shortcuts.title"),
+                        &theme,
+                        style_button(close, close_key, &theme, false, close_hovered),
+                    ))
+                    .child(body),
             )
-            .child(body)
     }
 }
 
@@ -814,14 +1154,20 @@ pub enum AboutDialogEvent {
 
 pub struct AboutDialog {
     lang: Language,
+    hovered: Option<u64>,
 }
 
 impl EventEmitter<AboutDialogEvent> for AboutDialog {}
 
 impl AboutDialog {
     pub fn new(lang: Language, _cx: &mut Context<Self>) -> Self {
-        Self { lang }
+        Self {
+            lang,
+            hovered: None,
+        }
     }
+
+    hover_listener_fn!();
 
     pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
         self.lang = lang;
@@ -834,16 +1180,37 @@ impl Render for AboutDialog {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
 
-        div()
+        let close_key = skin::hover_key("about-close");
+        let close_hovered = self.hovered == Some(close_key);
+        let close = div()
+            .id("about-close")
+            .on_hover(self.hover_listener(cx, close_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(AboutDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.close"));
+
+        let ok_key = skin::hover_key("about-ok");
+        let ok_hovered = self.hovered == Some(ok_key);
+        let ok = div()
+            .id("about-ok")
+            .on_hover(self.hover_listener(cx, ok_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(AboutDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.ok"));
+
+        skin::glass_overlay(&theme)
             .flex()
             .flex_col()
             .w(px(theme.layout.palette_width * 0.75))
-            .p_3()
-            .gap_3()
-            .bg(tokens.surface)
-            .border_1()
-            .border_color(tokens.line)
-            .rounded(px(theme.radii.lg))
+            .overflow_hidden()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -853,50 +1220,73 @@ impl Render for AboutDialog {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap(px(theme.radii.md))
+                    .p(px(theme.sizes.lg))
+                    .child(dialog_header(
+                        t(self.lang, "app.title"),
+                        &theme,
+                        style_button(close, close_key, &theme, false, close_hovered),
+                    ))
                     .child(
                         div()
-                            .text_size(px(theme.sizes.xl))
-                            .text_color(tokens.ink)
-                            .child(t(self.lang, "app.title")),
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.radii.md))
+                            .child(
+                                div()
+                                    .w(px(theme.sizes.xxl * 1.5))
+                                    .h(px(theme.sizes.xxl * 1.5))
+                                    .rounded(px(theme.radii.xl))
+                                    .bg(linear_gradient(
+                                        135.0,
+                                        linear_color_stop(tokens.accent, 0.0),
+                                        linear_color_stop(
+                                            skin::mix(tokens.accent, tokens.info, 0.55),
+                                            1.0,
+                                        ),
+                                    ))
+                                    .shadow(skin::shadow_md(&theme))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_family(theme.fonts.display.clone())
+                                    .text_size(px(theme.sizes.xl))
+                                    .text_color(tokens.accent_ink)
+                                    .child("D"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(theme.sizes.md))
+                                            .text_color(tokens.accent)
+                                            .child(t(self.lang, "app.subtitle")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(theme.sizes.xs))
+                                            .text_color(tokens.ink3)
+                                            .child(t(self.lang, "settings.about_version")),
+                                    ),
+                            ),
                     )
                     .child(
-                        close_button(self.lang, &theme, "dialog.close", "about-close")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _window, cx| {
-                                    cx.emit(AboutDialogEvent::Close);
-                                }),
-                            ),
+                        div()
+                            .text_size(px(theme.sizes.sm))
+                            .text_color(tokens.ink2)
+                            .child(t(self.lang, "settings.about_body")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(style_button(ok, ok_key, &theme, true, ok_hovered)),
                     ),
             )
-            .child(
-                div()
-                    .text_size(px(theme.sizes.md))
-                    .text_color(tokens.accent)
-                    .child(t(self.lang, "app.subtitle")),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.sizes.sm))
-                    .text_color(tokens.ink2)
-                    .child(t(self.lang, "settings.about_body")),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.sizes.xs))
-                    .text_color(tokens.ink3)
-                    .child(t(self.lang, "settings.about_version")),
-            )
-            .child(div().flex().justify_end().child(
-                close_button(self.lang, &theme, "dialog.ok", "about-ok").on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _window, cx| {
-                        cx.emit(AboutDialogEvent::Close);
-                    }),
-                ),
-            ))
     }
 }
 
@@ -904,8 +1294,9 @@ impl Render for AboutDialog {
 // Toast box
 // ---------------------------------------------------------------------------
 
-pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> gpui::Div {
+pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> impl IntoElement {
     let tokens = &theme.tokens;
+    let tone = toast_tone_color(tokens, toast.tone);
     let mut box_div = div()
         .flex()
         .flex_row()
@@ -913,12 +1304,21 @@ pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> gpui::Div {
         .justify_between()
         .gap_2()
         .w(px(theme.layout.left_panel))
-        .px_3()
-        .py_2()
-        .bg(tokens.raised)
+        .px(px(theme.sizes.md))
+        .py(px(theme.radii.sm))
+        .bg(tokens.glass_strong)
         .border_1()
-        .border_color(toast_tone_color(tokens, toast.tone))
-        .rounded(px(theme.radii.md))
+        .border_color(tokens.glass_border)
+        .rounded(px(theme.radii.lg))
+        .shadow(skin::shadow_md(theme))
+        .overflow_hidden()
+        .child(
+            div()
+                .w(px(3.))
+                .h(px(theme.sizes.lg))
+                .rounded(px(2.))
+                .bg(tone),
+        )
         .child(
             div()
                 .flex_1()
@@ -932,8 +1332,8 @@ pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> gpui::Div {
         box_div = box_div.child(
             div()
                 .flex_shrink_0()
-                .px_2()
-                .py(px(theme.radii.xs))
+                .px(px(theme.radii.sm))
+                .py(px(2.))
                 .rounded(px(theme.radii.sm))
                 .bg(tokens.accent_soft)
                 .text_size(px(theme.sizes.xs))

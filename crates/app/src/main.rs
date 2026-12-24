@@ -10,8 +10,25 @@ mod app;
 use std::path::PathBuf;
 
 use digital_rs::text_input::bind_text_input_keys;
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
+};
 use gpui_platform::application;
+
+#[cfg(windows)]
+fn system_dpi_scale() -> f32 {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetDpiForSystem() -> u32;
+    }
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+#[cfg(not(windows))]
+fn system_dpi_scale() -> f32 {
+    1.0
+}
 
 fn parse_gui_args(args: &[String]) -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut initial_path = None;
@@ -65,8 +82,33 @@ fn main() {
     application().run(|cx: &mut App| {
         bind_text_input_keys(cx);
 
-        let window_size = size(px(1440.), px(900.));
-        let bounds = Bounds::centered(None, window_size, cx);
+        let scale = system_dpi_scale();
+        let mut window_size = size(px(1440.), px(900.));
+        let mut origin = None;
+        if let Some(display) = cx.primary_display() {
+            // GPUI 0.3 reports Windows display bounds in physical pixels while
+            // window geometry is logical; convert with the system DPI scale.
+            let visible = display.visible_bounds();
+            let avail_w = visible.size.width.as_f32() / scale;
+            let avail_h = visible.size.height.as_f32() / scale;
+            let max_w = (avail_w - 32.0).max(1080.0);
+            let max_h = (avail_h - 32.0).max(680.0);
+            window_size = size(
+                px(window_size.width.as_f32().min(max_w)),
+                px(window_size.height.as_f32().min(max_h)),
+            );
+            origin = Some(point(
+                px(((avail_w - window_size.width.as_f32()) * 0.5).max(0.0)),
+                px(((avail_h - window_size.height.as_f32()) * 0.5).max(0.0)),
+            ));
+        }
+        let bounds = match origin {
+            Some(origin) => Bounds {
+                origin,
+                size: window_size,
+            },
+            None => Bounds::centered(None, window_size, cx),
+        };
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

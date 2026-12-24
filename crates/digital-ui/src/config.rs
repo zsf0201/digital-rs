@@ -14,6 +14,10 @@ use crate::tokens::ThemeId;
 pub enum ThemeChoice {
     #[default]
     System,
+    ClearLight,
+    ClearDark,
+    FrostLight,
+    FrostDark,
     Inkline,
     Graphite,
     Blueprint,
@@ -24,6 +28,10 @@ impl ThemeChoice {
     pub fn resolve(self, system_dark: bool) -> ThemeId {
         match self {
             ThemeChoice::System => ThemeId::for_system(system_dark),
+            ThemeChoice::ClearLight => ThemeId::ClearLight,
+            ThemeChoice::ClearDark => ThemeId::ClearDark,
+            ThemeChoice::FrostLight => ThemeId::FrostLight,
+            ThemeChoice::FrostDark => ThemeId::FrostDark,
             ThemeChoice::Inkline => ThemeId::Inkline,
             ThemeChoice::Graphite => ThemeId::Graphite,
             ThemeChoice::Blueprint => ThemeId::Blueprint,
@@ -33,6 +41,10 @@ impl ThemeChoice {
 
     pub fn from_theme(id: ThemeId) -> Self {
         match id {
+            ThemeId::ClearLight => ThemeChoice::ClearLight,
+            ThemeId::ClearDark => ThemeChoice::ClearDark,
+            ThemeId::FrostLight => ThemeChoice::FrostLight,
+            ThemeId::FrostDark => ThemeChoice::FrostDark,
             ThemeId::Inkline => ThemeChoice::Inkline,
             ThemeId::Graphite => ThemeChoice::Graphite,
             ThemeId::Blueprint => ThemeChoice::Blueprint,
@@ -208,9 +220,10 @@ mod tests {
 
     #[test]
     fn theme_choice_resolves_system_and_fixed() {
-        assert_eq!(ThemeChoice::System.resolve(false), ThemeId::Inkline);
-        assert_eq!(ThemeChoice::System.resolve(true), ThemeId::Graphite);
+        assert_eq!(ThemeChoice::System.resolve(false), ThemeId::ClearLight);
+        assert_eq!(ThemeChoice::System.resolve(true), ThemeId::ClearDark);
         assert_eq!(ThemeChoice::Phosphor.resolve(false), ThemeId::Phosphor);
+        assert_eq!(ThemeChoice::FrostDark.resolve(false), ThemeId::FrostDark);
         assert_eq!(
             ThemeChoice::fixed(ThemeChoice::Blueprint),
             Some(ThemeId::Blueprint)

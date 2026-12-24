@@ -21,7 +21,7 @@ fn with_alpha(c: Rgba, alpha: f32) -> u32 {
 /// Converts the (optionally cross-fading) theme tokens into a canvas palette.
 pub fn palette_from_tokens(t: &ThemeTokens) -> Palette {
     Palette {
-        canvas_bg: pack(t.bg),
+        canvas_bg: pack(t.window_tint),
         grid_minor: pack(t.canvas_grid),
         grid_major: pack(t.canvas_grid_major),
         wire_high: pack(t.wire_hi),

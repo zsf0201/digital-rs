@@ -1,6 +1,6 @@
 # Digital-RS 设计简报 · Design Brief
 
-> 版本 0.1（M0）· 适用基线 Digital master `d4f2825` · 令牌单一来源 [`tokens.json`](tokens.json) · 视觉稿 [`mockups/shots/`](mockups/shots/) · 原版缺陷研究与超越清单 [`surpass.md`](surpass.md)
+> 版本 0.2（2026-12-24，新增现代「清透 / 毛玻璃」两族主题与交互动效规范）· 适用基线 Digital master `d4f2825` · 令牌单一来源 [`tokens.json`](tokens.json) · 视觉稿 [`mockups/shots/`](mockups/shots/) · 原版缺陷研究与超越清单 [`surpass.md`](surpass.md)
 >
 > 本文档是主题、布局、组件、动效与交互的实现契约；GPUI 0.3 实现与 HTML 视觉稿共用同一套令牌，不允许在代码里另起颜色、间距或时长。
 
@@ -14,24 +14,34 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **等宽只给数据**：标识符（`U1`、`74HC161`）、数值（`31.5 ns`）、代码、终端用等宽字体；界面文字一律无衬线。数值启用等宽数字（tabular numerals），仿真读数不跳动。
 - **克制的动效**：动效只做三件事——确认操作、指明来源、保持空间连续。没有装饰性循环动画、没有发光呼吸灯、没有弹跳。
 
-明确不做（反 AI-slop 清单）：渐变文字、玻璃拟态、霓虹光晕、无意义 KPI 卡片墙、成排胶囊标签、彩色 emoji 图标、超过 2 级的投影、全屏入场动画。
+明确不做（反 AI-slop 清单）：渐变文字、无意义 KPI 卡片墙、成排胶囊标签、彩色 emoji 图标、超过 2 级的投影、全屏入场动画。
 
-## 2. 四套主题
+> **2026-12-24 方向修订**：用户明确要求重做 UI，同时提供「清透通透有质感」与「苹果毛玻璃」两套现代风格，并为按钮、菜单等补齐交互动画。因此玻璃拟态、柔和光晕与弹簧动效不再被禁止，而是**限定在现代族主题（Clear / Frost）**中作为一等视觉语言；经典族四套主题（墨线 / 石墨 / 蓝图 / 荧光）保持上面的「仪器」风格不变。两族共用同一套令牌与组件，由 `ThemeStyle`（`classic / clear / frost`）与 `WindowBackdrop`（`opaque / blurred`）驱动。
 
-| 主题 | 气质 | 明暗 | 画布底纹 | 强调色 | 典型场景 |
-| --- | --- | --- | --- | --- | --- |
-| **墨线 Inkline** `inkline` | 暖纸、浓墨、一方朱砂印 | 浅色 | 点阵 | 朱砂 `#B83A24` | 白天、打印/讲义、长时间阅读原理图 |
-| **石墨 Graphite** `graphite` | 中性炭黑、旧铜、无彩而温 | 深色 | 点阵 | 旧铜 `#D68E58` | 夜间、多屏、与深色 IDE 并排 |
-| **蓝图 Blueprint** `blueprint` | 晒图纸的浅青、蓝黑墨线、刻度网格 | 浅色 | 网格 | 晒图蓝 `#1565A8` | 教学投影、工程制图感、需要网格参照 |
-| **荧光 Phosphor** `phosphor` | 示波器荧光屏的深绿、柔和的磷光、一点琥珀 | 深色 | 点阵 | 荧绿 `#58E397` | 实验室暗环境、看波形与总线时序 |
+## 2. 八套主题（两族）
+
+| 主题 | 气质 | 明暗 | `style` | `backdrop` | 强调色 | 典型场景 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **清透·晨 Clear Light** `clear-light` | 晨雾浅蓝灰底、极光光晕、通透玻璃面板 | 浅色 | `clear` | `opaque` | 天青 `#0A6CE0` | 默认浅色；白天、长时间使用 |
+| **清透·夜 Clear Dark** `clear-dark` | 深蓝夜空、冷色光晕、半透明深色玻璃 | 深色 | `clear` | `opaque` | 亮蓝 `#4DA3FF` | 默认深色；夜间 |
+| **毛玻璃·昼 Frost Light** `frost-light` | 苹果式亚克力：桌面模糊透出 + 白色磨砂玻璃 | 浅色 | `frost` | `blurred` | 系统蓝 `#0A6CE0` | 想要桌面通透感、演示 |
+| **毛玻璃·夜 Frost Dark** `frost-dark` | 深色亚克力 + 暗色磨砂玻璃 | 深色 | `frost` | `blurred` | 亮蓝 `#4DA3FF` | 深色桌面 + 通透感 |
+| **墨线 Inkline** `inkline` | 暖纸、浓墨、一方朱砂印 | 浅色 | `classic` | `opaque` | 朱砂 `#B83A24` | 打印/讲义、经典仪器感 |
+| **石墨 Graphite** `graphite` | 中性炭黑、旧铜、无彩而温 | 深色 | `classic` | `opaque` | 旧铜 `#D68E58` | 与深色 IDE 并排 |
+| **蓝图 Blueprint** `blueprint` | 晒图纸的浅青、蓝黑墨线、刻度网格 | 浅色 | `classic` | `opaque` | 晒图蓝 `#1565A8` | 教学投影、工程制图感 |
+| **荧光 Phosphor** `phosphor` | 示波器荧光屏的深绿、柔和的磷光、一点琥珀 | 深色 | `classic` | `opaque` | 荧绿 `#58E397` | 实验室暗环境、看波形 |
 
 规则：
 
-- 四套主题**等权**，不是"light/dark + 两个彩蛋"。每套都有自己的 `wireHi / wireLo / wireZ / wireX / bus / ok / warn / err / info`，信号色随主题整体校准。
-- 主题在标题栏右侧的主题切换器（色块 + 名称 + 下拉）或 `Ctrl+K` 中即时切换，**260 ms 颜色过渡**，画布不重排、不重建；选择写入配置并在下次启动恢复。
-- 系统主题只作为首次启动的默认值（`prefers-color-scheme`）；之后以用户选择为准。提供"跟随系统（浅/深）"选项，映射到墨线/石墨。
-- 画布底纹：点阵间距 20px（主格 100px 无点），蓝图网格 20px 细线 + 100px 主线；颜色用 `canvasGrid / canvasGridMajor`，不透明度不再叠加。
-- 电源与信号语义：高电平永远用 `wireHi`，低电平 `wireLo`，高阻 `wireZ`，冲突/未知 `wireX`，总线 `bus`。颜色**从不单独承载信息**：波形行有名称与当前值徽标，检查器引脚有 `0/1` 数字，测试有图标 + 文案。
+- 八套主题**等权**，每套都有完整的 `wireHi / wireLo / wireZ / wireX / bus / ok / warn / err / info` 信号色，以及 6 个玻璃令牌 `glass / glassStrong / glassBorder / glowA / glowB / windowTint`。
+- **现代族（Clear / Frost）为首次启动默认**：「跟随系统」解析为 清透·晨（浅色系统）/ 清透·夜（深色系统）；经典族四套保留为「经典」分组。
+- **清透 Clear**：窗口背景不透明，`ambient_backdrop` 绘制 `bg → bg+glowB` 的柔和渐变与三层同心圆光晕；面板/工具栏/状态栏为 `glass`（0.72 alpha）+ `glassBorder` + 柔和阴影；画布底色 `windowTint`（0.92 alpha）。
+- **毛玻璃 Frost**：窗口背景设为 `WindowBackgroundAppearance::Blurred`（Windows 亚克力 / macOS 模糊），`ambient_backdrop` 只叠 `windowTint`（0.42 alpha）与光晕；面板 `glass`（0.55 alpha）、浮层 `glassStrong`（0.78 alpha），画布底色 `windowTint` 让桌面模糊透出。
+- **经典 Classic**：保持原版仪器风格——不透明面板、1px 细线分区、无阴影；玻璃令牌退化为不透明色，`skin.rs` 的阴影函数返回空。
+- 圆角：现代族 `xs4 / sm6 / md10 / lg14 / xl20`；经典族沿用 `xs4 / sm6 / md8 / lg12`。
+- 主题在标题栏右侧主题切换器（三色色块 + 名称 + ▾）或 `Ctrl+K` 中即时切换，**260 ms 颜色过渡**，画布不重排；选择写入配置并在下次启动恢复。
+- 画布底纹：点阵间距 20px（主格 100px 无点），蓝图网格 20px 细线 + 100px 主线；颜色用 `canvasGrid / canvasGridMajor`。
+- 电源与信号语义：高电平永远用 `wireHi`，低电平 `wireLo`，高阻 `wireZ`，冲突/未知 `wireX`，总线 `bus`。颜色**从不单独承载信息**。
 
 ## 3. 令牌与工程落地
 
@@ -128,6 +138,21 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **减少动效**：读取平台设置（Windows `SPI_GETCLIENTAREAANIMATION`、macOS `NSWorkspaceAccessibilityDisplayShouldReduceMotion`、Linux `gtk-enable-animations`），开启后所有时长归零；主题切换、菜单、面板、相机全部即时完成。应用内不提供单独开关（跟随系统）。
 - 过场不做整页转场；应用启动直接显示上次会话，无 Splash 动画。首个窗口 260ms 内可交互。
 
+### 8.1 现代皮肤动效（落地于 `crates/app/src/skin.rs`）
+
+| 场景 | 实现 | 参数 |
+| --- | --- | --- |
+| 按钮 / 菜单项 / 列表行 / 主题卡片 / 标签 / 窗口按钮悬停 | `skin::spring_hover`（`with_spring` 同时插值底色、边框、文字三色） | `SPRING_SNAPPY = (520, 38, 1.0)` |
+| 按下反馈 | `.active()` 透明度 0.82 + 底色加深 | 即时 |
+| 菜单 / 主题下拉 / 命令面板 / 设置 / 快捷键 / 关于 进入 | `skin::fade_slide_in`（面板）+ `skin::fade_in`（遮罩） | 140–160 ms `ease_out_quint`，上移 6–10 px |
+| 左右面板折叠 / 展开 | `skin::spring_width` | `SPRING_SOFT = (280, 28, 1.0)` |
+| 设置开关滑块 | `skin::spring_left` | `SPRING_SNAPPY` |
+| 运行状态指示 | `skin::pulse_dot` | 1400 ms 循环，透明度 0.35↔1.0 |
+| Toast 进入 | `with_animation` 淡入 + 上移 | 220 ms `ease_out_quint`，10 px |
+| 主题切换 | 既有 `ThemeFade` 260 ms 颜色插值 + 窗口 backdrop 切换 | 不变 |
+
+所有颜色、圆角、时长取自 `Theme` 令牌；`skin.rs` 是唯一允许做透明度混合、阴影与弹簧构造的模块，视图代码不得出现裸色值。
+
 ## 9. GPUI 视图结构（M1 落地蓝图）
 
 ```
@@ -186,7 +211,7 @@ RootView (theme: Theme, app: AppState)
 | 命令面板 | `screen=palette` | `Ctrl+K` 搜索 "74hc16"：元件/命令/最近文件分组 + Toast |
 | 令牌样张 | `screen=tokens` | 当前主题的色板、信号图例、字体阶梯、间距、圆角、动效条、控件状态 |
 
-预览方式：浏览器打开 `docs/design/mockups/index.html?theme=<inkline|graphite|blueprint|phosphor>&screen=<screen>`；重新出图：`powershell -ExecutionPolicy Bypass -File scripts/render-mockups.ps1`（24 张，位于 `docs/design/mockups/shots/<theme>-<screen>.png`）。
+预览方式：浏览器打开 `docs/design/mockups/index.html?theme=<inkline|graphite|blueprint|phosphor>&screen=<screen>`（视觉稿仍覆盖经典四套；现代四套以真机截图为准）；重新出图：`powershell -ExecutionPolicy Bypass -File scripts/render-mockups.ps1`（24 张，位于 `docs/design/mockups/shots/<theme>-<screen>.png`）。
 
 ## 13. 待确认与后续
 
