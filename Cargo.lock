@@ -874,6 +874,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "digital-analysis"
+version = "0.1.0"
+
+[[package]]
 name = "digital-cli"
 version = "0.1.0"
 dependencies = [
@@ -903,7 +907,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "digital-fsm"
+version = "0.1.0"
+
+[[package]]
+name = "digital-hdl"
+version = "0.1.0"
+
+[[package]]
 name = "digital-hgs"
+version = "0.1.0"
+
+[[package]]
+name = "digital-plugin-host"
 version = "0.1.0"
 
 [[package]]

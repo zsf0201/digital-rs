@@ -10,6 +10,10 @@ members = [
     "crates/digital-cli",
     "crates/digital-ui",
     "crates/digital-scene",
+    "crates/digital-plugin-host",
+    "crates/digital-hdl",
+    "crates/digital-analysis",
+    "crates/digital-fsm",
 ]
 
 [workspace.package]

@@ -1,0 +1,6 @@
+[package]
+name = "digital-plugin-host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

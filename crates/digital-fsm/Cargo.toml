@@ -1,0 +1,6 @@
+[package]
+name = "digital-fsm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
