@@ -4,7 +4,7 @@
 > 每完成一个任务（文档、设计、代码、构建、验收），**必须**在 §9「进度日志」加一行，并同步更新受影响的小节与 [`parity/parity-matrix.md`](parity/parity-matrix.md) 的状态列。
 > 目的：即使当前会话额度耗尽、换任何编辑/模型接手，只读本文档 + `parity/` + `design/` 就能无损继续。
 >
-> 最后更新：**2026-12-23** · 当前阶段：**M1 进行中（M0 已完成；内核/格式/元件/CLI 切片落地：`digital-core` / `digital-formats` / `digital-components` / `digital-cli`，`CLI test` 在 v0.31 `examples` 上 87/98 文件通过（含参考 lib；不含 lib 为 83/98），剩余 Generic 电路与处理器少数元件，M1 其余未完成）** · 平台范围：**仅 Windows**（用户 2026-12-22 确认；macOS/Linux 暂缓）· 仓库：`C:\digital-rs`（`main`，`origin` = `github.com/zsf0201/digital-rs`）
+> 最后更新：**2026-12-24** · 当前阶段：**M1 进行中（M0 已完成；无头内核/格式/元件/CLI 全部落地并对拍：`CLI test` v0.31 `examples` 98/98、master `dig/test` 退出码 180/180，`svg`/`stats`/`run` 已对拍；第二轮 M1 GUI 主链路已启动，仅完成 G1 设计系统基础 `digital-ui`（四主题令牌/Theme/i18n/config）+ `digital-scene` 占位，GUI 外壳/画布/编辑/命令面板尚未开始）** · 平台范围：**仅 Windows**（用户 2026-12-22 确认；macOS/Linux 暂缓）· 仓库：`C:\digital-rs`（`main`，`origin` = `github.com/zsf0201/digital-rs`）
 
 ## 目录
 
@@ -321,6 +321,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-23 | **M1 切片 5：第二批元件 + master `dig/test` 基线对齐**：新增 `Relay`/`RelayDT`、`Monoflop`、`PRNG`、`PinControl`、`JK_FF_AS`、`CounterPreset`、`LookUpTable`、`RAMAsync`、`BlockRAMDualPort`、`RAMDualAccess`、`RegisterFile`、`BitSelector`、`PriorityEncoder`、`Probe`、`NotConnected`；`Switch` 支持 `switchActsAsInput`；`In` 支持 `isHighZ` 双向与 `_out` 列；HGS 支持 `loadHex`/`loadFile`；`keys.rs` 支持 `inverterConfig`/`Data`；ROM 文件 `FileLocator` 同名回退；`Model::clear_init_error_notification` 对齐 Java init 后挂 `ERROR_OCCURRED` 监听；`check_cli_examples.py` 增加退出码一致性统计；新增 14 个自包含集成测试 | `crates/digital-components/src/{builder,elements,generic,keys,pins,switch_net}.rs`、`crates/digital-components/tests/dig_test_components.rs`、`crates/digital-core/src/{model,testing_executor}.rs`、`crates/digital-hgs/src/eval.rs`、`scripts/check_cli_examples.py`、`docs/parity/tools/{m1_cli_progress,m1_dig_test_progress}.json` | `6fe1b2d` | `CLI test`：v0.31 `examples` **98/98**（退出码一致 98/98）；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 基线一致**（176 通过 + 4 个预期失败精确复现），36 个无测试文件全部退出码 1（`no test cases given`）；`cargo test --workspace` **126** 全过；fmt/clippy `-D warnings`/check_docs/gen_tokens 全过 |
 | 2026-12-23 | **完整接管提示词与进度评估**：按 24 周里程碑加权评估整体进度约 23%（正式验收 0/146，无头仿真+测试后端两套基线已对齐，GUI 编辑器主链路是最大缺口）；产出可整段复制给新编辑器的详细交接提示词，含真实状态、过时文档口径警告、精确对拍命令、第一轮 CLI `svg`/`stats`/`run` 与第二轮 M1 GUI 主链路的执行决策、实现陷阱、完成定义与开放问题 | `docs/HANDOFF_PROMPT.md`、`docs/PROJECT.md` | `471e571` | `python scripts/check_docs.py` 通过（无代码改动，沿用 `6fe1b2d`/`a0a8309` 验证基线） |
 | 2026-12-23 | **CLI 子命令 `svg`/`stats`/`run` 真实实现与 Java v0.31 对拍**：`digital-cli` 新增 `svg.rs`（DIN/IEEE 门、子电路 Generic/CUSTOM 形状、文本标记 `~{}_^`、AWT 字体度量表、线合并与 SVG 序列化、全部 11 个开关含 `-LaTeX`/`-pinsInMathMode`）、`stats`（`Model.stats_entries` + `Countable` 元数据聚合与 CSV）、`run`（时钟校验/实时循环/preloadProgram）；`digital-core` 增加 `StatsEntry`，`digital-components` 记录元件/上下拉/开关网统计并新增 `preload_program_memory`；新增 `scripts/check_cli_commands.py` 与快照 | `crates/digital-cli/src/{svg.rs,svg_metrics.rs,lib.rs}`、`crates/digital-core/src/model.rs`、`crates/digital-components/src/{elements,builder,lib}.rs`、`scripts/check_cli_commands.py`、`docs/parity/tools/m1_cli_commands_progress.json` | `a1da6f5` | `svg` combinatorial 33/34 精确一致（仅 `MultiplyTest.dig` 因未实现 Seven-Seg-Hex 图元）；10 个开关 × 3 个电路 30/30；默认输出名与写文件错误文案一致。`stats` 189 个示例：169 精确一致、19 未支持元件、1 个 Java/Rust 同错误、0 差异；`-csv` 2/2。`run` 6/6（无时钟/未实时/双高频/缺文件错误 + 单高频/实时超时行为）。`cargo test --workspace` 126 全过；fmt/clippy/check_docs/gen_tokens 全过；examples 98/98、dig/test 退出码 180/180 无回归 |
+| 2026-12-24 | **第二轮 M1 GUI 切片 G1：设计系统基础落地**（另一编辑器中断交接）：新建 `digital-ui`（`tokens.rs` 从 `docs/design/tokens.json` 编译期内嵌解析四主题 29 色 + 布局/字号/圆角/动效/字体令牌、`theme.rs` GPUI `Global` + 260ms 令牌插值 `lerp`、`i18n.rs` 中文优先 191 键中英表、`config.rs` `%APPDATA%\Digital-RS\config.json` 原子写 + 损坏备份恢复 + 最近文件）；新增 `scripts/check_i18n.py`（键齐备/重复/调用点校验，暂跳过待重写的旧 `main.rs`/`text_input.rs`）；新增 `digital-scene` 占位 crate 并加入 workspace | `crates/digital-ui/`、`crates/digital-scene/`、`scripts/check_i18n.py`、`Cargo.toml`、`Cargo.lock` | `6c9c237` | `cargo test -p digital-ui` **10/10** 通过（四主题解析/关键令牌/lerp/系统默认/配置往返/损坏恢复/部分字段默认/中英键表/语言切换）；`cargo fmt --all`、`cargo clippy -p digital-ui -p digital-scene --all-targets -- -D warnings`、`python scripts/check_i18n.py`（191 keys）、`check_docs.py`、`gen_tokens.py --check` 通过；未运行两套 CLI 基线（无后端改动，下次全量回归时确认） |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -368,6 +369,11 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - `scripts/check_cli_examples.py` 新增字段：`expected_failed`、`exit_code_matches`、`exit_code_mismatches`，`failures[]` 增加 `expected_exit`；原字段 `total/passed/failed/passed_files/failure_reasons` 保持不变。看第二套基线时请读「exit-code parity」，不要把 4 个预期失败当成未修复缺陷。
   - 关键实现与坑（详见 §10.2）：Java `TestExecutor` 在 `model.init()` **之后**才挂 `ERROR_OCCURRED` 监听和 CLI `ErrorDetector`，故 init 期 burn 只关闭模型、随后各行照常比对（`failed (N%)`、退出码 = 失败用例数）；init 后的步进 burn 才报 `failed due to an error` 并被 `ErrorDetector.check()` 二次计错（exit 2）。
 
+- **第二轮 M1 GUI 基础验证（2026-12-24，`6c9c237`）**：
+  - `cargo test -p digital-ui`：**10/10** 通过（四主题令牌解析与关键值/布局字号动效字体令牌/主题 lerp 插值/系统明暗默认/配置原子保存往返/损坏文件备份恢复/部分 JSON 默认字段/191 键中英齐备无重复/查找与语言切换）。
+  - `python scripts/check_i18n.py`：`ok (191 keys, zh/en parity)`（当前跳过待重写的旧 `main.rs`/`text_input.rs`）；`cargo fmt --all`、`cargo clippy -p digital-ui -p digital-scene --all-targets -- -D warnings`、`check_docs.py`、`gen_tokens.py --check` 通过。
+  - 本轮未改 `digital-core`/`formats`/`components`/`cli`，两套 CLI 基线（examples 98/98、dig/test 180/180）未重跑，下次全量回归时确认。
+
 - **CLI 子命令验证（2026-12-23，`a1da6f5`）**：
   - `svg`：v0.31 `combinatorial` 34 个示例默认模式 **33/34** 与 Java 归一化后逐行一致（差异仅 `MultiplyTest.dig`，因未实现 `Seven-Seg-Hex` 图元）；10 个开关（`-ieee`/`-LaTeX`/`-pinsInMathMode`/`-hideTest`/`-noShapeFilling`/`-smallIO`/`-noPinMarker`/`-thinnerLines`/`-highContrast`/`-monochrome`）× `FullAdder`/`Adder8bit`/`CompRC` = **30/30** 一致；省略 `-svg` 生成 `<dig>.svg` 一致；输出为已存在目录时退出码 200 与错误文案一致（注意 Java 失败时会删除该目录）。全语料 `*/*.dig` 探测中 52/123 精确一致，其余主要为未实现的 Seven-Seg/LightBulb/DIL/LAYOUT/Counter 等图元（见 `cli.md` §13）。
   - `stats`：v0.31 `examples` 189 个 `.dig`：**169 精确一致**、19 个因未实现元件 Rust 返回 200（Java 成功）、1 个两边均非 0 且退出码一致、**0 个输出差异**；`-csv` 两个代表电路 2/2 一致。
@@ -389,7 +395,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 1. **两套测试基线均已完成对齐**：v0.31 `examples` `CLI test` **98/98** 通过；master `dig/test` 180 个带测试文件**退出码 180/180 与 Java 一致**（176 通过 + 4 预期失败），36 个无测试文件退出码均为 1（`6fe1b2d`）。
 2. **CLI 四个子命令已落地（`a1da6f5`）**：`test` 98/98 与 `dig/test` 退出码 180/180；`svg`/`stats`/`run` 已实现并有 `scripts/check_cli_commands.py` 快照（`svg` combinatorial 33/34、开关 30/30；`stats` 169/189 精确、19 未支持元件；`run` 6/6）。剩余为 SVG 形状覆盖长尾（Seven-Seg/Seven-Seg-Hex、DIL/LAYOUT 芯片、Counter 等）与 Rust 侧黄金 CLI 集成测试，随 M2/M3 补。
-3. **下一步：M1 GUI 主链路（第二轮）**：`crates/app` 仍是 GPUI spike，需接入 `digital-core`/`digital-formats`/`digital-components`、四主题、`.dig` 打开/保存、画布渲染/缩放/平移/网格/IEEE↔DIN、选择/放置/连线/撤销/剪贴板、`Ctrl+K` 命令面板、`Ctrl+,` 设置、快捷键与统一命令栈、中文优先与语言切换；真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
+3. **下一步：M1 GUI 主链路（第二轮，进行中）**：仅完成 **G1 设计系统基础**（`digital-ui` + `digital-scene` 占位，`6c9c237`，详见 §9.5 交接快照）；`crates/app` 仍是 GPUI spike，G2–G6（`digital-scene` 真实原理图几何/绘制、builder 探针、文档模型与撤销栈、GPUI 外壳/画布/仿真/编辑、`Ctrl+K` 命令面板、`Ctrl+,` 设置、快捷键与 Toast）均未开始。真实 Windows IME/对话框/剪贴板/60fps 验收未做；`.fsm`/`.tres`/HDL 编辑/分析/波形等里程碑 M2+ 全部未动。
 4. CI：推送后确认 GitHub Actions `.github/workflows/ci.yml` 运行结果。
 5. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 
@@ -429,6 +435,31 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 5. Java 参考：`de/neemann/digital/core/{arithmetic/Mul.java,arithmetic/Neg.java,wiring/Reset.java,memory/ProgramMemory.java,memory/RAMInterface.java,memory/RAMSinglePort.java,memory/Register.java}`，GUI 侧 `gui/components/graphics/GraphicCard.java`；初始化语义见 `core/Model.java` 与测试向量执行器。
 
 **接手纪律**：先 `cargo check` 恢复可编译 → 补接线 → 跑 §9.3 的全套验证与 98 文件 sweep → 再提交；提交信息**必须用中文**（§1 第 6 条）。
+
+### 9.5 第二轮 M1 GUI 交接快照（2026-12-24 · 另一编辑器接管必读）
+
+> **已提交且工作树干净（除未跟踪 `.security/`）**：`HEAD = 6c9c237`（`feat(ui): 落地 digital-ui 设计令牌、主题、i18n 与配置基础及 digital-scene 占位`），随后的 docs 提交仅更新本文档/矩阵/记忆。本轮只完成 **G1**，GUI 仍不可运行新外壳（`crates/app` 还是旧 spike）。
+
+**G1 已落地内容（可直接使用的 API）**
+- `crates/digital-ui`（依赖 `gpui 0.3`、`serde`、`serde_json`，已加入 workspace）：
+  - `tokens.rs`：`design()` 返回 `&'static DesignTokens`（`include_str!("../../../docs/design/tokens.json")` 编译期内嵌）；`ThemeId::{Inkline,Graphite,Blueprint,Phosphor}`（`ALL`/`as_id`/`from_id`/`for_system(dark)`/`name_zh/name_en`）；`ThemeTokens` 29 个 `gpui::Rgba` 字段（snake_case，如 `line_strong`/`accent_soft`/`canvas_grid`/`wire_hi`）+ `lerp(other, t)`；`LayoutTokens`/`Sizes`/`Radii`/`MotionTokens`/`Fonts`（已提取首字体：`Segoe UI Variable Text`/`Bahnschrift`/`Cascadia Mono`）；`parse_color`/`lerp_rgba`/`primary_family`。
+  - `theme.rs`：`Theme` 实现 GPUI `Global`，字段 `id/meta/tokens/layout/sizes/radii/motion/fonts`；`Theme::init(cx, id)`、`Theme::set(cx, id)`（刷新所有窗口）、`Theme::from_id`、`Theme::with_tokens`、`Theme::set_display_tokens`（过渡帧用）、`Theme::of(&App)`、`is_dark()`、`canvas_pattern()`。
+  - `i18n.rs`：`Language::{Zh,En}`（Default=Zh，`toggled`/`from_id`/`name`）；`STRINGS: &[(&str, zh, en)]` 共 **191 键**（菜单/工具栏/面板/状态栏/设置/命令面板/主题/命令/Toast/错误/快捷键/画布提示）；`t(lang, key)`（未知键回退键名）。
+  - `config.rs`：`AppConfig { theme: ThemeChoice, language, show_grid, left_panel, right_panel, recent_files }`；`ThemeChoice::{System,Inkline,Graphite,Blueprint,Phosphor}`（`resolve(system_dark)`/`from_theme`/`fixed`）；`config_dir()`（`DIGITAL_RS_CONFIG_DIR` → Windows `%APPDATA%\Digital-RS` → XDG → HOME）；`load_from`/`save_to`（`<file>.tmp` 写后 rename 原子替换；损坏 JSON 重命名为 `config.json.corrupt` 并回退默认）；`load`/`save`/`add_recent`（去重、最多 10 条）。
+- `scripts/check_i18n.py`：校验 `STRINGS` 键非空/无重复/`t(Language::*, "key")` 调用点存在/视图代码无裸 CJK；**当前跳过 `crates/app/src/{main.rs,text_input.rs}`**（旧 spike 仍有硬编码中文），G4 重写外壳后必须删除 `LEGACY_FILES` 跳过项并让门禁全量通过。
+- `crates/digital-scene`：仅占位 `src/lib.rs`（无依赖，避免 unused-dependency 警告）；G2 再补依赖。
+- 验证：`cargo test -p digital-ui` 10/10；`fmt`、`clippy -p digital-ui -p digital-scene --all-targets -- -D warnings`、`check_i18n.py`、`check_docs.py`、`gen_tokens.py --check` 通过；未跑两套 CLI 基线（无后端改动）。
+
+**G2–G6 待办（按顺序小步提交，每步跑全套验证）**
+- **G2 `digital-scene`**：从 `DigFile`/`CircuitData` 构建 `Schematic`（元件：`element_name`/`attributes`/`pos`，引脚用 `digital_components::pins::element_pins`，方向枚举 `PinDir`；导线 `DigWire{p1,p2}` 两点直线；网格世界单位 **10**，`.dig` 常见坐标 20 倍数）。实现 `Camera { center, zoom, viewport }`（滚轮缩放以指针为锚、右键/中键平移、fit）；命中测试（元件 body 按引脚 bbox 膨胀、引脚最近点、导线线段距离）；主题化 `DrawList`（建议自建 `Palette` u32 RGBA 由 app 从 `ThemeTokens` 映射，避免 digital-scene 依赖 gpui；按 `canvasPattern` 画点阵/网格，按 `show_grid` 开关；按逻辑状态分批画导线；选中框/手柄/悬停/rubber band/连线预览；LOD：zoom<0.6 隐藏引脚名、<0.4 只画轮廓与位号）；`In/Out/LED/Clock/Const/Tunnel` 小图形与 `And/Or/XOr/Not/NAnd/NOr/XNOr` 专用轮廓，其余用带标签矩形（`Rectangle`/`Text` 可选支持）。单测覆盖几何/命中/相机变换/缩放锚点。
+- **G3 builder 探针 + 文档模型**：
+  - `builder.rs`：给 `FlatElement` 加 `src_index: Option<usize>`（顶层元件索引，注意跳过 Ignored/子电路/Generic 后索引不等于 `circuit.elements` 下标）；新增不破坏旧 API 的函数（如 `create_model_with_library_and_probes(circuit, library) -> Result<(Model, ModelProbes)>`）返回顶层 `element_pins: Vec<Vec<(String, SignalId)>>` 与 `wire_coords: HashMap<(i64,i64), SignalId>`（来自并查集最终 net 的 resolved 信号），供 GUI 按真实逻辑态着色导线/引脚/Out/LED。必须保证现有 `CLI test` 98/98 与 `dig/test` 180/180 无回归。
+  - `app` 文档模型：以 `DigFile.root` 无损 XML 树为唯一事实来源（保留未知属性）；编辑移动/改标签/加删元件/加删导线直接改 XML，再重建 `CircuitData` + `Schematic`；保存用临时文件 + rename 原子写；`dirty` 标记；`Command` trait / 栈实现撤销重做（移动、标签、添加、删除、连线、粘贴）；内部剪贴板存 XML 片段（复制/剪切/粘贴/创建副本/全选/删除）。单测覆盖编辑后往返可解析、未知属性保留、撤销重做、剪贴板。
+- **G4 新 GPUI 外壳与画布**：重写 `crates/app/src/main.rs`（保留 CLI 在 GPUI 初始化前分流，CLI-06 不可回归），拆 `app.rs`/`document.rs`/`canvas.rs`/`commands.rs`/`widgets.rs`；`WindowOptions { appears_transparent: true, .. }` 自绘 36px 标题栏（brand、菜单下拉、文档标题、主题切换器、窗口按钮：`window.minimize_window()`/`window.zoom_window()`/`window.remove_window()`；拖动用 `start_window_move`，双击 `titlebar_double_click`）；TabBar 34、Toolbar 40、LeftPanel 256、Center canvas、RightPanel 296、StatusBar 26，全部尺寸取 `Theme.layout`/`radii`/`sizes`，**禁止裸色值与魔法数**；主题切换 260ms 用 `Theme::lerp` + `window.request_animation_frame()`（`cx.reduce_motion()` 为真时跳过）；原生打开/保存用 `rfd`（需加依赖，或 GPUI 自带 dialog，先确认 0.3 API）；启动参数可打开 `.dig` 便于冒烟；左侧元件库搜索 + 内置元件/库电路列表（`digital_formats::library` 扫描 `lib/` 或参考 lib）；右侧检查器显示选中元件属性/坐标/标签编辑（复用 `text_input.rs` 并改为主题色，支持中文 IME）/仿真输入输出；画布工具 选择/连线/放置（左键选、拖动移动、引脚/栅格点连线、Esc 取消、Delete 删除、Ctrl+Z/Y、Ctrl+C/X/V/D/A）；仿真 Run/Stop/Step/Reset（`create_model_with_library` + `Model::init`/`do_step`，步进后刷新探针着色与检查器读数）。
+- **G5 新界面要素**：`Ctrl+K` 命令面板（距顶 92、宽 580、分组 命令/元件/最近文件、模糊匹配、↑↓/Enter/Esc、scrim 遮罩）；`Ctrl+,` 设置对话框（分类 外观/仿真/编辑器/语言/插件/关于；四主题卡片即时预览、跟随系统；语言 简体中文/English 即时生效并写配置；减少动效跟随系统提示；关于）；主题切换器下拉；快捷键对话框（`shortcuts.md` 映射）；Toast（右下角、3.5s、可撤销）；统一 Action 分发（菜单/工具栏/快捷键/命令面板共用）；语言切换所有文案走 `t()`，完成后移除 `check_i18n.py` 的 `LEGACY_FILES`。
+- **G6 收口**：全套验证（`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`check_docs.py`、`gen_tokens.py --check`、`check_i18n.py`、`check_cli_examples.py` 两套基线、`check_cli_commands.py`、`cargo build -p digital-rs`）；真实 Windows 冒烟（启动、打开 `examples/combinatorial/FullAdder.dig`、切四主题、缩放平移、编辑保存后 Java v0.31 可打开、IME/对话框/剪贴板）；更新 `PROJECT.md`/`parity-matrix.md`/`design-brief.md`/`m1_gui_progress.json`/记忆，中文提交推送。
+
+**环境与纪律提醒**：cargo 前设 `$env:CARGO_TARGET_DIR='E:\digital-rs-target'; $env:PATH="C:\Users\zhang\.cargo\bin;$env:PATH"`，写 E: 需 `dangerouslyDisableSandbox: true`；Java oracle `D:\digital-ref\Digital-v0.31\Digital\Digital.jar`，参考源码只读 `D:\digital-ref\Digital`；最多 3–5 子代理并行；禁止改 `.security/scan-config.json`；进入 M4 或遇到改变旧可观察行为前必须向用户确认 D-01…D-04 与 §11 的 Q 项（Q1/Q2/Q3/Q4/Q5/Q8/Q10/Q12）。
 
 ## 10. 关键事实与记忆（含坑）
 

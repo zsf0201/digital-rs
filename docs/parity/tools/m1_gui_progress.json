@@ -1,0 +1,61 @@
+{
+  "updated": "2026-12-24",
+  "phase": "round2-m1-gui",
+  "head_commit": "6c9c237",
+  "overall": "G1 done; G2-G6 pending",
+  "slices": {
+    "G1": {
+      "name": "design-system foundation",
+      "status": "done",
+      "commit": "6c9c237",
+      "outputs": [
+        "crates/digital-ui/src/tokens.rs",
+        "crates/digital-ui/src/theme.rs",
+        "crates/digital-ui/src/i18n.rs",
+        "crates/digital-ui/src/config.rs",
+        "crates/digital-scene (placeholder)",
+        "scripts/check_i18n.py"
+      ],
+      "verification": {
+        "digital_ui_tests": "10/10",
+        "i18n_keys": 191,
+        "i18n_gate": "ok (skips legacy crates/app/src/{main,text_input}.rs until G4)",
+        "fmt": "pass",
+        "clippy_new_crates": "pass",
+        "check_docs": "pass",
+        "gen_tokens_check": "pass",
+        "cli_baselines": "not rerun (no backend changes)"
+      }
+    },
+    "G2": {
+      "name": "digital-scene schematic geometry, hit test, themed draw list, camera",
+      "status": "pending",
+      "notes": "grid=10 world units; pins via digital_components::pins::element_pins; Palette u32 RGBA decoupled from gpui; LOD zoom<0.6 hide pin names, <0.4 outline+refdes only"
+    },
+    "G3": {
+      "name": "builder probes + app document model (open/atomic save, edit command stack, undo/redo, clipboard)",
+      "status": "pending",
+      "notes": "DigFile.root lossless XML is source of truth; new builder API returning ModelProbes (top-level element pins + wire coord -> SignalId) without changing existing CLI behavior"
+    },
+    "G4": {
+      "name": "new GPUI shell + canvas + simulation + editing interactions",
+      "status": "pending",
+      "notes": "custom titlebar via WindowOptions.appears_transparent; window.minimize_window/zoom_window/remove_window; 260ms theme lerp transition; keep CLI dispatch before GPUI init"
+    },
+    "G5": {
+      "name": "Ctrl+K palette, Ctrl+, settings, language switch, theme switcher, shortcuts, toast",
+      "status": "pending",
+      "notes": "remove LEGACY_FILES skip in check_i18n.py after shell rewrite"
+    },
+    "G6": {
+      "name": "full verification, real Windows smoke, docs/memory update, Chinese commit+push",
+      "status": "pending"
+    }
+  },
+  "constraints": [
+    "no raw colors or magic numbers in view code; all colors/layout from Theme tokens",
+    "all UI text via digital_ui::t(lang, key)",
+    "do not touch .security/scan-config.json",
+    "confirm D-01..D-04 and Q1/Q2/Q3/Q4/Q5/Q8/Q10/Q12 with user before M4 or changing legacy observable behavior"
+  ]
+}

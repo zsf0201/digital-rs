@@ -39,6 +39,7 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **生成与校验**：`python scripts/gen_tokens.py` 生成 `docs/design/tokens.css` 并校验对比度（正文、次要文字、强调色上的文字 ≥ 4.5:1；控件边框 ≥ 3:1）。`--check` 用于 CI 防止手改生成物。当前四套主题全部通过。
 - **命名**：JSON 用 camelCase（`lineStrong`），CSS 用 kebab-case（`--line-strong`）；Rust 侧字段用 snake_case（`line_strong`）。
 - **GPUI 落地（M1）**：
+  - **已落地（2026-12-24，`6c9c237`）**：`crates/digital-ui` 实现 `tokens.rs`（`include_str!` 内嵌 `tokens.json`，四主题 29 色 + 布局/字号/圆角/动效/字体）、`theme.rs`（`Theme` GPUI `Global` + `ThemeTokens::lerp` 供 260ms 过渡）、`i18n.rs`（191 键中英表）、`config.rs`（`%APPDATA%\Digital-RS\config.json` 原子写 + 损坏恢复）；`scripts/check_i18n.py` 门禁。G2–G6 外壳/画布/命令面板待做，详见 `docs/PROJECT.md` §9.5。
   - `digital-ui` 通过 `include_str!("../../../docs/design/tokens.json")` + `serde` 反序列化为 `Tokens`，`ThemeTokens` 为纯值类型；`Theme` 作为 GPUI `Global` 注入，切换主题即替换全局 + `cx.refresh_windows()`。
   - 颜色统一封装为 `Rgba`/`Hsla`；`rgba(...)` 的 `accentSoft / scrim / shadow` 解析为带 alpha 的颜色。
   - 间距、尺寸提供 `px(v)` 帮助函数；**禁止**在视图代码中出现裸十六进制颜色（CI 用 grep/clippy 自定义检查兜底）。
