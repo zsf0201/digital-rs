@@ -1,0 +1,724 @@
+//! Conversion of a [`crate::Schematic`] into theme-coloured screen-space
+//! primitives ready to be painted by a GPUI canvas.
+
+use crate::camera::Camera;
+use crate::geom::{Rect, Vec2};
+use crate::palette::Palette;
+use crate::schematic::{ElementShape, Schematic, SchematicElement};
+use crate::shapes::{
+    const_value_text, display_type_label, gate_back_anchor_x, gate_has_inverted_output, gate_mid_y,
+    gate_outline_local, is_gate, tunnel_display_label,
+};
+use crate::text::{eval_multilingual, truncate_to_width};
+use crate::{GRID, hit_test::Hit};
+
+/// Grid pattern rendered when [`DrawOptions::show_grid`] is enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridStyle {
+    Dots,
+    #[default]
+    Lines,
+}
+
+/// Horizontal alignment of a [`DrawCommand::Text`] baseline anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// One drawing primitive. All coordinates, radii, font sizes and stroke widths
+/// are **canvas screen pixels** relative to the viewport top-left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DrawCommand {
+    Line {
+        from: Vec2,
+        to: Vec2,
+        color: u32,
+        width: f32,
+    },
+    Path {
+        points: Vec<Vec2>,
+        closed: bool,
+        fill: Option<u32>,
+        stroke: Option<u32>,
+        width: f32,
+    },
+    Rect {
+        rect: Rect,
+        fill: Option<u32>,
+        stroke: Option<u32>,
+        width: f32,
+    },
+    Circle {
+        center: Vec2,
+        radius: f32,
+        fill: Option<u32>,
+        stroke: Option<u32>,
+        width: f32,
+    },
+    /// `position` is the baseline anchor point.
+    Text {
+        text: String,
+        position: Vec2,
+        size: f32,
+        color: u32,
+        align: TextAlign,
+    },
+}
+
+/// Ordered list of screen-space commands; paint from index 0 upward.
+pub type DrawList = Vec<DrawCommand>;
+
+/// Overlay, selection and LOD settings for [`build_draw_list`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawOptions<'a> {
+    pub show_grid: bool,
+    pub grid_style: GridStyle,
+    /// Top-level element indices (`SchematicElement::index`).
+    pub selected_elements: &'a [usize],
+    /// Wire indices (`Schematic::wires` positions).
+    pub selected_wires: &'a [usize],
+    pub hover: Option<Hit>,
+    /// Rubber-band selection rectangle in **world** coordinates.
+    pub marquee: Option<Rect>,
+    /// In-progress wire `(start, end)` in **world** coordinates.
+    pub wire_preview: Option<(Vec2, Vec2)>,
+    /// Per-wire logic state: `Some(0)` low, `Some(1)` high, `Some(2)` high-Z,
+    /// `Some(3)` (or any other value) unknown/conflict, `None` un-simulated.
+    pub wire_levels: Option<&'a [Option<u8>]>,
+}
+
+impl Default for DrawOptions<'_> {
+    fn default() -> Self {
+        Self {
+            show_grid: true,
+            grid_style: GridStyle::Lines,
+            selected_elements: &[],
+            selected_wires: &[],
+            hover: None,
+            marquee: None,
+            wire_preview: None,
+            wire_levels: None,
+        }
+    }
+}
+
+/// Maps a per-wire logic level to its palette colour (`None` uses
+/// `palette.wire_low`, the default un-simulated wire colour).
+pub fn wire_level_color(palette: &Palette, level: Option<u8>) -> u32 {
+    match level {
+        Some(1) => palette.wire_high,
+        Some(2) => palette.wire_z,
+        Some(3) => palette.wire_x,
+        Some(0) | None => palette.wire_low,
+        Some(_) => palette.wire_x,
+    }
+}
+
+fn screen_rect(camera: &Camera, r: Rect) -> Rect {
+    Rect::from_two(
+        camera.world_to_screen(r.min()),
+        camera.world_to_screen(r.max()),
+    )
+}
+
+fn cull_rect(camera: &Camera) -> Option<Rect> {
+    if camera.viewport_w > 0.0 && camera.viewport_h > 0.0 {
+        Some(camera.visible_world_rect().expand(20.0))
+    } else {
+        None
+    }
+}
+
+/// Builds screen-space primitives with viewport culling and zoom LOD.
+///
+/// LOD levels (thresholds on `camera.zoom`):
+/// * `zoom < 0.6`: pin names are hidden.
+/// * `zoom < 0.4`: simplified outlines only plus a single label per element
+///   (no pin stubs, pin dots or selection handles).
+pub fn build_draw_list(
+    schematic: &Schematic,
+    camera: &Camera,
+    palette: &Palette,
+    options: &DrawOptions<'_>,
+) -> DrawList {
+    let mut out = Vec::new();
+    let zoom = if camera.zoom.is_finite() && camera.zoom > 1e-6 {
+        camera.zoom
+    } else {
+        1.0
+    };
+    let cull = cull_rect(camera);
+
+    if options.show_grid {
+        let world_view = cull.unwrap_or_else(|| Rect::from_center(camera.center, 200.0, 200.0));
+        draw_grid(
+            &mut out,
+            camera,
+            palette,
+            world_view,
+            zoom,
+            options.grid_style,
+        );
+    }
+
+    for (i, &(a, b)) in schematic.wires.iter().enumerate() {
+        if let Some(v) = cull
+            && !Rect::from_two(a, b).intersects(v)
+        {
+            continue;
+        }
+        let selected = options.selected_wires.contains(&i);
+        let hovered = matches!(options.hover, Some(Hit::Wire(w)) if w == i);
+        let level = options
+            .wire_levels
+            .and_then(|levels| levels.get(i))
+            .copied()
+            .flatten();
+        let color = if selected || hovered {
+            palette.accent
+        } else {
+            wire_level_color(palette, level)
+        };
+        out.push(DrawCommand::Line {
+            from: camera.world_to_screen(a),
+            to: camera.world_to_screen(b),
+            color,
+            width: if selected { 3.0 } else { 2.0 },
+        });
+    }
+
+    for el in &schematic.elements {
+        if let Some(v) = cull
+            && !el.body.intersects(v)
+        {
+            continue;
+        }
+        draw_element(&mut out, el, camera, palette, options, zoom);
+    }
+
+    if let Some((a, b)) = options.wire_preview {
+        out.push(DrawCommand::Line {
+            from: camera.world_to_screen(a),
+            to: camera.world_to_screen(b),
+            color: palette.accent,
+            width: 2.0,
+        });
+    }
+    if let Some(m) = options.marquee {
+        out.push(DrawCommand::Rect {
+            rect: screen_rect(camera, Rect::from_two(m.min(), m.max())),
+            fill: Some(palette.rubber_fill),
+            stroke: Some(palette.rubber_stroke),
+            width: 1.0,
+        });
+    }
+
+    out
+}
+
+fn draw_grid(
+    out: &mut DrawList,
+    camera: &Camera,
+    palette: &Palette,
+    world: Rect,
+    zoom: f32,
+    style: GridStyle,
+) {
+    let minor_step = GRID;
+    let major_step = GRID * 5.0;
+    let minor_ok = minor_step * zoom >= 8.0;
+    let major_ok = major_step * zoom >= 10.0;
+    if !minor_ok && !major_ok {
+        return;
+    }
+
+    if minor_ok {
+        match style {
+            GridStyle::Dots => {
+                draw_grid_dots(out, camera, palette.grid_minor, world, minor_step, 1.0)
+            }
+            GridStyle::Lines => {
+                draw_grid_lines(out, camera, palette.grid_minor, world, minor_step, 1.0)
+            }
+        }
+    }
+    if major_ok {
+        match style {
+            GridStyle::Dots => {
+                draw_grid_dots(out, camera, palette.grid_major, world, major_step, 1.4)
+            }
+            GridStyle::Lines => {
+                draw_grid_lines(out, camera, palette.grid_major, world, major_step, 1.2)
+            }
+        }
+    }
+}
+
+fn draw_grid_lines(
+    out: &mut DrawList,
+    camera: &Camera,
+    color: u32,
+    world: Rect,
+    step: f32,
+    width: f32,
+) {
+    let i0 = (world.x / step).ceil() as i64;
+    let i1 = (world.right() / step).floor() as i64;
+    let j0 = (world.y / step).ceil() as i64;
+    let j1 = (world.bottom() / step).floor() as i64;
+    if i0 <= i1 {
+        for i in i0..=i1.min(i0 + 10_000) {
+            let wx = i as f32 * step;
+            out.push(DrawCommand::Line {
+                from: camera.world_to_screen(Vec2::new(wx, world.y)),
+                to: camera.world_to_screen(Vec2::new(wx, world.bottom())),
+                color,
+                width,
+            });
+        }
+    }
+    if j0 <= j1 {
+        for j in j0..=j1.min(j0 + 10_000) {
+            let wy = j as f32 * step;
+            out.push(DrawCommand::Line {
+                from: camera.world_to_screen(Vec2::new(world.x, wy)),
+                to: camera.world_to_screen(Vec2::new(world.right(), wy)),
+                color,
+                width,
+            });
+        }
+    }
+}
+
+fn draw_grid_dots(
+    out: &mut DrawList,
+    camera: &Camera,
+    color: u32,
+    world: Rect,
+    step: f32,
+    radius: f32,
+) {
+    let i0 = (world.x / step).ceil() as i64;
+    let i1 = (world.right() / step).floor() as i64;
+    let j0 = (world.y / step).ceil() as i64;
+    let j1 = (world.bottom() / step).floor() as i64;
+    let nx = (i1 - i0 + 1).max(1);
+    let ny = (j1 - j0 + 1).max(1);
+    if nx > 0 && ny > 0 && nx.saturating_mul(ny) > 60_000 {
+        return;
+    }
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            out.push(DrawCommand::Circle {
+                center: camera.world_to_screen(Vec2::new(i as f32 * step, j as f32 * step)),
+                radius,
+                fill: Some(color),
+                stroke: None,
+                width: 0.0,
+            });
+        }
+    }
+}
+
+fn world_outline_to_screen(el: &SchematicElement, camera: &Camera, pts: &[Vec2]) -> Vec<Vec2> {
+    pts.iter()
+        .map(|&p| camera.world_to_screen(el.local_to_world(p)))
+        .collect()
+}
+
+fn draw_element(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    options: &DrawOptions<'_>,
+    zoom: f32,
+) {
+    let selected = options.selected_elements.contains(&el.index);
+    let hovered = matches!(options.hover, Some(Hit::Element(i)) if i == el.index);
+    let hovered_pin = match options.hover {
+        Some(Hit::Pin { element, pin_index }) if element == el.index => Some(pin_index),
+        _ => None,
+    };
+    let body_screen = screen_rect(camera, el.body);
+    let stroke = if selected {
+        palette.body_stroke_selected
+    } else if hovered {
+        palette.hover
+    } else {
+        palette.body_stroke
+    };
+    let stroke_width = if selected || hovered { 2.0 } else { 1.4 };
+    let label = el.label();
+
+    if zoom < 0.4 {
+        if is_gate(el.shape) {
+            let outline = gate_outline_local(el.shape, el.local_body);
+            out.push(DrawCommand::Path {
+                points: world_outline_to_screen(el, camera, &outline.main),
+                closed: true,
+                fill: None,
+                stroke: Some(stroke),
+                width: stroke_width,
+            });
+            if let Some(extra) = outline.extra {
+                out.push(DrawCommand::Path {
+                    points: world_outline_to_screen(el, camera, &extra),
+                    closed: false,
+                    fill: None,
+                    stroke: Some(stroke),
+                    width: stroke_width,
+                });
+            }
+        } else if el.shape != ElementShape::Text {
+            out.push(DrawCommand::Rect {
+                rect: body_screen,
+                fill: None,
+                stroke: Some(stroke),
+                width: stroke_width,
+            });
+        }
+        let text = if !label.is_empty() {
+            label
+        } else {
+            display_type_label(&el.element_name)
+        };
+        if !text.is_empty() {
+            out.push(DrawCommand::Text {
+                text,
+                position: Vec2::new(body_screen.center().x, body_screen.center().y + 4.0),
+                size: 11.0,
+                color: palette.label,
+                align: TextAlign::Center,
+            });
+        }
+        return;
+    }
+
+    if is_gate(el.shape) {
+        draw_gate(out, el, camera, palette, hovered_pin, stroke, stroke_width);
+    } else if el.shape == ElementShape::Text {
+        let raw = el
+            .attributes
+            .get("Text")
+            .map(|v| v.deep_text())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| label.clone());
+        let text = eval_multilingual(&raw);
+        if !text.is_empty() {
+            let size = (el.attributes.int_or("textFontSize", 14) as f32 * zoom).clamp(6.0, 96.0);
+            out.push(DrawCommand::Text {
+                text,
+                position: camera.world_to_screen(el.pos),
+                size,
+                color: palette.label,
+                align: TextAlign::Left,
+            });
+        }
+    } else {
+        out.push(DrawCommand::Rect {
+            rect: body_screen,
+            fill: Some(palette.body_fill),
+            stroke: Some(stroke),
+            width: stroke_width,
+        });
+        draw_generic_pins(out, el, camera, palette, hovered_pin);
+
+        match el.shape {
+            ElementShape::Input | ElementShape::Clock => {
+                let text = if label.is_empty() {
+                    if el.shape == ElementShape::Clock {
+                        "C".to_string()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    label.clone()
+                };
+                if !text.is_empty() {
+                    push_centered_body_text(out, body_screen, text, 12.0, palette.label);
+                }
+            }
+            ElementShape::Output | ElementShape::Rectangle => {
+                if !label.is_empty() {
+                    push_centered_body_text(out, body_screen, label.clone(), 12.0, palette.label);
+                }
+            }
+            ElementShape::Led => {
+                if !label.is_empty() {
+                    out.push(DrawCommand::Text {
+                        text: label.clone(),
+                        position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
+                        size: 11.0,
+                        color: palette.label_muted,
+                        align: TextAlign::Center,
+                    });
+                }
+            }
+            ElementShape::Tunnel => {
+                out.push(DrawCommand::Text {
+                    text: tunnel_display_label(&el.attributes),
+                    position: Vec2::new(body_screen.right() + 5.0, body_screen.center().y + 4.0),
+                    size: 12.0,
+                    color: palette.label,
+                    align: TextAlign::Left,
+                });
+            }
+            ElementShape::Const => {
+                push_centered_body_text(
+                    out,
+                    body_screen,
+                    const_value_text(&el.attributes),
+                    13.0,
+                    palette.label,
+                );
+            }
+            _ => {
+                let kind = display_type_label(&el.element_name);
+                let text =
+                    truncate_to_width(&kind, (body_screen.w - 6.0).max(0.0), 12.0, false, true);
+                if !text.is_empty() {
+                    push_centered_body_text(out, body_screen, text, 12.0, palette.label);
+                }
+                if !label.is_empty() {
+                    out.push(DrawCommand::Text {
+                        text: label.clone(),
+                        position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
+                        size: 11.0,
+                        color: palette.label_muted,
+                        align: TextAlign::Center,
+                    });
+                }
+            }
+        }
+    }
+
+    if is_gate(el.shape) && !label.is_empty() {
+        out.push(DrawCommand::Text {
+            text: label,
+            position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
+            size: 11.0,
+            color: palette.label_muted,
+            align: TextAlign::Center,
+        });
+    }
+
+    if zoom >= 0.6 {
+        draw_pin_names(out, el, camera, palette, body_screen, hovered_pin);
+    }
+
+    if selected {
+        for corner in body_screen.corners() {
+            out.push(DrawCommand::Rect {
+                rect: Rect::from_center(corner, 6.0, 6.0),
+                fill: Some(palette.handle_fill),
+                stroke: Some(palette.body_stroke_selected),
+                width: 1.0,
+            });
+        }
+    }
+}
+
+fn push_centered_body_text(
+    out: &mut DrawList,
+    body_screen: Rect,
+    text: String,
+    size: f32,
+    color: u32,
+) {
+    out.push(DrawCommand::Text {
+        text,
+        position: Vec2::new(body_screen.center().x, body_screen.center().y + size * 0.35),
+        size,
+        color,
+        align: TextAlign::Center,
+    });
+}
+
+fn draw_gate(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    hovered_pin: Option<usize>,
+    stroke: u32,
+    stroke_width: f32,
+) {
+    let outline = gate_outline_local(el.shape, el.local_body);
+    out.push(DrawCommand::Path {
+        points: world_outline_to_screen(el, camera, &outline.main),
+        closed: true,
+        fill: Some(palette.body_fill),
+        stroke: Some(stroke),
+        width: stroke_width,
+    });
+    if let Some(extra) = outline.extra {
+        out.push(DrawCommand::Path {
+            points: world_outline_to_screen(el, camera, &extra),
+            closed: false,
+            fill: None,
+            stroke: Some(stroke),
+            width: stroke_width,
+        });
+    }
+
+    let inverted_inputs = el.attributes.inverter_config();
+    let bubble_r = (4.0 * camera.zoom).clamp(2.0, 6.0);
+    for (pin_index, pin) in el.pins.iter().enumerate() {
+        let Some(p_local) = el.pin_local_pos(pin_index) else {
+            continue;
+        };
+        let p_world = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+        let ps = camera.world_to_screen(p_world);
+        let pin_color = if hovered_pin == Some(pin_index) {
+            palette.pin_selected
+        } else {
+            palette.pin
+        };
+        if pin.dir != digital_components::pins::PinDir::Output {
+            let t = ((p_local.y - el.local_body.y) / el.local_body.h.max(1.0)).clamp(0.0, 1.0);
+            let ax = gate_back_anchor_x(el.shape, el.local_body, t);
+            let anchor = camera.world_to_screen(el.local_to_world(Vec2::new(ax, p_local.y)));
+            out.push(DrawCommand::Line {
+                from: ps,
+                to: anchor,
+                color: pin_color,
+                width: 1.4,
+            });
+            if inverted_inputs.iter().any(|n| n == &pin.name) {
+                let bc_local = Vec2::new((p_local.x + ax) * 0.5, p_local.y);
+                out.push(DrawCommand::Circle {
+                    center: camera.world_to_screen(el.local_to_world(bc_local)),
+                    radius: bubble_r,
+                    fill: Some(palette.body_fill),
+                    stroke: Some(stroke),
+                    width: stroke_width,
+                });
+            }
+        } else {
+            let mid = gate_mid_y(el.local_body);
+            let anchor_y = if (p_local.y - mid).abs() <= el.local_body.h {
+                p_local.y
+            } else {
+                mid
+            };
+            let anchor = camera
+                .world_to_screen(el.local_to_world(Vec2::new(el.local_body.right(), anchor_y)));
+            out.push(DrawCommand::Line {
+                from: anchor,
+                to: ps,
+                color: pin_color,
+                width: 1.4,
+            });
+            if gate_has_inverted_output(el.shape) {
+                let bc_local = Vec2::new(el.local_body.right() + 5.0, p_local.y);
+                out.push(DrawCommand::Circle {
+                    center: camera.world_to_screen(el.local_to_world(bc_local)),
+                    radius: bubble_r,
+                    fill: Some(palette.body_fill),
+                    stroke: Some(stroke),
+                    width: stroke_width,
+                });
+            }
+        }
+        out.push(DrawCommand::Circle {
+            center: ps,
+            radius: 2.4,
+            fill: Some(pin_color),
+            stroke: None,
+            width: 0.0,
+        });
+    }
+}
+
+fn draw_generic_pins(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    hovered_pin: Option<usize>,
+) {
+    let lb = el.local_body;
+    for (pin_index, pin) in el.pins.iter().enumerate() {
+        let p_world = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+        let local = el.world_to_local(p_world);
+        let on_edge = Vec2::new(
+            local.x.clamp(lb.x, lb.right()),
+            local.y.clamp(lb.y, lb.bottom()),
+        );
+        let pin_color = if hovered_pin == Some(pin_index) {
+            palette.pin_selected
+        } else {
+            palette.pin
+        };
+        out.push(DrawCommand::Line {
+            from: camera.world_to_screen(el.local_to_world(on_edge)),
+            to: camera.world_to_screen(p_world),
+            color: pin_color,
+            width: 1.2,
+        });
+        out.push(DrawCommand::Circle {
+            center: camera.world_to_screen(p_world),
+            radius: 2.4,
+            fill: Some(pin_color),
+            stroke: None,
+            width: 0.0,
+        });
+    }
+}
+
+fn draw_pin_names(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    body_screen: Rect,
+    hovered_pin: Option<usize>,
+) {
+    if matches!(
+        el.shape,
+        ElementShape::Input
+            | ElementShape::Output
+            | ElementShape::Led
+            | ElementShape::Clock
+            | ElementShape::Const
+            | ElementShape::Tunnel
+    ) {
+        return;
+    }
+    let bc = body_screen.center();
+    for (pin_index, pin) in el.pins.iter().enumerate() {
+        if pin.name.is_empty() {
+            continue;
+        }
+        let Some(p_world) = el.pin_world_pos(pin_index) else {
+            continue;
+        };
+        let ps = camera.world_to_screen(p_world);
+        let (position, align) = if (ps.x - bc.x).abs() >= (ps.y - bc.y).abs() {
+            if ps.x <= bc.x {
+                (Vec2::new(ps.x + 5.0, ps.y + 3.5), TextAlign::Left)
+            } else {
+                (Vec2::new(ps.x - 5.0, ps.y + 3.5), TextAlign::Right)
+            }
+        } else if ps.y < bc.y {
+            (Vec2::new(ps.x, ps.y - 4.0), TextAlign::Center)
+        } else {
+            (Vec2::new(ps.x, ps.y + 12.0), TextAlign::Center)
+        };
+        out.push(DrawCommand::Text {
+            text: pin.name.clone(),
+            position,
+            size: 10.0,
+            color: if hovered_pin == Some(pin_index) {
+                palette.pin_selected
+            } else {
+                palette.pin_text
+            },
+            align,
+        });
+    }
+}

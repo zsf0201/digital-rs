@@ -9,4 +9,5 @@ pub mod shortcuts;
 pub mod simulation;
 pub mod text_input;
 pub mod theme_fade;
+pub mod theme_map;
 pub mod toast;

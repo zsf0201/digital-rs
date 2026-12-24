@@ -5,3 +5,6 @@ edition.workspace = true
 description = "Schematic geometry, hit testing and themed draw list for real .dig circuits"
 
 [dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }
+digital-components = { path = "../digital-components" }

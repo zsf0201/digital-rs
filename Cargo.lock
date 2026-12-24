@@ -914,6 +914,7 @@ dependencies = [
  "digital-components",
  "digital-core",
  "digital-formats",
+ "digital-scene",
  "digital-ui",
  "gpui",
  "gpui_platform",

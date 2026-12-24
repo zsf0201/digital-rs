@@ -16,6 +16,7 @@ digital-cli = { path = "../digital-cli" }
 digital-core = { path = "../digital-core" }
 digital-formats = { path = "../digital-formats" }
 digital-components = { path = "../digital-components" }
+digital-scene = { path = "../digital-scene" }
 digital-ui = { path = "../digital-ui" }
 unicode-segmentation = "1"
 rfd = "0.18"

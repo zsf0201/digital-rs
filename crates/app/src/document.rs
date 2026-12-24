@@ -1,1 +1,1134 @@
 //! Schematic document model backed by lossless `DigFile` XML.
+//!
+//! [`SchematicDocument`] keeps the XStream XML tree (`DigFile`) as the single
+//! source of truth. Every mutation edits the XML tree in place (preserving
+//! unknown elements, attributes and text), refreshes the cached [`CircuitData`]
+//! view, marks the document dirty and records a root snapshot for undo/redo.
+//!
+//! Coordinate and index conventions:
+//! - Coordinates are schematic grid coordinates (`i64`, matching `pos`/`p1`/`p2`
+//!   `x`/`y` attributes in `.dig` files).
+//! - Element and wire indices refer to positions in `circuit().elements` and
+//!   `circuit().wires` (i.e. `visualElements/visualElement` and `wires/wire`).
+//! - `remove_elements` removes only the requested elements; wires are left
+//!   untouched and are removed separately via `remove_wires`.
+//! - Errors are returned as `Result<_, String>`. Out-of-bounds indices fail
+//!   atomically without mutating XML, `dirty`, the cache, or the undo stacks.
+
+use digital_core::attrs::AttrValue;
+use digital_formats::xml::{XmlElement, XmlNode};
+use digital_formats::{CircuitData, DigElement, DigFile, DigWire};
+use std::collections::BTreeSet;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Maximum number of undo snapshots retained in memory.
+const MAX_UNDO_DEPTH: usize = 200;
+
+/// Default offset applied by [`SchematicDocument::duplicate`].
+pub const DUPLICATE_OFFSET: (i64, i64) = (40, 40);
+
+/// Pure-data clipboard fragment holding copied elements and internal wires.
+///
+/// Wire endpoints and element positions keep their original schematic
+/// coordinates; `paste` translates both by the caller-provided offset.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipboardFragment {
+    pub elements: Vec<DigElement>,
+    pub wires: Vec<DigWire>,
+}
+
+struct Snapshot {
+    root: XmlElement,
+    dirty: bool,
+}
+
+/// Lossless schematic document model.
+pub struct SchematicDocument {
+    pub file: DigFile,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+    circuit: CircuitData,
+    undo_stack: Vec<Snapshot>,
+    redo_stack: Vec<Snapshot>,
+}
+
+impl SchematicDocument {
+    /// Opens an existing `.dig` file from disk.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let file = DigFile::read(path)?;
+        Ok(Self::from_parts(file, Some(path.to_path_buf())))
+    }
+
+    /// Parses a `.dig` XML string into a clean (non-dirty, pathless) document.
+    pub fn from_xml(text: &str) -> Result<Self, String> {
+        let file = DigFile::parse(text, None).map_err(|e| e.to_string())?;
+        Ok(Self::from_parts(file, None))
+    }
+
+    /// Creates an empty, valid Digital circuit document (`version`, `attributes`,
+    /// `visualElements`, `wires`).
+    pub fn new_empty() -> Self {
+        let file = DigFile::parse(
+            r#"<?xml version="1.0" encoding="utf-8"?><circuit><version>1</version><attributes/><visualElements/><wires/></circuit>"#,
+            None,
+        )
+        .expect("static empty circuit XML must parse");
+        Self::from_parts(file, None)
+    }
+
+    fn from_parts(file: DigFile, path: Option<PathBuf>) -> Self {
+        let circuit = file.circuit();
+        Self {
+            file,
+            path,
+            dirty: false,
+            circuit,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    /// Cached typed view, kept in sync after every mutation and undo/redo.
+    pub fn circuit(&self) -> &CircuitData {
+        &self.circuit
+    }
+
+    /// Alias of [`Self::circuit`].
+    pub fn cached_circuit(&self) -> &CircuitData {
+        &self.circuit
+    }
+
+    /// Serialises the complete XML tree (lossless round-trip).
+    pub fn to_xml(&self) -> String {
+        self.file.to_xml()
+    }
+
+    /// Atomically saves to the current path (`None` path is an error).
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self.path.clone().ok_or_else(|| {
+            "cannot save document without a file path; use save_as() first".to_string()
+        })?;
+        self.save_to_path(&path)?;
+        Ok(())
+    }
+
+    /// Atomically saves to `path` and adopts it as the current path.
+    pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        self.save_to_path(path)?;
+        self.path = Some(path.to_path_buf());
+        self.refresh_origin();
+        Ok(())
+    }
+
+    fn save_to_path(&mut self, path: &Path) -> Result<(), String> {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(dir) = parent {
+            fs::create_dir_all(dir)
+                .map_err(|e| format!("failed to create directory {}: {e}", dir.display()))?;
+        }
+        let tmp = temp_sibling_path(path);
+        let text = self.file.to_xml();
+        let write_result = (|| -> Result<(), String> {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .map_err(|e| format!("failed to create {}: {e}", tmp.display()))?;
+            f.write_all(text.as_bytes())
+                .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
+            f.sync_all()
+                .map_err(|e| format!("failed to flush {}: {e}", tmp.display()))?;
+            drop(f);
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+
+        if let Err(first_err) = fs::rename(&tmp, path) {
+            // Some platforms refuse rename-over-existing; retry after removing
+            // the old file (tmp is already fully written and fsynced).
+            if path.exists() {
+                fs::remove_file(path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    format!(
+                        "failed to replace {}: {e} (initial rename: {first_err})",
+                        path.display()
+                    )
+                })?;
+            }
+            if let Err(second_err) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!(
+                    "failed to move {} to {}: {second_err} (initial rename: {first_err})",
+                    tmp.display(),
+                    path.display()
+                ));
+            }
+        }
+
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Moves the selected elements by `(dx, dy)` in schematic coordinates.
+    pub fn move_elements(&mut self, indices: &[usize], dx: i64, dy: i64) -> Result<(), String> {
+        let unique = self.checked_unique_element_indices(indices)?;
+        if unique.is_empty() || (dx == 0 && dy == 0) {
+            return Ok(());
+        }
+        self.begin_edit();
+        for i in unique {
+            let ve = self.element_node_mut(i).expect("validated element index");
+            let pos = ensure_child(ve, "pos");
+            let x = pos.attr_i64("x").unwrap_or(0);
+            let y = pos.attr_i64("y").unwrap_or(0);
+            set_attr(pos, "x", (x + dx).to_string());
+            set_attr(pos, "y", (y + dy).to_string());
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Sets the element's `Label` attribute. An empty label removes the `Label`
+    /// entry (Digital's default empty label), which `circuit()` reads as `""`.
+    pub fn set_element_label(&mut self, index: usize, label: &str) -> Result<(), String> {
+        self.set_element_attribute(index, "Label", AttrValue::Text(label.to_string()))
+    }
+
+    /// Updates an existing `<entry>` for `key` in place (keeping its value tag
+    /// and position, and replacing any stale `reference=` value), or appends
+    /// a new XStream `<entry><string>key</string>{value}</entry>`.
+    pub fn set_element_attribute(
+        &mut self,
+        index: usize,
+        key: &str,
+        value: AttrValue,
+    ) -> Result<(), String> {
+        if index >= self.element_count() {
+            return Err(format!("element index {index} out of bounds"));
+        }
+        if key.is_empty() {
+            return Err("attribute key must not be empty".to_string());
+        }
+        if key == "Label" && matches!(&value, AttrValue::Text(s) if s.is_empty()) {
+            return self.remove_element_attribute_entry(index, "Label");
+        }
+        self.begin_edit();
+        let ve = self
+            .element_node_mut(index)
+            .expect("validated element index");
+        let attrs_block = ensure_attrs_block(ve);
+        upsert_entry(attrs_block, key, &value);
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Appends a new `<visualElement>` and returns its element index.
+    /// Default `rotation` (0) and empty `Label` are omitted unless supplied in
+    /// `attrs`. New elements are appended without touching existing wires.
+    pub fn add_element(
+        &mut self,
+        element_name: &str,
+        pos: (i64, i64),
+        attrs: &[(String, AttrValue)],
+    ) -> usize {
+        self.begin_edit();
+        let mut ve = XmlElement::new("visualElement");
+        ve.children
+            .push(XmlNode::Element(text_el("elementName", element_name)));
+        let mut ea = XmlElement::new("elementAttributes");
+        for (k, v) in attrs {
+            if k == "Label" && matches!(v, AttrValue::Text(s) if s.is_empty()) {
+                continue;
+            }
+            upsert_entry(&mut ea, k, v);
+        }
+        ve.children.push(XmlNode::Element(ea));
+        let mut pos_el = XmlElement::new("pos");
+        set_attr(&mut pos_el, "x", pos.0.to_string());
+        set_attr(&mut pos_el, "y", pos.1.to_string());
+        ve.children.push(XmlNode::Element(pos_el));
+
+        self.ensure_visual_elements()
+            .children
+            .push(XmlNode::Element(ve));
+        self.finish_edit();
+        self.element_count() - 1
+    }
+
+    /// Removes the specified elements (only elements; wires are untouched).
+    pub fn remove_elements(&mut self, indices: &[usize]) -> Result<(), String> {
+        let unique = self.checked_unique_element_indices(indices)?;
+        if unique.is_empty() {
+            return Ok(());
+        }
+        let targets: BTreeSet<usize> = unique.into_iter().collect();
+        self.begin_edit();
+        if let Some(vis) = self.visual_elements_mut_opt() {
+            let mut seen = 0usize;
+            vis.children.retain(|node| {
+                if let XmlNode::Element(e) = node
+                    && e.name == "visualElement"
+                {
+                    let keep = !targets.contains(&seen);
+                    seen += 1;
+                    return keep;
+                }
+                true
+            });
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Removes wires by their index in `circuit().wires`.
+    pub fn remove_wires(&mut self, wire_indices: &[usize]) -> Result<(), String> {
+        let count = self.circuit.wires.len();
+        let mut unique: Vec<usize> = Vec::new();
+        for &i in wire_indices {
+            if i >= count {
+                return Err(format!("wire index {i} out of bounds (len {count})"));
+            }
+            if !unique.contains(&i) {
+                unique.push(i);
+            }
+        }
+        if unique.is_empty() {
+            return Ok(());
+        }
+        let targets: BTreeSet<usize> = unique.into_iter().collect();
+        self.begin_edit();
+        if let Some(wires_el) = self.wires_container_mut_opt() {
+            let mut seen = 0usize;
+            wires_el.children.retain(|node| {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    let keep = !targets.contains(&seen);
+                    seen += 1;
+                    return keep;
+                }
+                true
+            });
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Appends a `<wire>` and returns its wire index.
+    ///
+    /// Returns `None` (without side effects, dirty flag, or undo entry) for
+    /// zero-length wires (`p1 == p2`) or exact duplicates of an existing wire
+    /// (in either endpoint direction). Otherwise returns `Some(index)`.
+    pub fn add_wire(&mut self, p1: (i64, i64), p2: (i64, i64)) -> Option<usize> {
+        if p1 == p2 {
+            return None;
+        }
+        if self
+            .circuit
+            .wires
+            .iter()
+            .any(|w| (w.p1 == p1 && w.p2 == p2) || (w.p1 == p2 && w.p2 == p1))
+        {
+            return None;
+        }
+        self.begin_edit();
+        self.ensure_wires_container()
+            .children
+            .push(XmlNode::Element(make_wire_xml(p1, p2)));
+        self.finish_edit();
+        Some(self.circuit.wires.len() - 1)
+    }
+
+    /// Updates both endpoints of wire `index`.
+    pub fn update_wire_endpoints(
+        &mut self,
+        index: usize,
+        p1: (i64, i64),
+        p2: (i64, i64),
+    ) -> Result<(), String> {
+        if index >= self.circuit.wires.len() {
+            return Err(format!("wire index {index} out of bounds"));
+        }
+        if p1 == p2 {
+            return Err("wire endpoints must differ (zero-length wire)".to_string());
+        }
+        let current = self.circuit.wires[index];
+        if current.p1 == p1 && current.p2 == p2 {
+            return Ok(());
+        }
+        self.begin_edit();
+        if let Some(wires) = self.wires_container_mut_opt() {
+            let mut seen = 0usize;
+            for node in &mut wires.children {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    if seen == index {
+                        let p1_el = ensure_child(w, "p1");
+                        set_attr(p1_el, "x", p1.0.to_string());
+                        set_attr(p1_el, "y", p1.1.to_string());
+                        let p2_el = ensure_child(w, "p2");
+                        set_attr(p2_el, "x", p2.0.to_string());
+                        set_attr(p2_el, "y", p2.1.to_string());
+                        break;
+                    }
+                    seen += 1;
+                }
+            }
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Restores the XML snapshot from before the last edit. Byte-identical to
+    /// the previous `to_xml()` output.
+    pub fn undo(&mut self) -> bool {
+        let Some(snap) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = Snapshot {
+            root: self.file.root.clone(),
+            dirty: self.dirty,
+        };
+        self.redo_stack.push(current);
+        self.file.root = snap.root;
+        self.dirty = snap.dirty;
+        self.refresh_cache();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(snap) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = Snapshot {
+            root: self.file.root.clone(),
+            dirty: self.dirty,
+        };
+        self.undo_stack.push(current);
+        self.file.root = snap.root;
+        self.dirty = snap.dirty;
+        self.refresh_cache();
+        true
+    }
+
+    /// Copies the selected elements plus wires whose both endpoints (`p1` and
+    /// `p2`) coincide with positions of selected elements (internal wires).
+    pub fn copy_selection(&self, element_indices: &[usize]) -> ClipboardFragment {
+        let unique = self
+            .checked_unique_element_indices(element_indices)
+            .unwrap_or_default();
+        let positions: Vec<(i64, i64)> = unique
+            .iter()
+            .map(|&i| self.circuit.elements[i].pos)
+            .collect();
+        let elements: Vec<DigElement> = unique
+            .iter()
+            .map(|&i| self.circuit.elements[i].clone())
+            .collect();
+        let mut wires = Vec::new();
+        if !positions.is_empty() {
+            for w in &self.circuit.wires {
+                if positions.contains(&w.p1) && positions.contains(&w.p2) {
+                    wires.push(*w);
+                }
+            }
+        }
+        ClipboardFragment { elements, wires }
+    }
+
+    /// Pastes a clipboard fragment translated by exactly `offset` (no hidden
+    /// accumulation across consecutive pastes; callers wanting cascade offsets
+    /// pass increasing offsets). Internal wires of the fragment are pasted with
+    /// the same offset applied to both endpoints (even at `offset = (0,0)`).
+    /// Returns the indices of the newly added elements.
+    pub fn paste(&mut self, fragment: &ClipboardFragment, offset: (i64, i64)) -> Vec<usize> {
+        if fragment.elements.is_empty() && fragment.wires.is_empty() {
+            return Vec::new();
+        }
+        self.begin_edit();
+        let base = self.element_count();
+        let mut new_indices = Vec::with_capacity(fragment.elements.len());
+        for (n, el) in fragment.elements.iter().enumerate() {
+            let mut ve = XmlElement::new("visualElement");
+            ve.children
+                .push(XmlNode::Element(text_el("elementName", &el.element_name)));
+            let mut ea = XmlElement::new("elementAttributes");
+            for (k, v) in el.attributes.iter() {
+                upsert_entry(&mut ea, k, v);
+            }
+            ve.children.push(XmlNode::Element(ea));
+            let mut pos_el = XmlElement::new("pos");
+            set_attr(&mut pos_el, "x", (el.pos.0 + offset.0).to_string());
+            set_attr(&mut pos_el, "y", (el.pos.1 + offset.1).to_string());
+            ve.children.push(XmlNode::Element(pos_el));
+            self.ensure_visual_elements()
+                .children
+                .push(XmlNode::Element(ve));
+            new_indices.push(base + n);
+        }
+        if !fragment.wires.is_empty() {
+            let wires = self.ensure_wires_container();
+            for w in &fragment.wires {
+                let np1 = (w.p1.0 + offset.0, w.p1.1 + offset.1);
+                let np2 = (w.p2.0 + offset.0, w.p2.1 + offset.1);
+                wires
+                    .children
+                    .push(XmlNode::Element(make_wire_xml(np1, np2)));
+            }
+        }
+        self.finish_edit();
+        new_indices
+    }
+
+    /// Copies and immediately pastes the given elements with
+    /// [`DUPLICATE_OFFSET`] (`(40, 40)`), including internal wires, as a single
+    /// undoable step. Returns the new element indices.
+    pub fn duplicate(&mut self, indices: &[usize]) -> Vec<usize> {
+        let fragment = self.copy_selection(indices);
+        self.paste(&fragment, DUPLICATE_OFFSET)
+    }
+
+    // -----------------------------------------------------------------------
+    // Internals
+    // -----------------------------------------------------------------------
+
+    fn element_count(&self) -> usize {
+        self.circuit.elements.len()
+    }
+
+    fn checked_unique_element_indices(&self, indices: &[usize]) -> Result<Vec<usize>, String> {
+        let len = self.element_count();
+        let mut out: Vec<usize> = Vec::new();
+        for &i in indices {
+            if i >= len {
+                return Err(format!("element index {i} out of bounds (len {len})"));
+            }
+            if !out.contains(&i) {
+                out.push(i);
+            }
+        }
+        Ok(out)
+    }
+
+    fn begin_edit(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_DEPTH {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(Snapshot {
+            root: self.file.root.clone(),
+            dirty: self.dirty,
+        });
+        self.redo_stack.clear();
+    }
+
+    fn finish_edit(&mut self) {
+        self.dirty = true;
+        self.refresh_cache();
+    }
+
+    fn refresh_origin(&mut self) {
+        self.file.origin = self.path.clone();
+        self.circuit.origin = self.path.clone();
+    }
+
+    fn refresh_cache(&mut self) {
+        self.circuit = self.file.circuit();
+        self.refresh_origin();
+    }
+
+    fn remove_element_attribute_entry(&mut self, index: usize, key: &str) -> Result<(), String> {
+        if index >= self.element_count() {
+            return Err(format!("element index {index} out of bounds"));
+        }
+        self.begin_edit();
+        if let Some(ve) = self.element_node_mut(index) {
+            for node in &mut ve.children {
+                if let XmlNode::Element(ea) = node
+                    && ea.name == "elementAttributes"
+                {
+                    ea.children.retain(|c| {
+                        !(matches!(c, XmlNode::Element(e)
+                            if e.name == "entry" && entry_key(e).as_deref() == Some(key)))
+                    });
+                }
+            }
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
+    fn visual_elements_mut_opt(&mut self) -> Option<&mut XmlElement> {
+        self.file.root.children.iter_mut().find_map(|n| match n {
+            XmlNode::Element(e) if e.name == "visualElements" => Some(e),
+            _ => None,
+        })
+    }
+
+    fn ensure_visual_elements(&mut self) -> &mut XmlElement {
+        if self.visual_elements_mut_opt().is_none() {
+            let pos = self
+                .file
+                .root
+                .children
+                .iter()
+                .position(|n| matches!(n, XmlNode::Element(e) if e.name == "wires"));
+            let node = XmlNode::Element(XmlElement::new("visualElements"));
+            match pos {
+                Some(i) => self.file.root.children.insert(i, node),
+                None => self.file.root.children.push(node),
+            }
+        }
+        self.visual_elements_mut_opt()
+            .expect("visualElements exists")
+    }
+
+    fn wires_container_mut_opt(&mut self) -> Option<&mut XmlElement> {
+        self.file.root.children.iter_mut().find_map(|n| match n {
+            XmlNode::Element(e) if e.name == "wires" => Some(e),
+            _ => None,
+        })
+    }
+
+    fn ensure_wires_container(&mut self) -> &mut XmlElement {
+        if self.wires_container_mut_opt().is_none() {
+            self.file
+                .root
+                .children
+                .push(XmlNode::Element(XmlElement::new("wires")));
+        }
+        self.wires_container_mut_opt().expect("wires exists")
+    }
+
+    fn element_node_mut(&mut self, index: usize) -> Option<&mut XmlElement> {
+        let vis = self.file.root.children.iter_mut().find_map(|n| match n {
+            XmlNode::Element(e) if e.name == "visualElements" => Some(e),
+            _ => None,
+        })?;
+        vis.children
+            .iter_mut()
+            .filter_map(|n| match n {
+                XmlNode::Element(e) if e.name == "visualElement" => Some(e),
+                _ => None,
+            })
+            .nth(index)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// XML helpers
+// ---------------------------------------------------------------------------
+
+fn text_el(name: &str, text: &str) -> XmlElement {
+    let mut e = XmlElement::new(name);
+    if !text.is_empty() {
+        e.children.push(XmlNode::Text(text.to_string()));
+    }
+    e
+}
+
+fn set_attr(el: &mut XmlElement, name: &str, value: String) {
+    if let Some(pair) = el.attrs.iter_mut().find(|(k, _)| k == name) {
+        pair.1 = value;
+    } else {
+        el.attrs.push((name.to_string(), value));
+    }
+}
+
+fn ensure_child<'a>(parent: &'a mut XmlElement, name: &str) -> &'a mut XmlElement {
+    let pos = parent
+        .children
+        .iter()
+        .position(|n| matches!(n, XmlNode::Element(e) if e.name == name));
+    let idx = match pos {
+        Some(i) => i,
+        None => {
+            let insert_at = if name == "pos" {
+                parent.children.len()
+            } else {
+                parent
+                    .children
+                    .iter()
+                    .position(|n| matches!(n, XmlNode::Element(e) if e.name == "pos"))
+                    .unwrap_or(parent.children.len())
+            };
+            parent
+                .children
+                .insert(insert_at, XmlNode::Element(XmlElement::new(name)));
+            insert_at
+        }
+    };
+    match &mut parent.children[idx] {
+        XmlNode::Element(e) => e,
+        XmlNode::Text(_) => unreachable!(),
+    }
+}
+
+fn ensure_attrs_block(ve: &mut XmlElement) -> &mut XmlElement {
+    ensure_child(ve, "elementAttributes")
+}
+
+fn entry_key(entry: &XmlElement) -> Option<String> {
+    entry
+        .element_children()
+        .next()
+        .map(|k| k.deep_text().trim().to_string())
+}
+
+fn upsert_entry(block: &mut XmlElement, key: &str, value: &AttrValue) {
+    for node in &mut block.children {
+        if let XmlNode::Element(entry) = node
+            && entry.name == "entry"
+            && entry_key(entry).as_deref() == Some(key)
+        {
+            let value_pos = entry
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| matches!(n, XmlNode::Element(_)))
+                .nth(1)
+                .map(|(i, _)| i);
+            let existing = value_pos.and_then(|i| match &entry.children[i] {
+                XmlNode::Element(e) => Some(e),
+                XmlNode::Text(_) => None,
+            });
+            let new_val = attr_value_to_xml(key, value, existing);
+            match value_pos {
+                Some(i) => entry.children[i] = XmlNode::Element(new_val),
+                None => entry.children.push(XmlNode::Element(new_val)),
+            }
+            return;
+        }
+    }
+    let mut entry = XmlElement::new("entry");
+    entry
+        .children
+        .push(XmlNode::Element(text_el("string", key)));
+    entry
+        .children
+        .push(XmlNode::Element(attr_value_to_xml(key, value, None)));
+    block.children.push(XmlNode::Element(entry));
+}
+
+fn attr_value_to_xml(key: &str, value: &AttrValue, existing: Option<&XmlElement>) -> XmlElement {
+    match value {
+        AttrValue::Text(s) => {
+            let tag = if let Some(ex) = existing {
+                if key == "rotation" && ex.name == "rotation" {
+                    let mut e = XmlElement::new("rotation");
+                    e.attrs.push(("rotation".to_string(), s.clone()));
+                    return e;
+                }
+                ex.name.clone()
+            } else if key == "rotation" {
+                let mut e = XmlElement::new("rotation");
+                e.attrs.push(("rotation".to_string(), s.clone()));
+                return e;
+            } else if (key == "Bits" || key == "Width") && s.trim().parse::<i64>().is_ok() {
+                "int".to_string()
+            } else {
+                "string".to_string()
+            };
+            text_el(&tag, s)
+        }
+        AttrValue::Tagged {
+            tag,
+            attrs,
+            children,
+            text,
+        } => {
+            let mut e = XmlElement {
+                name: tag.clone(),
+                attrs: attrs.clone(),
+                children: Vec::new(),
+            };
+            for c in children {
+                e.children
+                    .push(XmlNode::Element(attr_value_to_xml(key, c, None)));
+            }
+            if !text.is_empty() {
+                e.children.push(XmlNode::Text(text.clone()));
+            }
+            e
+        }
+    }
+}
+
+fn make_wire_xml(p1: (i64, i64), p2: (i64, i64)) -> XmlElement {
+    let mut w = XmlElement::new("wire");
+    let mut a = XmlElement::new("p1");
+    set_attr(&mut a, "x", p1.0.to_string());
+    set_attr(&mut a, "y", p1.1.to_string());
+    let mut b = XmlElement::new("p2");
+    set_attr(&mut b, "x", p2.0.to_string());
+    set_attr(&mut b, "y", p2.1.to_string());
+    w.children.push(XmlNode::Element(a));
+    w.children.push(XmlNode::Element(b));
+    w
+}
+
+fn temp_sibling_path(target: &Path) -> PathBuf {
+    let mut name = target
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".tmp");
+    let candidate = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join(&name),
+        _ => PathBuf::from(&name),
+    };
+    if candidate.exists() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        name.push(format!(".{}-{stamp}", std::process::id()));
+        return candidate.with_file_name(name);
+    }
+    candidate
+}
+
+#[cfg(test)]
+struct TempDirGuard(PathBuf);
+
+#[cfg(test)]
+impl TempDirGuard {
+    fn new(tag: &str) -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "digital-rs-doc-{tag}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<circuit customRootAttr="keepme">
+  <version>1</version>
+  <attributes>
+    <entry>
+      <string>shapeType</string>
+      <shapeType>CUSTOM</shapeType>
+    </entry>
+  </attributes>
+  <visualElements>
+    <visualElement>
+      <elementName>And</elementName>
+      <elementAttributes>
+        <entry><string>Label</string><string>G1</string></entry>
+        <entry><string>Bits</string><int>4</int></entry>
+        <entry><string>unknownAttr</string><unknownType a="b"><inner>xyz</inner></unknownType></entry>
+      </elementAttributes>
+      <pos x="600" y="240"/>
+    </visualElement>
+    <visualElement>
+      <elementName>Not</elementName>
+      <elementAttributes>
+        <entry><string>rotation</string><rotation rotation="3"/></entry>
+      </elementAttributes>
+      <pos x="800" y="240"/>
+    </visualElement>
+  </visualElements>
+  <wires>
+    <wire><p1 x="600" y="240"/><p2 x="800" y="240"/></wire>
+    <wire><p1 x="800" y="240"/><p2 x="900" y="240"/></wire>
+  </wires>
+  <customExtension foo="bar"><payload>preserve &amp; me</payload></customExtension>
+</circuit>"#;
+
+    fn external_sample_path() -> Option<PathBuf> {
+        let p = PathBuf::from(
+            "D:/digital-ref/Digital-v0.31/Digital/examples/combinatorial/FullAdder.dig",
+        );
+        if p.exists() { Some(p) } else { None }
+    }
+
+    #[test]
+    fn lossless_roundtrip_preserves_unknown_xml_and_circuit() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        assert!(!doc.dirty);
+        assert_eq!(doc.circuit().elements.len(), 2);
+        assert_eq!(doc.circuit().wires.len(), 2);
+        assert_eq!(doc.circuit().attributes.string("shapeType"), "CUSTOM");
+        assert!(doc.file.root.attr("customRootAttr").is_some());
+        assert!(doc.file.root.child("customExtension").is_some());
+
+        let dir = TempDirGuard::new("rt");
+        let p = dir.0.join("round.dig");
+        doc.save_as(&p).unwrap();
+        assert!(!doc.dirty);
+        assert_eq!(doc.path.as_deref(), Some(p.as_path()));
+
+        let reopened = SchematicDocument::open(&p).unwrap();
+        assert_eq!(reopened.to_xml(), doc.to_xml());
+        assert_eq!(reopened.circuit().elements, doc.circuit().elements);
+        assert_eq!(reopened.circuit().wires, doc.circuit().wires);
+        assert_eq!(
+            reopened.circuit().elements[0].attributes.get("unknownAttr"),
+            doc.circuit().elements[0].attributes.get("unknownAttr")
+        );
+        assert!(reopened.file.root.child("customExtension").is_some());
+    }
+
+    #[test]
+    fn external_full_adder_roundtrips_and_edits() {
+        let Some(p) = external_sample_path() else {
+            eprintln!("skipping external corpus: not found");
+            return;
+        };
+        let mut doc = SchematicDocument::open(&p).unwrap();
+        let orig = doc.to_xml();
+        assert!(doc.circuit().elements.len() > 5);
+        doc.move_elements(&[0, 1], 20, -20).unwrap();
+        assert_ne!(doc.to_xml(), orig);
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), orig);
+        assert!(!doc.dirty);
+    }
+
+    #[test]
+    fn new_empty_is_valid_and_editable() {
+        let mut doc = SchematicDocument::new_empty();
+        assert_eq!(doc.circuit().version, "1");
+        assert_eq!(doc.circuit().elements.len(), 0);
+        assert_eq!(doc.circuit().wires.len(), 0);
+        let i = doc.add_element("And", (100, 200), &[]);
+        assert_eq!(i, 0);
+        assert_eq!(doc.circuit().elements[0].pos, (100, 200));
+        assert_eq!(doc.circuit().elements[0].attributes.rotation(), 0);
+        assert_eq!(doc.circuit().elements[0].attributes.label(), "");
+        let w = doc.add_wire((100, 200), (120, 200));
+        assert_eq!(w, Some(0));
+        assert!(SchematicDocument::from_xml(&doc.to_xml()).is_ok());
+        assert!(doc.save().is_err(), "save without path must fail clearly");
+    }
+
+    #[test]
+    fn move_elements_updates_positions_and_handles_duplicate_indices() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.move_elements(&[0, 0], 10, -5).unwrap();
+        assert_eq!(doc.circuit().elements[0].pos, (610, 235));
+        assert_eq!(doc.circuit().elements[1].pos, (800, 240));
+        assert!(doc.dirty);
+    }
+
+    #[test]
+    fn label_and_generic_attribute_updates_keep_xstream_format() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.set_element_label(0, "Sum & Carry").unwrap();
+        assert_eq!(doc.circuit().elements[0].attributes.label(), "Sum & Carry");
+        let xml = doc.to_xml();
+        assert!(xml.contains("<string>Sum &amp; Carry</string>"));
+
+        // Updating existing int entry keeps <int> tag.
+        doc.set_element_attribute(0, "Bits", AttrValue::Text("8".into()))
+            .unwrap();
+        assert_eq!(doc.circuit().elements[0].attributes.bits(), 8);
+        assert!(doc.to_xml().contains("<int>8</int>"));
+
+        // New attribute insertion.
+        doc.set_element_attribute(0, "mirror", AttrValue::Text("true".into()))
+            .unwrap();
+        assert!(doc.circuit().elements[0].attributes.mirror());
+
+        // Rotation update on element that had no rotation entry.
+        doc.set_element_attribute(0, "rotation", AttrValue::Text("2".into()))
+            .unwrap();
+        assert_eq!(doc.circuit().elements[0].attributes.rotation(), 2);
+
+        // Empty label removes entry, circuit() still reads "".
+        doc.set_element_label(0, "").unwrap();
+        assert_eq!(doc.circuit().elements[0].attributes.label(), "");
+        assert!(doc.circuit().elements[0].attributes.get("Label").is_none());
+    }
+
+    #[test]
+    fn add_remove_elements_and_wires_indices_and_reparse() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        let idx = doc.add_element(
+            "Or",
+            (50, 60),
+            &[("Label".to_string(), AttrValue::text("O1"))],
+        );
+        assert_eq!(idx, 2);
+        assert_eq!(doc.circuit().elements.len(), 3);
+        assert_eq!(doc.circuit().elements[2].attributes.label(), "O1");
+
+        doc.remove_elements(&[0]).unwrap();
+        assert_eq!(doc.circuit().elements.len(), 2);
+        assert_eq!(doc.circuit().elements[0].element_name, "Not");
+        assert_eq!(doc.circuit().elements[1].element_name, "Or");
+
+        doc.remove_wires(&[1, 1]).unwrap();
+        assert_eq!(doc.circuit().wires.len(), 1);
+        assert_eq!(doc.circuit().wires[0].p1, (600, 240));
+
+        let reparsed = DigFile::parse(&doc.to_xml(), None).unwrap();
+        assert_eq!(reparsed.circuit().elements.len(), 2);
+        assert_eq!(reparsed.circuit().wires.len(), 1);
+    }
+
+    #[test]
+    fn add_wire_skips_zero_length_and_duplicates() {
+        let mut doc = SchematicDocument::new_empty();
+        assert_eq!(doc.add_wire((5, 5), (5, 5)), None);
+        assert!(!doc.dirty);
+        assert!(!doc.can_undo());
+        assert_eq!(doc.add_wire((0, 0), (20, 0)), Some(0));
+        assert_eq!(doc.add_wire((0, 0), (20, 0)), None);
+        assert_eq!(doc.add_wire((20, 0), (0, 0)), None);
+        assert_eq!(doc.circuit().wires.len(), 1);
+        doc.update_wire_endpoints(0, (0, 0), (40, 0)).unwrap();
+        assert_eq!(doc.circuit().wires[0].p2, (40, 0));
+    }
+
+    #[test]
+    fn undo_redo_multiple_steps_restores_exact_xml() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        let xml0 = doc.to_xml();
+        doc.move_elements(&[0], 40, 0).unwrap();
+        let xml1 = doc.to_xml();
+        doc.set_element_label(1, "INV").unwrap();
+        let xml2 = doc.to_xml();
+        doc.remove_elements(&[0]).unwrap();
+        let xml3 = doc.to_xml();
+
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml2);
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml1);
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+        assert!(!doc.dirty);
+        assert!(!doc.undo());
+
+        assert!(doc.redo());
+        assert_eq!(doc.to_xml(), xml1);
+        assert!(doc.redo());
+        assert!(doc.redo());
+        assert_eq!(doc.to_xml(), xml3);
+        assert!(doc.dirty);
+        assert!(!doc.redo());
+    }
+
+    #[test]
+    fn new_edit_clears_redo_stack() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.move_elements(&[0], 20, 0).unwrap();
+        assert!(doc.undo());
+        assert!(doc.can_redo());
+        doc.move_elements(&[1], 20, 0).unwrap();
+        assert!(!doc.can_redo());
+        assert!(!doc.redo());
+    }
+
+    #[test]
+    fn atomic_save_overwrites_existing_without_leftover_tmp() {
+        let dir = TempDirGuard::new("atomic");
+        let p = dir.0.join("save.dig");
+        fs::write(&p, "old content that is much longer than new".repeat(100)).unwrap();
+        let mut doc = SchematicDocument::new_empty();
+        doc.save_as(&p).unwrap();
+        assert!(!doc.dirty);
+        assert!(!dir.0.join("save.dig.tmp").exists());
+        let first = fs::read_to_string(&p).unwrap();
+        assert_eq!(first, doc.to_xml());
+
+        doc.add_element("XOr", (10, 20), &[]);
+        assert!(doc.dirty);
+        doc.save().unwrap();
+        assert!(!doc.dirty);
+        assert!(!dir.0.join("save.dig.tmp").exists());
+        assert_ne!(fs::read_to_string(&p).unwrap(), first);
+        let reopened = SchematicDocument::open(&p).unwrap();
+        assert_eq!(reopened.circuit().elements.len(), 1);
+    }
+
+    #[test]
+    fn clipboard_paste_offsets_elements_and_internal_wires() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        // Select elements 0 and 1: wire 0 connects (600,240)-(800,240), wire 1 has external end (900,240).
+        let frag = doc.copy_selection(&[0, 1]);
+        assert_eq!(frag.elements.len(), 2);
+        assert_eq!(frag.wires.len(), 1);
+
+        let new_idx = doc.paste(&frag, (100, 200));
+        assert_eq!(new_idx, vec![2, 3]);
+        assert_eq!(doc.circuit().elements[2].pos, (700, 440));
+        assert_eq!(doc.circuit().elements[3].pos, (900, 440));
+        assert_eq!(doc.circuit().wires.len(), 3);
+        assert_eq!(doc.circuit().wires[2].p1, (700, 440));
+        assert_eq!(doc.circuit().wires[2].p2, (900, 440));
+
+        // Second paste with a different offset is caller-controlled, not cumulative.
+        let second = doc.paste(&frag, (200, 0));
+        assert_eq!(second, vec![4, 5]);
+        assert_eq!(doc.circuit().elements[4].pos, (800, 240));
+    }
+
+    #[test]
+    fn clipboard_filters_external_wires_and_duplicate_translates() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        let frag = doc.copy_selection(&[0]);
+        assert_eq!(frag.elements.len(), 1);
+        assert!(frag.wires.is_empty(), "external wires must not be copied");
+
+        let dup = doc.duplicate(&[0, 1]);
+        assert_eq!(dup, vec![2, 3]);
+        assert_eq!(doc.circuit().elements[2].pos, (640, 280));
+        assert_eq!(doc.circuit().elements[3].pos, (840, 280));
+        assert_eq!(doc.circuit().wires.len(), 3);
+        assert_eq!(doc.circuit().wires[2].p1, (640, 280));
+        assert_eq!(doc.circuit().wires[2].p2, (840, 280));
+        assert!(doc.undo());
+        assert_eq!(doc.circuit().elements.len(), 2);
+    }
+
+    #[test]
+    fn out_of_bounds_errors_do_not_pollute_state_or_dirty() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        let xml = doc.to_xml();
+        assert!(doc.move_elements(&[0, 99], 10, 10).is_err());
+        assert!(doc.set_element_label(99, "bad").is_err());
+        assert!(
+            doc.set_element_attribute(99, "Bits", AttrValue::text("2"))
+                .is_err()
+        );
+        assert!(doc.remove_elements(&[99]).is_err());
+        assert!(doc.remove_wires(&[0, 99]).is_err());
+        assert!(doc.update_wire_endpoints(99, (0, 0), (1, 1)).is_err());
+        assert_eq!(doc.to_xml(), xml);
+        assert!(!doc.dirty);
+        assert!(!doc.can_undo());
+    }
+}
