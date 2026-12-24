@@ -8,6 +8,8 @@ members = [
     "crates/digital-hgs",
     "crates/digital-components",
     "crates/digital-cli",
+    "crates/digital-ui",
+    "crates/digital-scene",
 ]
 
 [workspace.package]
