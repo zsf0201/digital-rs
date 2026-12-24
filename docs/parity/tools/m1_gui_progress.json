@@ -1,8 +1,8 @@
 {
   "updated": "2026-12-24",
-  "phase": "round2-m1-gui",
-  "head_commit": "6c9c237",
-  "overall": "G1 done; G2-G6 pending",
+  "phase": "round2-m1-gui + m2-m4-parallel",
+  "head_commit": "98e89d5",
+  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed by 10 subagents; packaging smoke passed; view wiring and remaining gaps listed below",
   "slices": {
     "G1": {
       "name": "design-system foundation",
@@ -17,45 +17,111 @@
         "scripts/check_i18n.py"
       ],
       "verification": {
-        "digital_ui_tests": "10/10",
+        "digital_ui_tests": "10/10 (at G1; now 127)",
         "i18n_keys": 191,
-        "i18n_gate": "ok (skips legacy crates/app/src/{main,text_input}.rs until G4)",
+        "i18n_gate": "ok",
         "fmt": "pass",
         "clippy_new_crates": "pass",
         "check_docs": "pass",
-        "gen_tokens_check": "pass",
-        "cli_baselines": "not rerun (no backend changes)"
+        "gen_tokens_check": "pass"
       }
     },
     "G2": {
       "name": "digital-scene schematic geometry, hit test, themed draw list, camera",
-      "status": "pending",
-      "notes": "grid=10 world units; pins via digital_components::pins::element_pins; Palette u32 RGBA decoupled from gpui; LOD zoom<0.6 hide pin names, <0.4 outline+refdes only"
+      "status": "done",
+      "commit": "ba00724",
+      "outputs": [
+        "crates/digital-scene/src/{camera,draw,geom,hit_test,palette,schematic,shapes,text,lib}.rs",
+        "crates/digital-scene/src/waveform.rs",
+        "crates/digital-scene/src/text_format.rs"
+      ],
+      "verification": {
+        "digital_scene_tests": "48 (37 unit + 11 text_format)"
+      }
     },
     "G3": {
       "name": "builder probes + app document model (open/atomic save, edit command stack, undo/redo, clipboard)",
-      "status": "pending",
-      "notes": "DigFile.root lossless XML is source of truth; new builder API returning ModelProbes (top-level element pins + wire coord -> SignalId) without changing existing CLI behavior"
+      "status": "done",
+      "commit": "ba00724",
+      "outputs": [
+        "crates/digital-components/src/builder.rs (probes)",
+        "crates/digital-components/tests/model_probes.rs (6)",
+        "crates/app/src/document.rs",
+        "crates/app/tests/atomic_save.rs (12)"
+      ]
     },
     "G4": {
       "name": "new GPUI shell + canvas + simulation + editing interactions",
-      "status": "pending",
-      "notes": "custom titlebar via WindowOptions.appears_transparent; window.minimize_window/zoom_window/remove_window; 260ms theme lerp transition; keep CLI dispatch before GPUI init"
+      "status": "done",
+      "commit": "ba00724",
+      "outputs": [
+        "crates/app/src/{main,app,canvas,commands,simulation,library,palette_state,shortcuts,text_input,theme_fade,theme_map,toast,lib}.rs"
+      ],
+      "verification": {
+        "app_tests": "68 (56 unit + 12 atomic_save)",
+        "real_windows_smoke": "debug build screenshots: clear_light/clear_dark/frost_light/frost_dark + settings/shortcuts/about/palette/theme_menu/menu/switch_frost"
+      }
     },
     "G5": {
       "name": "Ctrl+K palette, Ctrl+, settings, language switch, theme switcher, shortcuts, toast",
-      "status": "pending",
-      "notes": "remove LEGACY_FILES skip in check_i18n.py after shell rewrite"
+      "status": "done",
+      "commit": "ba00724",
+      "outputs": [
+        "crates/app/src/dialogs.rs",
+        "crates/app/src/skin.rs",
+        "crates/digital-ui/src/{i18n_data,help,help_data,value_format}.rs",
+        "scripts/{check_lang,gen_i18n_data,gen_help_data}.py"
+      ],
+      "verification": {
+        "i18n_gate": "ok (222 new UI keys, 1634 lang keys)",
+        "lang_gate": "ok (1634 keys, 7 languages, zh 100%)"
+      }
     },
     "G6": {
       "name": "full verification, real Windows smoke, docs/memory update, Chinese commit+push",
-      "status": "pending"
+      "status": "done",
+      "commit": "98e89d5",
+      "verification": {
+        "cargo_test_workspace": "575 passed / 0 failed",
+        "clippy": "pass (-D warnings)",
+        "fmt": "pass",
+        "check_docs": "pass (11 files / 146 IDs / 0 errors)",
+        "gen_tokens_check": "pass",
+        "check_i18n": "pass",
+        "check_lang": "pass",
+        "cli_examples_baseline": "98/98 passed, exit-code 98/98",
+        "cli_dig_test_baseline": "176/180 passed, exit-code 180/180 (4 expected Java failures)",
+        "packaging": "scripts/package.ps1 -GuiSmoke exit 0; dist/Digital-RS-0.1.0-setup.exe 4.83 MB; dist/Digital-RS-0.1.0-portable-win64.zip 7.11 MB (340 entries); release CLI test FullAdder passed; GUI alive 4s"
+      }
     }
+  },
+  "round2_m2_m4": {
+    "status": "landed (modules implemented and tested; some UI wiring pending)",
+    "commits": {
+      "8f968ef": "core recorder/data table/noise-oscillation diagnostics + scene waveform/text_format",
+      "e76a945": "components pins geometry (Div/BarrelShifter/BitCount/RS_FF/Button/DipSwitch/7-seg/LED/matrix/VGA/Keyboard/MIDI/Telnet/External) + peripherals models + digital-plugin-host (ABI 1, wasmi sandbox, registry)",
+      "a63b269": "digital-fsm: model, .fsm lossless IO, expr/value_parser, transition_table/qm/truth_table, optimizer/permute/transitions, editor/svg/demos",
+      "af82882": "digital-analysis: truth_table, expression (9 formatters, LaTeX, NAnd/NOr/NInputs), quinemc, misc",
+      "00c4795": "digital-hdl (VHDL/Verilog/testbench/skipHDL/clock divider/External/toolchain 67 templates) + digital-hgs template mode",
+      "c53726b": "digital-formats importer/png_export/zip_export/table_export + digital-cli test_runner parallel/timeout/report/--lang + cli_golden",
+      "98e89d5": "packaging/NSIS/package.ps1/bench.py/ci.yml/atomic_save tests"
+    },
+    "remaining_gaps": [
+      "digital-ui::views/** and widgets.rs (waveform/test/FSM/HDL/truth table/data editor/attribute dialog/plugin manager/help center) not wired into app.rs shell yet",
+      "remote.rs (GUI-10) and update.rs (GUI-09) not wired into app.rs; update HTTPS not tested online",
+      "S9 config.rs reliability changes (unknown-key preservation, corrupt backup, ConfigLoadReport) not merged into main tree (main config.rs is the 8-theme version)",
+      "peripherals::instantiate_peripheral not wired into elements::instantiate; StepperMotor invertOutput default should be true",
+      "ANALYSE-01/05/07/08/09/11 and parts of 04/10 not done (Karnaugh map, circuit builder, GAL/ATF, dependency analyser, speed test)",
+      "SVG shape long tail (Seven-Seg-Hex, DIL/LAYOUT chips, Counter etc.); check_cli_commands.py not rerun",
+      "no ghdl/iverilog in environment: generated HDL not really compiled; EXT-01/02 co-simulation untested",
+      "real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 not measured; CI not run on GitHub; frosted theme on light wallpaper not verified"
+    ]
   },
   "constraints": [
     "no raw colors or magic numbers in view code; all colors/layout from Theme tokens",
     "all UI text via digital_ui::t(lang, key)",
     "do not touch .security/scan-config.json",
-    "confirm D-01..D-04 and Q1/Q2/Q3/Q4/Q5/Q8/Q10/Q12 with user before M4 or changing legacy observable behavior"
+    "confirm D-01..D-04 and Q1/Q2/Q3/Q4/Q5/Q8/Q10/Q12 with user before M4 or changing legacy observable behavior",
+    "Chinese commit messages required"
   ]
 }
