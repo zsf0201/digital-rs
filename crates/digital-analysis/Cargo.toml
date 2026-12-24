@@ -2,5 +2,8 @@
 name = "digital-analysis"
 version.workspace = true
 edition.workspace = true
+description = "Analysis and synthesis: truth tables, Quine-McCluskey, Karnaugh maps, expressions, circuit builder, GAL/ATF export"
 
 [dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }
