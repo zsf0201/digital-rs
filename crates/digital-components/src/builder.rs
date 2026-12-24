@@ -85,11 +85,33 @@ impl UnionFind {
     }
 }
 
+/// Maps top-level schematic elements and wires to the model signals that
+/// carry their logic values.
+///
+/// Returned by [`create_model_with_library_and_probes`]. All indices refer to
+/// the top-level [`CircuitData`] passed to the builder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelProbes {
+    /// One entry per top-level `circuit.elements` item, in declaration order.
+    /// Each row follows the pin order of `pins::element_pins` for built-in
+    /// elements or `pins::custom_element_pins` for subcircuit instances.
+    /// Ignored elements (drawing, test vectors, code fragments) have an empty
+    /// row; pins without a resolved net are `None`.
+    pub element_pins: Vec<Vec<Option<SignalId>>>,
+    /// One entry per top-level `circuit.wires` item; the resolved signal of
+    /// the net containing both wire endpoints, or `None` when the net has no
+    /// model signal.
+    pub wires: Vec<Option<SignalId>>,
+}
+
 struct FlatElement {
     ns: usize,
     el: DigElement,
     pins: Vec<ElemPin>,
     out_sig: Vec<Option<SignalId>>,
+    /// Index of the source element in the top-level circuit (`None` for
+    /// elements flattened from nested subcircuits).
+    src_index: Option<usize>,
 }
 
 /// A circuit ready for flattening: either the raw (non-generic) circuit or
@@ -122,10 +144,18 @@ struct Flattener<'a> {
     wire_points: HashSet<Coord>,
     tunnels: Vec<(usize, String, (i64, i64))>,
     next_ns: usize,
+    collect_probes: bool,
+    /// Top-level elements' pin positions in parent coordinates, in declaration
+    /// order. Empty rows are either ignored elements or pinless subcircuits.
+    top_pin_coords: Vec<Vec<(i64, i64)>>,
+    /// Top-level subcircuit instances (their pins are resolved through links).
+    top_subcircuits: Vec<usize>,
+    /// Top-level wire endpoints in `circuit.wires` order.
+    top_wire_ends: Vec<((i64, i64), (i64, i64))>,
 }
 
 impl<'a> Flattener<'a> {
-    fn new(library: &'a Library) -> Self {
+    fn new(library: &'a Library, collect_probes: bool) -> Self {
         Flattener {
             library,
             generic: GenericResolver::new(library),
@@ -136,6 +166,10 @@ impl<'a> Flattener<'a> {
             wire_points: HashSet::new(),
             tunnels: Vec::new(),
             next_ns: 1,
+            collect_probes,
+            top_pin_coords: Vec::new(),
+            top_subcircuits: Vec::new(),
+            top_wire_ends: Vec::new(),
         }
     }
 
@@ -173,9 +207,18 @@ impl<'a> Flattener<'a> {
             )));
         }
 
+        if self.collect_probes && !is_child {
+            self.top_pin_coords = vec![Vec::new(); circuit.elements.len()];
+            self.top_subcircuits.clear();
+            self.top_wire_ends.clear();
+        }
+
         for w in &circuit.wires {
             let a = (ns, w.p1.0, w.p1.1);
             let b = (ns, w.p2.0, w.p2.1);
+            if self.collect_probes && !is_child {
+                self.top_wire_ends.push((w.p1, w.p2));
+            }
             self.wire_edges.push((a, b));
             self.wire_points.insert(a);
             self.wire_points.insert(b);
@@ -216,6 +259,10 @@ impl<'a> Flattener<'a> {
                 };
                 let ports = subcircuit_ports(&child_input.data)?;
                 let parent_pins = custom_element_pins(el, &child_input.data, &ports)?;
+                if self.collect_probes && !is_child {
+                    self.top_pin_coords[ei] = parent_pins.iter().map(|p| p.pos).collect();
+                    self.top_subcircuits.push(ei);
+                }
                 let child_ns = self.next_ns;
                 self.next_ns += 1;
                 for pp in &parent_pins {
@@ -239,11 +286,15 @@ impl<'a> Flattener<'a> {
                 }
             }
             let pins = element_pins(&inst)?;
+            if self.collect_probes && !is_child {
+                self.top_pin_coords[ei] = pins.iter().map(|p| p.pos).collect();
+            }
             self.elements.push(FlatElement {
                 ns,
                 el: inst,
                 pins,
                 out_sig: Vec::new(),
+                src_index: if is_child { None } else { Some(ei) },
             });
         }
         Ok(())
@@ -275,6 +326,28 @@ pub fn create_model_with_library(
     library: &Library,
 ) -> Result<Model, CoreError> {
     build_model(circuit, library, None)
+}
+
+/// Builds a model together with [`ModelProbes`], mapping every top-level
+/// element pin and wire to the generated model signal that carries its value.
+///
+/// The returned model is identical to [`create_model_with_library`]. Generic
+/// top-level circuits are resolved as usual, but their probes are currently
+/// placeholders (empty pin rows and `None` wires) because generic resolution
+/// may rewrite elements and wires. Nested generic subcircuits are fully
+/// supported because their parent pins are mapped from the resolved child
+/// ports.
+pub fn create_model_with_library_and_probes(
+    circuit: &CircuitData,
+    library: &Library,
+) -> Result<(Model, ModelProbes), CoreError> {
+    let mut model = Model::new();
+    let osc = circuit
+        .attributes
+        .int_or("oscillationDetectionCounter", 1000);
+    model.oscillation_detection_counter = if osc <= 0 { 1000 } else { osc as u32 };
+    let probes = build_into_with_probes(&mut model, circuit, library, None, true)?;
+    Ok((model, probes))
 }
 
 /// Builds a model from a circuit using the `generic` code of the test case
@@ -549,8 +622,19 @@ fn build_into(
     library: &Library,
     testcase_generic: Option<&str>,
 ) -> Result<(), CoreError> {
-    let mut fl = Flattener::new(library);
-    let top = if circuit.attributes.bool_or("isGeneric", false) {
+    build_into_with_probes(model, circuit, library, testcase_generic, false).map(|_| ())
+}
+
+fn build_into_with_probes(
+    model: &mut Model,
+    circuit: &CircuitData,
+    library: &Library,
+    testcase_generic: Option<&str>,
+    want_probes: bool,
+) -> Result<ModelProbes, CoreError> {
+    let top_is_generic = circuit.attributes.bool_or("isGeneric", false);
+    let mut fl = Flattener::new(library, want_probes && !top_is_generic);
+    let top = if top_is_generic {
         let rc = fl.generic.resolve_top(circuit, testcase_generic)?;
         ResolvedInput {
             data: rc.circuit,
@@ -656,6 +740,9 @@ fn build_into(
     let mut net_info: Vec<NetBuild> = Vec::new();
     let mut pin_net: HashMap<(usize, usize), usize> = HashMap::new();
     let mut switch_nets: Vec<SwitchNetDef> = Vec::new();
+    // Union-find root -> `net_info` index, for resolving top-level pins and
+    // wire endpoints after all nets have been built.
+    let mut root_net: HashMap<usize, usize> = HashMap::new();
 
     let mut roots: Vec<usize> = groups.keys().copied().collect();
     roots.sort_unstable();
@@ -740,6 +827,7 @@ fn build_into(
                 is_bus: true,
                 switch_idx: Some(sidx),
             });
+            root_net.insert(root, net_id);
         } else {
             let outs: Vec<SignalId> = drivers.iter().map(|(s, _)| *s).collect();
             if outs.is_empty() {
@@ -757,6 +845,7 @@ fn build_into(
                     is_bus: false,
                     switch_idx: None,
                 });
+                root_net.insert(root, net_id);
             } else {
                 let out = model.add_bus(outs, "net")?;
                 let pull = model.buses.last().map(|b| b.resistor).unwrap_or(Pull::None);
@@ -783,6 +872,7 @@ fn build_into(
                     is_bus: true,
                     switch_idx: None,
                 });
+                root_net.insert(root, net_id);
             }
         }
     }
@@ -1154,7 +1244,63 @@ fn build_into(
         }
         model.resync_dynamic_nets();
     }
-    Ok(())
+
+    if !want_probes {
+        return Ok(ModelProbes::default());
+    }
+    if top_is_generic {
+        // `GenericResolver` may append elements and rewrites wires through
+        // `WireConsistencyChecker`, so the resolved netlist no longer lines up
+        // 1:1 with the original `circuit.elements`/`circuit.wires`. Return
+        // size-preserving placeholders instead of misleading indices.
+        return Ok(ModelProbes {
+            element_pins: vec![Vec::new(); circuit.elements.len()],
+            wires: vec![None; circuit.wires.len()],
+        });
+    }
+    let mut element_pins: Vec<Vec<Option<SignalId>>> = vec![Vec::new(); fl.top_pin_coords.len()];
+    // Top-level built-in elements map directly through `pin_net`.
+    for (ii, fe) in fl.elements.iter().enumerate() {
+        let Some(ti) = fe.src_index else { continue };
+        if ti >= element_pins.len() {
+            continue;
+        }
+        let row = (0..fe.pins.len())
+            .map(|pi| {
+                pin_net
+                    .get(&(ii, pi))
+                    .and_then(|&nid| net_info.get(nid))
+                    .map(|net| net.resolved)
+            })
+            .collect();
+        element_pins[ti] = row;
+    }
+    // Subcircuit parent pins and wire endpoints connect through coordinates
+    // (wires/links/tunnels); resolve them via the final union-find groups.
+    let mut resolve_coord = |c: (i64, i64)| -> Option<SignalId> {
+        let id = *coord.get(&(0, c.0, c.1))?;
+        let root = uf.find(id);
+        let nid = *root_net.get(&root)?;
+        net_info.get(nid).map(|net| net.resolved)
+    };
+    for &ti in &fl.top_subcircuits {
+        if ti >= element_pins.len() {
+            continue;
+        }
+        element_pins[ti] = fl.top_pin_coords[ti]
+            .iter()
+            .map(|&c| resolve_coord(c))
+            .collect();
+    }
+    let wires = fl
+        .top_wire_ends
+        .iter()
+        .map(|&(a, b)| resolve_coord(a).or_else(|| resolve_coord(b)))
+        .collect();
+    Ok(ModelProbes {
+        element_pins,
+        wires,
+    })
 }
 
 #[cfg(test)]

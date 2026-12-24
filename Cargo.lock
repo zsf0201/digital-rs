@@ -911,6 +911,10 @@ name = "digital-rs"
 version = "0.1.0"
 dependencies = [
  "digital-cli",
+ "digital-components",
+ "digital-core",
+ "digital-formats",
+ "digital-ui",
  "gpui",
  "gpui_platform",
  "rfd",
@@ -921,6 +925,11 @@ dependencies = [
 [[package]]
 name = "digital-scene"
 version = "0.1.0"
+dependencies = [
+ "digital-components",
+ "digital-core",
+ "digital-formats",
+]
 
 [[package]]
 name = "digital-ui"

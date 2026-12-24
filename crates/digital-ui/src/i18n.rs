@@ -294,6 +294,37 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("shortcuts.group.simulation", "仿真", "Simulation"),
     ("shortcuts.group.new", "新设计增补", "New in Digital-RS"),
     ("shortcuts.close", "关闭", "Close"),
+    ("cmd.close", "关闭当前电路", "Close current circuit"),
+    (
+        "shortcuts.run_stop",
+        "启动 / 停止仿真",
+        "Start / stop simulation",
+    ),
+    (
+        "shortcuts.cancel",
+        "取消当前操作，回到选择工具",
+        "Cancel current mode, back to Select",
+    ),
+    (
+        "shortcuts.plus_minus",
+        "增减悬停元件的输入数或常量值",
+        "Adjust hovered element input count or constant",
+    ),
+    (
+        "shortcuts.zoom_wheel",
+        "以指针为锚点缩放",
+        "Zoom anchored at the pointer",
+    ),
+    (
+        "shortcuts.pan_drag",
+        "按住右键或中键拖动平移",
+        "Pan by dragging with right or middle button",
+    ),
+    (
+        "shortcuts.select_drag",
+        "框选；拖动移动选中项",
+        "Marquee select; drag to move selection",
+    ),
     // Inspector / canvas hints
     (
         "inspector.edit_label",
@@ -327,6 +358,29 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
         "放置模式：单击放置 · R 旋转 · Esc 取消",
         "Place mode: click to place · R rotates · Esc cancels",
     ),
+    ("canvas.wire_mode_rect", "直角连线", "Orthogonal wire"),
+    ("canvas.wire_mode_diag", "对角连线", "Diagonal wire"),
+    ("canvas.rotate", "旋转", "Rotate"),
+    ("canvas.flip_wire", "翻转导线拐角", "Flip wire corner"),
+    ("canvas.split_wire", "拆分导线", "Split wire"),
+    ("canvas.place_tunnel", "放置隧道", "Place tunnel"),
+    ("canvas.pipette_copy", "吸管复制", "Pipette copy"),
+    ("canvas.pipette_replace", "吸管替换", "Pipette replace"),
+    ("canvas.program", "编程 / 烧录", "Program / blow"),
+    // Library categories
+    ("library.cat.gates", "逻辑门", "Logic gates"),
+    ("library.cat.io", "输入输出", "I/O"),
+    ("library.cat.arithmetic", "算术", "Arithmetic"),
+    ("library.cat.routing", "路由", "Routing"),
+    ("library.cat.sequential", "时序", "Sequential"),
+    ("library.cat.memory", "存储", "Memory"),
+    (
+        "library.cat.switches",
+        "开关与晶体管",
+        "Switches & transistors",
+    ),
+    ("library.cat.power", "电源", "Power"),
+    ("library.cat.misc", "其他", "Misc"),
 ];
 
 /// Looks up a UI string. Unknown keys fall back to the key itself so missing
