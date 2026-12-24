@@ -35,6 +35,7 @@ pub fn is_switch_element(name: &str) -> bool {
             | "FGPFET"
             | "TransGate"
             | "Switch"
+            | "SwitchDT"
             | "Fuse"
             | "Relay"
             | "RelayDT"
@@ -77,6 +78,51 @@ pub fn in_default(attrs: &Attrs) -> (u64, bool) {
         }
         None => (0, false),
     }
+}
+
+/// Parses a Java `PortDefinition` string (`name[:bits],...`).
+///
+/// `Port` splits at the first `:`, decodes the bit count with `Bits.decode`
+/// and falls back to one bit when the number is invalid.
+pub fn parse_external_ports(def: &str) -> Vec<(String, u32)> {
+    let mut out = Vec::new();
+    for tok in def.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let (name, bits) = match t.find(':') {
+            Some(p) => {
+                let name = t[..p].to_string();
+                let b = bits_decode(&t[p + 1..], false)
+                    .map(|v| v.clamp(0, 64) as u32)
+                    .unwrap_or(1);
+                (name, b)
+            }
+            None => (t.to_string(), 1),
+        };
+        out.push((name, bits));
+    }
+    out
+}
+
+/// External/ExternalFile port list (`externalInputs` / `externalOutputs`).
+pub fn external_ports(attrs: &Attrs, key: &str, default: &str) -> Vec<(String, u32)> {
+    let def = attrs.get_str(key).unwrap_or(default);
+    parse_external_ports(def)
+}
+
+/// `Seven-Seg` common connection (`commonCathode`).
+pub fn seven_seg_common_cathode(attrs: &Attrs) -> bool {
+    attrs.bool_or("commonCathode", false)
+}
+
+/// `Seven-Seg` common connection type is `anode` (otherwise `cathode`).
+pub fn seven_seg_common_anode(attrs: &Attrs) -> bool {
+    attrs
+        .string("commonConnectionType")
+        .trim()
+        .eq_ignore_ascii_case("anode")
 }
 
 /// Elements without electrical pins (drawing, test vectors, code fragments).
@@ -229,6 +275,35 @@ pub fn output_bits(el: &DigElement, pin_name: &str) -> u32 {
             let bits = a.bits();
             (bits * 2).min(64)
         }
+        "Div" | "BarrelShifter" | "ROMDualPort" => a.bits(),
+        "BitCount" => digital_core::bits::bin_ln2(a.bits() as u64),
+        "RS_FF"
+        | "RS_FF_AS"
+        | "Button"
+        | "ButtonLED"
+        | "DipSwitch"
+        | "RotEncoder"
+        | "StepperMotorUnipolar"
+        | "StepperMotorBipolar" => 1,
+        "Keyboard" => {
+            if pin_name == "D" {
+                16
+            } else {
+                1
+            }
+        }
+        "Telnet" => {
+            if pin_name == "out" {
+                8
+            } else {
+                1
+            }
+        }
+        "External" | "ExternalFile" => external_ports(a, "externalOutputs", "out")
+            .into_iter()
+            .find(|(n, _)| n == pin_name)
+            .map(|(_, b)| b)
+            .unwrap_or(1),
         "Counter" | "CounterPreset" => {
             if pin_name == "ovf" {
                 1
@@ -448,6 +523,195 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             let outs = vec!["out".into()];
             raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
         }
+        "Div" => {
+            let ins = vec!["a".into(), "b".into()];
+            let outs = vec!["q".into(), "r".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "BarrelShifter" => {
+            let ins = vec!["in".into(), "shift".into()];
+            let outs = vec!["out".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "BitCount" => {
+            let ins = vec!["in".into()];
+            let outs = vec!["out".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "RS_FF" => {
+            let ins = vec!["S".into(), "C".into(), "R".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+        }
+        "RS_FF_AS" => {
+            let ins = vec!["S".into(), "R".into()];
+            let outs = vec!["Q".into(), "~Q".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+        }
+        "Button" => {
+            raw.push(("out".into(), PinDir::Output, (0, 0)));
+        }
+        "ButtonLED" => {
+            raw.push(("out".into(), PinDir::Output, (0, 0)));
+            raw.push(("in".into(), PinDir::Input, (0, SIZE)));
+        }
+        "DipSwitch" => {
+            raw.push(("out".into(), PinDir::Output, (0, 0)));
+        }
+        "SwitchDT" => {
+            let poles = a.int_or("poles", 1).max(1);
+            for p in 0..poles {
+                raw.push((format!("A{}", p + 1), PinDir::Both, (0, SIZE * 2 * p)));
+                raw.push((
+                    format!("B{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p),
+                ));
+                raw.push((
+                    format!("C{}", p + 1),
+                    PinDir::Both,
+                    (SIZE * 2, SIZE * 2 * p + SIZE),
+                ));
+            }
+        }
+        "Stop" => {
+            let ins = vec!["stop".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &[], false, false, &inv, true, 3);
+        }
+        "ROMDualPort" => {
+            let ins = vec!["A1".into(), "s1".into(), "A2".into(), "s2".into()];
+            let outs = vec!["D1".into(), "D2".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
+        }
+        "Seven-Seg" => {
+            let names = ["a", "b", "c", "d", "e", "f", "g", "dp"];
+            for (i, n) in names.iter().enumerate() {
+                let (x, y) = if i < 4 {
+                    (i as i64 * SIZE, 0)
+                } else {
+                    ((i - 4) as i64 * SIZE, SIZE * 7)
+                };
+                raw.push(((*n).into(), PinDir::Input, (x, y)));
+            }
+            if seven_seg_common_cathode(a) {
+                let n = if seven_seg_common_anode(a) {
+                    "ca"
+                } else {
+                    "cc"
+                };
+                raw.push((n.into(), PinDir::Input, (SIZE * 4, SIZE * 7)));
+            }
+        }
+        "Seven-Seg-Hex" => {
+            raw.push(("d".into(), PinDir::Input, (SIZE * 2, SIZE * 7)));
+            raw.push(("dp".into(), PinDir::Input, (SIZE * 3, SIZE * 7)));
+        }
+        "SixteenSeg" => {
+            raw.push(("led".into(), PinDir::Input, (SIZE * 2, SIZE * 7)));
+            raw.push(("dp".into(), PinDir::Input, (SIZE * 3, SIZE * 7)));
+        }
+        "RGBLED" => {
+            raw.push(("R".into(), PinDir::Input, (0, -SIZE)));
+            raw.push(("G".into(), PinDir::Input, (0, 0)));
+            raw.push(("B".into(), PinDir::Input, (0, SIZE)));
+        }
+        "PolarityAwareLED" => {
+            raw.push(("A".into(), PinDir::Input, (0, 0)));
+            raw.push(("C".into(), PinDir::Input, (0, SIZE * 4)));
+        }
+        "LightBulb" => {
+            raw.push(("A".into(), PinDir::Input, (0, 0)));
+            raw.push(("B".into(), PinDir::Input, (0, SIZE * 2)));
+        }
+        "RotEncoder" => {
+            raw.push(("A".into(), PinDir::Output, (0, 0)));
+            raw.push(("B".into(), PinDir::Output, (0, SIZE)));
+        }
+        "StepperMotorUnipolar" => {
+            for (i, n) in ["P0", "P1", "P2", "P3", "com"].iter().enumerate() {
+                raw.push((
+                    (*n).into(),
+                    PinDir::Input,
+                    (-SIZE * 2, (i as i64 - 1) * SIZE),
+                ));
+            }
+            raw.push(("S0".into(), PinDir::Output, (SIZE * 3, -SIZE)));
+            raw.push(("S1".into(), PinDir::Output, (SIZE * 3, SIZE * 3)));
+        }
+        "StepperMotorBipolar" => {
+            for (i, n) in ["A+", "A-", "B+", "B-"].iter().enumerate() {
+                raw.push((
+                    (*n).into(),
+                    PinDir::Input,
+                    (-SIZE * 2, (i as i64 - 1) * SIZE),
+                ));
+            }
+            raw.push(("S0".into(), PinDir::Output, (SIZE * 3, -SIZE)));
+            raw.push(("S1".into(), PinDir::Output, (SIZE * 3, SIZE * 3)));
+        }
+        "LedMatrix" => {
+            let ins = vec!["r-data".into(), "c-addr".into()];
+            raw = generic_pins(&ins, &[], false, false, &[], true, 3);
+        }
+        "VGA" => {
+            let ins = vec![
+                "R".into(),
+                "G".into(),
+                "B".into(),
+                "H".into(),
+                "V".into(),
+                "C".into(),
+            ];
+            raw = generic_pins(&ins, &[], false, false, &[], true, 3);
+        }
+        "Keyboard" => {
+            let ins = vec!["C".into(), "en".into()];
+            let outs = vec!["D".into(), "av".into()];
+            let inv = a.inverter_config();
+            raw = generic_pins(&ins, &outs, false, false, &inv, true, 3);
+        }
+        "MIDI" => {
+            let prog = a.bool_or("midiProgChange", false);
+            let ins: Vec<String> = if prog {
+                vec![
+                    "N".into(),
+                    "V".into(),
+                    "OnOff".into(),
+                    "PC".into(),
+                    "en".into(),
+                    "C".into(),
+                ]
+            } else {
+                vec![
+                    "N".into(),
+                    "V".into(),
+                    "OnOff".into(),
+                    "en".into(),
+                    "C".into(),
+                ]
+            };
+            raw = generic_pins(&ins, &[], false, false, &[], true, 3);
+        }
+        "Telnet" => {
+            let ins = vec!["in".into(), "C".into(), "wr".into(), "rd".into()];
+            let outs = vec!["out".into(), "av".into()];
+            raw = generic_pins(&ins, &outs, false, false, &[], true, 3);
+        }
+        "External" | "ExternalFile" => {
+            let ins: Vec<String> = external_ports(a, "externalInputs", "in")
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            let outs: Vec<String> = external_ports(a, "externalOutputs", "out")
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
+        }
+        "AsyncSeq" => {}
         "Reset" => {
             raw.push(("Reset".into(), PinDir::Output, (0, 0)));
         }
@@ -1034,11 +1298,33 @@ fn raw_pins_custom(pins: &[(String, (i64, i64))], ports: &Ports) -> Result<Vec<R
     Ok(out)
 }
 
-fn raw_pins_layout(
+/// One pin of a `LAYOUT` shape with its assigned local position.
+#[derive(Clone, Debug)]
+pub struct LayoutPin {
+    pub label: String,
+    pub pos: (i64, i64),
+}
+
+/// Geometry and pin labels of a `LAYOUT` shape (Java `LayoutShape`).
+#[derive(Clone, Debug)]
+pub struct LayoutInfo {
+    pub width: i64,
+    pub height: i64,
+    /// Element label or the circuit short name (for drawing).
+    pub name: String,
+    pub left: Vec<LayoutPin>,
+    pub right: Vec<LayoutPin>,
+    pub top: Vec<LayoutPin>,
+    pub bottom: Vec<LayoutPin>,
+    pub positions: HashMap<String, (i64, i64)>,
+}
+
+/// Computes the `LayoutShape` pin lists and positions.
+pub fn layout_info(
     el: &DigElement,
     child: &CircuitData,
-    ports: &Ports,
-) -> Result<Vec<RawPin>, CoreError> {
+    _ports: &Ports,
+) -> Result<LayoutInfo, CoreError> {
     #[derive(Clone)]
     struct Lp {
         order: i64,
@@ -1093,14 +1379,26 @@ fn raw_pins_layout(
         .and_then(|p| p.file_name())
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "circuit".to_string());
-    let comp_name = if !label.is_empty() { label } else { short_name };
+    let comp_name = if !label.is_empty() {
+        label.clone()
+    } else {
+        short_name.clone()
+    };
+    let draw_name = if !label.is_empty() {
+        label
+    } else {
+        short_name.trim_end_matches(".dig").replace('_', "\\_")
+    };
 
-    let mut map: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut positions: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut side_pins: [Vec<LayoutPin>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     let create_position = |list: &mut Vec<Lp>,
                            start: (i64, i64),
                            length: i64,
                            horizontal: bool,
-                           map: &mut HashMap<String, (i64, i64)>|
+                           side: usize,
+                           positions: &mut HashMap<String, (i64, i64)>,
+                           side_pins: &mut [Vec<LayoutPin>; 4]|
      -> Result<(), CoreError> {
         list.sort_by_key(|p| p.order);
         let size = list.len() as i64;
@@ -1113,25 +1411,80 @@ fn raw_pins_layout(
             } else {
                 (start.0, start.1 + SIZE * cur)
             };
-            if map.contains_key(&p.label) {
+            if positions.contains_key(&p.label) {
                 return Err(CoreError::new(format!(
                     "Pin '{}' in component '{}' exists twice.",
                     p.label, comp_name
                 )));
             }
-            map.insert(p.label.clone(), pos);
+            positions.insert(p.label.clone(), pos);
+            side_pins[side].push(LayoutPin {
+                label: p.label.clone(),
+                pos,
+            });
             cur += delta;
         }
         Ok(())
     };
-    create_position(&mut lists[T], (0, 0), width, true, &mut map)?;
-    create_position(&mut lists[B], (0, SIZE * height), width, true, &mut map)?;
-    create_position(&mut lists[L], (0, 0), height, false, &mut map)?;
-    create_position(&mut lists[R], (SIZE * width, 0), height, false, &mut map)?;
+    create_position(
+        &mut lists[T],
+        (0, 0),
+        width,
+        true,
+        T,
+        &mut positions,
+        &mut side_pins,
+    )?;
+    create_position(
+        &mut lists[B],
+        (0, SIZE * height),
+        width,
+        true,
+        B,
+        &mut positions,
+        &mut side_pins,
+    )?;
+    create_position(
+        &mut lists[L],
+        (0, 0),
+        height,
+        false,
+        L,
+        &mut positions,
+        &mut side_pins,
+    )?;
+    create_position(
+        &mut lists[R],
+        (SIZE * width, 0),
+        height,
+        false,
+        R,
+        &mut positions,
+        &mut side_pins,
+    )?;
+    let [left, right, top, bottom] = side_pins;
+    Ok(LayoutInfo {
+        width,
+        height,
+        name: draw_name,
+        left,
+        right,
+        top,
+        bottom,
+        positions,
+    })
+}
 
+fn raw_pins_layout(
+    el: &DigElement,
+    child: &CircuitData,
+    ports: &Ports,
+) -> Result<Vec<RawPin>, CoreError> {
+    let info = layout_info(el, child, ports)?;
     let mut out = Vec::new();
     for p in &ports.inputs {
-        let pos = map
+        let pos = info
+            .positions
             .get(&p.name)
             .copied()
             .ok_or_else(|| CoreError::new(format!("Pin {} not found", p.name)))?;
@@ -1142,7 +1495,8 @@ fn raw_pins_layout(
         });
     }
     for p in &ports.outputs {
-        let pos = map
+        let pos = info
+            .positions
             .get(&p.name)
             .copied()
             .ok_or_else(|| CoreError::new(format!("Pin {} not found", p.name)))?;
@@ -1155,13 +1509,16 @@ fn raw_pins_layout(
     Ok(out)
 }
 
-fn raw_pins_dil(
-    el: &DigElement,
-    child: &CircuitData,
-    ports: &Ports,
-) -> Result<Vec<RawPin>, CoreError> {
-    let _ = el;
-    const SPACING: i64 = 2;
+/// Geometry and pin number map of a `DIL` shape (Java `DILShape`).
+#[derive(Clone, Debug)]
+pub struct DilInfo {
+    pub width: i64,
+    pub pin_count: i64,
+    pub names: HashMap<i64, String>,
+}
+
+/// Computes the `DILShape` pin numbering (Java `ShapePinMap`).
+pub fn dil_info(child: &CircuitData, ports: &Ports) -> DilInfo {
     let width = child.attributes.int_or("Width", 3) + 1;
     let mut pin_count = child.attributes.int_or("pinCount", 0);
     let mut map: HashMap<i64, String> = HashMap::new();
@@ -1197,17 +1554,33 @@ fn raw_pins_dil(
     if pin_count % 2 != 0 {
         pin_count += 1;
     }
+    DilInfo {
+        width,
+        pin_count,
+        names: map,
+    }
+}
+
+/// Local pin position of a DIL pin number (Java `ShapePinMap.getPinPos`).
+pub fn dil_pin_pos(info: &DilInfo, n: i64) -> (i64, i64) {
+    if n <= info.pin_count / 2 {
+        (0, (n - 1) * SIZE * 2)
+    } else {
+        (SIZE * info.width, (info.pin_count - n) * SIZE * 2)
+    }
+}
+
+fn raw_pins_dil(
+    el: &DigElement,
+    child: &CircuitData,
+    ports: &Ports,
+) -> Result<Vec<RawPin>, CoreError> {
+    let _ = el;
+    let info = dil_info(child, ports);
     let mut num_of: HashMap<&str, i64> = HashMap::new();
-    for (n, name) in &map {
+    for (n, name) in &info.names {
         num_of.insert(name.as_str(), *n);
     }
-    let pos_of = |n: i64| -> (i64, i64) {
-        if n <= pin_count / 2 {
-            (0, (n - 1) * SIZE * SPACING)
-        } else {
-            (SIZE * width, (pin_count - n) * SIZE * SPACING)
-        }
-    };
     let mut out = Vec::new();
     for p in &ports.inputs {
         let n = *num_of
@@ -1216,7 +1589,7 @@ fn raw_pins_dil(
         out.push(RawPin {
             name: p.name.clone(),
             dir: PinDir::Input,
-            pos: pos_of(n),
+            pos: dil_pin_pos(&info, n),
         });
     }
     for p in &ports.outputs {
@@ -1226,7 +1599,7 @@ fn raw_pins_dil(
         out.push(RawPin {
             name: p.name.clone(),
             dir: PinDir::Output,
-            pos: pos_of(n),
+            pos: dil_pin_pos(&info, n),
         });
     }
     Ok(out)

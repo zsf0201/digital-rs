@@ -4,6 +4,7 @@ pub mod builder;
 pub mod elements;
 pub mod generic;
 pub mod keys;
+pub mod peripherals;
 pub mod pins;
 pub mod switch_net;
 
