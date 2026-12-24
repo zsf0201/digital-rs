@@ -2,5 +2,8 @@
 name = "digital-fsm"
 version.workspace = true
 edition.workspace = true
+description = "Finite state machine model, .fsm XStream I/O, transition tables, optimizer, test generation and editor logic"
 
 [dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }
