@@ -724,6 +724,81 @@ fn upsert_entry(block: &mut XmlElement, key: &str, value: &AttrValue) {
     block.children.push(XmlNode::Element(entry));
 }
 
+/// Picks the XStream tag for a new scalar `<entry>` so Digital (Java XStream)
+/// reads the value with the right Java type (`int`/`long`/`boolean`/`string`).
+fn new_value_tag(key: &str, text: &str) -> &'static str {
+    use digital_components::keys::KeyKind;
+    if let Some(info) = digital_components::keys::key_info(key) {
+        return match info.kind {
+            KeyKind::Int => "int",
+            KeyKind::Color => "awt-color",
+            KeyKind::Long => "long",
+            KeyKind::Bool => "boolean",
+            KeyKind::Str => "string",
+            _ => fallback_tag(key, text),
+        };
+    }
+    fallback_tag(key, text)
+}
+
+fn fallback_tag(key: &str, text: &str) -> &'static str {
+    let t = text.trim();
+    if (t == "true" || t == "false")
+        && matches!(
+            key,
+            "mirror"
+                | "wideShape"
+                | "invertOutput"
+                | "isHighZ"
+                | "enabled"
+                | "flipSelPos"
+                | "valueIsProbe"
+                | "isProgramMemory"
+                | "unidirectional"
+                | "withEnable"
+                | "runRealTime"
+                | "microStep"
+                | "snapToGrid"
+                | "lockedMode"
+                | "Closed"
+        )
+    {
+        return "boolean";
+    }
+    if key == "Value" {
+        return "long";
+    }
+    if t.parse::<i64>().is_ok()
+        && !matches!(key, "Label" | "NetName" | "Description" | "Testdata")
+        && (matches!(
+            key,
+            "Inputs"
+                | "Bits"
+                | "Width"
+                | "Size"
+                | "Default"
+                | "Frequency"
+                | "Selector Bits"
+                | "AddrBits"
+                | "Addr Bits"
+                | "inputBits"
+                | "outputBits"
+                | "graphicWidth"
+                | "graphicHeight"
+                | "RectWidth"
+                | "RectHeight"
+                | "textFontSize"
+                | "maxStepCount"
+                | "midiChannel"
+                | "port"
+                | "splitterSpreading"
+        ) || key.ends_with("Bits"))
+    {
+        return "int";
+    }
+    "string"
+}
+
 fn attr_value_to_xml(key: &str, value: &AttrValue, existing: Option<&XmlElement>) -> XmlElement {
     match value {
         AttrValue::Text(s) => {
@@ -738,10 +813,8 @@ fn attr_value_to_xml(key: &str, value: &AttrValue, existing: Option<&XmlElement>
                 let mut e = XmlElement::new("rotation");
                 e.attrs.push(("rotation".to_string(), s.clone()));
                 return e;
-            } else if (key == "Bits" || key == "Width") && s.trim().parse::<i64>().is_ok() {
-                "int".to_string()
             } else {
-                "string".to_string()
+                new_value_tag(key, s).to_string()
             };
             text_el(&tag, s)
         }
