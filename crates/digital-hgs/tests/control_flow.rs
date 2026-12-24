@@ -66,7 +66,7 @@ fn if_branch_has_its_own_scope() {
     assert!(env.get("z").is_none());
     assert_eq!(int_var(&env, "y"), 2);
     let e = must_err("if (true) z := 1; y := z;");
-    assert_eq!(e.0, "Variable not found: z");
+    assert_eq!(e.0, "Variable not found: z; line 1");
 
     // else branch declarations do not leak either
     let env = must_run("if (false) { q := 1; } else { w := 2; } r := 3;");
@@ -116,7 +116,7 @@ fn for_loop_basics_and_scopes() {
 
     // ...but declaring the same name twice in one body fails
     let e = must_err("for (i := 0; i < 2; i++) { x := 1; x := 2; }");
-    assert_eq!(e.0, "Variable 'x' already declared!");
+    assert_eq!(e.0, "Variable 'x' already declared!; line 1");
 
     // the body sees the loop variable and the incremental update
     let env = must_run("s := 0; for (i := 0; i < 3; i++) { i = i + 0; s = s + i; } x := s;");
@@ -197,9 +197,9 @@ fn export_declares_in_root_scope() {
 
     // redeclaring an exported variable is an error
     let e = must_err("if (true) { export z := 1; } if (true) { export z := 2; }");
-    assert_eq!(e.0, "Variable 'z' already declared!");
+    assert_eq!(e.0, "Variable 'z' already declared!; line 1");
     let e = must_err("export a := 1; a := 2;");
-    assert_eq!(e.0, "Variable 'a' already declared!");
+    assert_eq!(e.0, "Variable 'a' already declared!; line 1");
 
     // export does not hurt normal assignment afterwards
     let env = must_run("export a := 1; a = 2; x := a;");
@@ -207,13 +207,13 @@ fn export_declares_in_root_scope() {
 
     // export cannot be combined with fields or other targets at runtime
     let e = must_err("m := {a: 1}; export m.a := 2;");
-    assert_eq!(e.0, "export not allowed here!");
+    assert_eq!(e.0, "export not allowed here!; line 1");
 }
 
 #[test]
 fn export_in_loop_body_redeclaration_fails_on_second_iteration() {
     let e = must_err("for (i := 0; i < 3; i++) { export last := i; }");
-    assert_eq!(e.0, "Variable 'last' already declared!");
+    assert_eq!(e.0, "Variable 'last' already declared!; line 1");
 }
 
 #[test]
@@ -230,9 +230,9 @@ fn inc_and_dec_statements() {
     assert_eq!(int_var(&env, "x"), 3);
 
     let e = must_err("i++;");
-    assert_eq!(e.0, "Variable not found: i");
+    assert_eq!(e.0, "Variable not found: i; line 1");
     let e = must_err(r#"s := "a"; s++;"#);
-    assert_eq!(e.0, "not a number: a");
+    assert_eq!(e.0, "not a number: a; line 1");
     // ++ is not valid inside an expression
     assert!(run_fresh("x := 1; y := x++;").is_err());
 }
@@ -287,20 +287,26 @@ fn functions_declare_call_and_recurse() {
     let env = must_run("func nop() { x := 1; } r := nop();");
     assert_eq!(env.get("r"), Some(&Value::Null));
     let e = must_err("func nop() { x := 1; } r := 0; r = nop();");
-    assert_eq!(e.0, "There is no value to assign!");
+    assert_eq!(e.0, "There is no value to assign!; line 1");
 
     let e = must_err("func f(a) return a; x := f();");
-    assert_eq!(e.0, "wrong number of arguments! found: 0, expected: 1");
+    assert_eq!(
+        e.0,
+        "wrong number of arguments! found: 0, expected: 1; line 1"
+    );
     let e = must_err("func f(a) return a; x := f(1, 2);");
-    assert_eq!(e.0, "wrong number of arguments! found: 2, expected: 1");
+    assert_eq!(
+        e.0,
+        "wrong number of arguments! found: 2, expected: 1; line 1"
+    );
 
     let e = must_err("func f(a, a) return a; x := f(1, 2);");
-    assert_eq!(e.0, "Variable 'a' already declared!");
+    assert_eq!(e.0, "Variable 'a' already declared!; line 1");
 
     let e = must_err("func f() return 1; f = 2;");
     assert_eq!(
         e.0,
-        "Variable 'f' has wrong type. Needs to be InnerFunction, is Long"
+        "Variable 'f' has wrong type. Needs to be InnerFunction, is Long; line 1"
     );
 }
 
@@ -328,7 +334,10 @@ fn args_fall_back_to_parent_args() {
     let e = vm
         .run("c := args.unknown;", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Value 'unknown' is not available in the struct!");
+    assert_eq!(
+        e.0,
+        "Value 'unknown' is not available in the struct!; line 1"
+    );
 
     // the fallback is evaluated at access time
     host.put(parent, "bits", Value::Int(9));

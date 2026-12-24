@@ -1,8 +1,8 @@
 //! Tokenizer for HGS source code.
 //!
-//! Faithful port of `de.neemann.digital.hdl.hgs.Tokenizer` (code mode only;
-//! the template text handling of the Java original is not needed for generic
-//! code and is intentionally omitted).
+//! Faithful port of `de.neemann.digital.hdl.hgs.Tokenizer`, including the
+//! template text mode (`read_text`) used by HDL templates and toolchain
+//! configuration files.
 
 use crate::EvalError;
 
@@ -165,6 +165,24 @@ impl Lexer {
         } else {
             false
         }
+    }
+
+    /// Reads raw template text up to the next `<?` or `{?` marker. The
+    /// marker itself is consumed (like Java `Tokenizer.readText`).
+    pub(crate) fn read_text(&mut self) -> String {
+        let mut out = String::new();
+        while let Some(c) = self.next_char() {
+            if c == '<' || c == '{' {
+                if self.peek_char() == Some('?') {
+                    self.pos += 1;
+                    return out;
+                }
+                out.push(c);
+            } else {
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Reads the next token.

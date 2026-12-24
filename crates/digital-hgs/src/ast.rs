@@ -65,6 +65,8 @@ pub(crate) enum Expr {
     List(Vec<Expr>),
     Map(Vec<(String, Expr)>),
     Func(Arc<FuncDef>),
+    /// Expression annotated with its source line (runtime error reporting).
+    Line(u32, Box<Expr>),
 }
 
 /// A first-class function declaration: `func name(params) statement` or an
@@ -134,4 +136,10 @@ pub(crate) enum Stmt {
     },
     /// `return expr;`
     Return(Expr),
+    /// Literal template text emitted to the output buffer.
+    PrintText(String),
+    /// `<?= expr ?>` — evaluates and prints the value.
+    PrintExpr(Expr),
+    /// Statement annotated with its source line (runtime error reporting).
+    Line(u32, Box<Stmt>),
 }

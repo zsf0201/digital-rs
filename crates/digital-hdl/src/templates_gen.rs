@@ -1,0 +1,85 @@
+//! Generated template lookup tables (templates copied from Digital resources).
+pub fn vhdl_template(element: &str) -> Option<&'static str> {
+    match element {
+        "Add" => Some(include_str!("../resources/vhdl/DIG_Add.tem")),
+        "BitExtender" => Some(include_str!("../resources/vhdl/DIG_BitExtender.tem")),
+        "BitSelector" => Some(include_str!("../resources/vhdl/DIG_BitSelector.tem")),
+        "BlockRAMDualPort" => Some(include_str!("../resources/vhdl/DIG_BlockRAMDualPort.tem")),
+        "Comparator" => Some(include_str!("../resources/vhdl/DIG_Comparator.tem")),
+        "Counter" => Some(include_str!("../resources/vhdl/DIG_Counter.tem")),
+        "CounterPreset" => Some(include_str!("../resources/vhdl/DIG_CounterPreset.tem")),
+        "DCM_SP" => Some(include_str!("../resources/vhdl/DIG_DCM_SP.tem")),
+        "D_FF" => Some(include_str!("../resources/vhdl/DIG_D_FF.tem")),
+        "D_FF_AS" => Some(include_str!("../resources/vhdl/DIG_D_FF_AS.tem")),
+        "Decoder" => Some(include_str!("../resources/vhdl/DIG_Decoder.tem")),
+        "Demultiplexer" => Some(include_str!("../resources/vhdl/DIG_Demultiplexer.tem")),
+        "Driver" => Some(include_str!("../resources/vhdl/DIG_Driver.tem")),
+        "DriverInvSel" => Some(include_str!("../resources/vhdl/DIG_DriverInvSel.tem")),
+        "External" => Some(include_str!("../resources/vhdl/DIG_External.tem")),
+        "ExternalFile" => Some(include_str!("../resources/vhdl/DIG_ExternalFile.tem")),
+        "JK_FF" => Some(include_str!("../resources/vhdl/DIG_JK_FF.tem")),
+        "JK_FF_AS" => Some(include_str!("../resources/vhdl/DIG_JK_FF_AS.tem")),
+        "LookUpTable" => Some(include_str!("../resources/vhdl/DIG_LookUpTable.tem")),
+        "MMCME2_BASE" => Some(include_str!("../resources/vhdl/DIG_MMCME2_BASE.tem")),
+        "Mul" => Some(include_str!("../resources/vhdl/DIG_Mul.tem")),
+        "Multiplexer" => Some(include_str!("../resources/vhdl/DIG_Multiplexer.tem")),
+        "Neg" => Some(include_str!("../resources/vhdl/DIG_Neg.tem")),
+        "PinControl" => Some(include_str!("../resources/vhdl/DIG_PinControl.tem")),
+        "PriorityEncoder" => Some(include_str!("../resources/vhdl/DIG_PriorityEncoder.tem")),
+        "RAMAsync" => Some(include_str!("../resources/vhdl/DIG_RAMAsync.tem")),
+        "RAMDualAccess" => Some(include_str!("../resources/vhdl/DIG_RAMDualAccess.tem")),
+        "RAMDualPort" => Some(include_str!("../resources/vhdl/DIG_RAMDualPort.tem")),
+        "ROM" => Some(include_str!("../resources/vhdl/DIG_ROM.tem")),
+        "Register" => Some(include_str!("../resources/vhdl/DIG_Register.tem")),
+        "RegisterFile" => Some(include_str!("../resources/vhdl/DIG_RegisterFile.tem")),
+        "Reset" => Some(include_str!("../resources/vhdl/DIG_Reset.tem")),
+        "Sub" => Some(include_str!("../resources/vhdl/DIG_Sub.tem")),
+        "simpleClockDivider" => Some(include_str!("../resources/vhdl/DIG_simpleClockDivider.tem")),
+        _ => None,
+    }
+}
+
+pub fn verilog_template(element: &str) -> Option<&'static str> {
+    match element {
+        "Add" => Some(include_str!("../resources/verilog/DIG_Add.v")),
+        "BitExtender" => Some(include_str!("../resources/verilog/DIG_BitExtender.v")),
+        "BitSelector" => Some(include_str!("../resources/verilog/DIG_BitSelector.v")),
+        "BlockRAMDualPort" => Some(include_str!("../resources/verilog/DIG_BlockRAMDualPort.v")),
+        "Comparator" => Some(include_str!("../resources/verilog/DIG_Comparator.v")),
+        "Counter" => Some(include_str!("../resources/verilog/DIG_Counter.v")),
+        "CounterPreset" => Some(include_str!("../resources/verilog/DIG_CounterPreset.v")),
+        "DCM_SP" => Some(include_str!("../resources/verilog/DIG_DCM_SP.v")),
+        "D_FF" => Some(include_str!("../resources/verilog/DIG_D_FF.v")),
+        "D_FF_AS" => Some(include_str!("../resources/verilog/DIG_D_FF_AS.v")),
+        "Decoder" => Some(include_str!("../resources/verilog/DIG_Decoder.v")),
+        "Demultiplexer" => Some(include_str!("../resources/verilog/DIG_Demultiplexer.v")),
+        "Driver" => Some(include_str!("../resources/verilog/DIG_Driver.v")),
+        "DriverInvSel" => Some(include_str!("../resources/verilog/DIG_DriverInvSel.v")),
+        "External" => Some(include_str!("../resources/verilog/DIG_External.v")),
+        "ExternalFile" => Some(include_str!("../resources/verilog/DIG_ExternalFile.v")),
+        "JK_FF" => Some(include_str!("../resources/verilog/DIG_JK_FF.v")),
+        "JK_FF_AS" => Some(include_str!("../resources/verilog/DIG_JK_FF_AS.v")),
+        "LookUpTable" => Some(include_str!("../resources/verilog/DIG_LookUpTable.v")),
+        "Mul" => Some(include_str!("../resources/verilog/DIG_Mul.v")),
+        "Multiplexer" => Some(include_str!("../resources/verilog/DIG_Multiplexer.v")),
+        "Neg" => Some(include_str!("../resources/verilog/DIG_Neg.v")),
+        "PinControl" => Some(include_str!("../resources/verilog/DIG_PinControl.v")),
+        "PriorityEncoder" => Some(include_str!("../resources/verilog/DIG_PriorityEncoder.v")),
+        "RAMAsync" => Some(include_str!("../resources/verilog/DIG_RAMAsync.v")),
+        "RAMDualAccess" => Some(include_str!("../resources/verilog/DIG_RAMDualAccess.v")),
+        "RAMDualPort" => Some(include_str!("../resources/verilog/DIG_RAMDualPort.v")),
+        "ROM" => Some(include_str!("../resources/verilog/DIG_ROM.v")),
+        "Register" => Some(include_str!("../resources/verilog/DIG_Register.v")),
+        "RegisterFile" => Some(include_str!("../resources/verilog/DIG_RegisterFile.v")),
+        "Reset" => Some(include_str!("../resources/verilog/DIG_Reset.v")),
+        "Sub" => Some(include_str!("../resources/verilog/DIG_Sub.v")),
+        "simpleClockDivider" => Some(include_str!(
+            "../resources/verilog/DIG_simpleClockDivider.v"
+        )),
+        _ => None,
+    }
+}
+
+pub const VHDL_STDIO_TEMPLATE: &str = include_str!("../resources/vhdl/VHDLStdIOTemplate.tem");
+pub const VERILOG_STDIO_TEMPLATE: &str =
+    include_str!("../resources/verilog/VerilogStdIOTemplate.vtpl");

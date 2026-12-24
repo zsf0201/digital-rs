@@ -40,12 +40,12 @@ fn this_attribute_read_and_write() {
     let e = vm
         .run(r#"this.Label := "x";"#, &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Value 'Label' redeclared in struct!");
+    assert_eq!(e.0, "Value 'Label' redeclared in struct!; line 1");
     // and '=' fails for unknown keys
     let e = vm
         .run("this.Unknown = 1;", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Value 'Unknown' not declared in struct!");
+    assert_eq!(e.0, "Value 'Unknown' not declared in struct!; line 1");
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn assigning_null_return_value_fails_like_java() {
     let e = vm
         .run("x = addWire(0, 0, 1, 1);", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "There is no value to assign!");
+    assert_eq!(e.0, "There is no value to assign!; line 1");
     assert_eq!(
         host.wires,
         vec![(0, 0, 1, 1)],
@@ -187,18 +187,18 @@ fn generic_component_args_errors() {
 
     // '=' on an undeclared parameter fails before obj_set is called
     let (msg, host) = run_err(r#"s := addComponent("shift-inc.dig", 0, 0); s.undeclared = 5;"#);
-    assert_eq!(msg, "Value 'undeclared' not declared in struct!");
+    assert_eq!(msg, "Value 'undeclared' not declared in struct!; line 1");
     assert!(host.sets.is_empty());
     assert!(host.declares.is_empty());
 
     // reading an undeclared parameter is "not available"
     let (msg, _) = run_err(r#"s := addComponent("shift-inc.dig", 0, 0); x := s.nope;"#);
-    assert_eq!(msg, "Value 'nope' is not available in the struct!");
+    assert_eq!(msg, "Value 'nope' is not available in the struct!; line 1");
 
     // declaring the same parameter twice fails
     let (msg, host) =
         run_err(r#"s := addComponent("shift-inc.dig", 0, 0); s.shift := 1; s.shift := 2;"#);
-    assert_eq!(msg, "Value 'shift' redeclared in struct!");
+    assert_eq!(msg, "Value 'shift' redeclared in struct!; line 1");
     let comp = host.components[0].0;
     assert_eq!(host.value(comp, "shift"), Some(&Value::Int(1)));
 }
@@ -212,14 +212,14 @@ fn this_is_absent_for_custom_elements_and_setcircuit_for_others() {
     let e = vm
         .run(r#"this.Label = "x";"#, &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Variable not found: this");
+    assert_eq!(e.0, "Variable not found: this; line 1");
 
     let args = host.args(&[]);
     let (mut env, _this) = env_with_this(&mut host, args);
     let e = vm
         .run(r#"setCircuit("x.dig");"#, &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Variable not found: setCircuit");
+    assert_eq!(e.0, "Variable not found: setCircuit; line 1");
 }
 
 #[test]
@@ -243,12 +243,15 @@ fn global_object_declare_and_read() {
     let e = vm
         .run("global.shift := 9;", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Value 'shift' redeclared in struct!");
+    assert_eq!(e.0, "Value 'shift' redeclared in struct!; line 1");
     // ...and reading a missing one is reported
     let e = vm
         .run("x := global.missing;", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "Value 'missing' is not available in the struct!");
+    assert_eq!(
+        e.0,
+        "Value 'missing' is not available in the struct!; line 1"
+    );
 }
 
 #[test]
@@ -271,20 +274,23 @@ fn write_through_a_function_is_rejected() {
     let e = vm
         .run("addWire(0, 0, 1, 1) := 1;", &mut env, &mut host)
         .unwrap_err();
-    assert_eq!(e.0, "It's not possible to write to a function!");
+    assert_eq!(e.0, "It's not possible to write to a function!; line 1");
 }
 
 #[test]
 fn panic_builtin() {
-    assert_eq!(must_err("panic();").0, "panic");
-    assert_eq!(must_err(r#"panic("boom");"#).0, "boom");
-    assert_eq!(must_err(r#"panic("err_notFound");"#).0, "err_notFound");
+    assert_eq!(must_err("panic();").0, "panic; line 1");
+    assert_eq!(must_err(r#"panic("boom");"#).0, "boom; line 1");
+    assert_eq!(
+        must_err(r#"panic("err_notFound");"#).0,
+        "err_notFound; line 1"
+    );
     assert_eq!(
         must_err(r#"panic("err_badValue_N", 42);"#).0,
-        "err_badValue_N",
+        "err_badValue_N; line 1",
         "err_ keys are handed back to the host layer"
     );
-    assert_eq!(must_err(r#"panic("a" + "b" + 1);"#).0, "ab1");
+    assert_eq!(must_err(r#"panic("a" + "b" + 1);"#).0, "ab1; line 1");
 
     let e = must_err_with_args(
         r#"panic("only \"left\", \"right\" or \"arith\" is allowed as direction, not \"" + args.direction + "\"!");"#,
@@ -292,11 +298,11 @@ fn panic_builtin() {
     );
     assert_eq!(
         e.0,
-        "only \"left\", \"right\" or \"arith\" is allowed as direction, not \"up\"!"
+        "only \"left\", \"right\" or \"arith\" is allowed as direction, not \"up\"!; line 1"
     );
 
     // panic is an ordinary first-class builtin value
-    assert_eq!(must_err(r#"f := panic; f("later");"#).0, "later");
+    assert_eq!(must_err(r#"f := panic; f("later");"#).0, "later; line 1");
 
     // execution stops at the panic
     let mut host = MockHost::new();
@@ -309,7 +315,7 @@ fn panic_builtin() {
             &mut host,
         )
         .unwrap_err();
-    assert_eq!(e.0, "stop");
+    assert_eq!(e.0, "stop; line 1");
     assert_eq!(int_var(&env, "o"), 0);
 }
 
@@ -320,7 +326,7 @@ fn host_errors_propagate() {
     env.set("bad", Value::HostFn(99));
     let mut vm = Vm::new();
     let e = vm.run("bad(1, 2);", &mut env, &mut host).unwrap_err();
-    assert_eq!(e.0, "unknown host function 99");
+    assert_eq!(e.0, "unknown host function 99; line 1");
 }
 
 #[test]

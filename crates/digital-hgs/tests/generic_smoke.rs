@@ -403,7 +403,7 @@ fn barrel_shifter_2_direction_branches() {
     let e = vm.run(BARREL_SHIFTER_2, &mut env, &mut host).unwrap_err();
     assert_eq!(
         e.0,
-        "only \"left\", \"right\" or \"arith\" is allowed as direction, not \"up\"!"
+        "only \"left\", \"right\" or \"arith\" is allowed as direction, not \"up\"!; line 11"
     );
     assert!(host.components.is_empty());
 }

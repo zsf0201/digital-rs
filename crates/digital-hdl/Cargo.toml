@@ -2,5 +2,10 @@
 name = "digital-hdl"
 version.workspace = true
 edition.workspace = true
+license = "GPL-3.0-or-later"
 
 [dependencies]
+digital-core = { path = "../digital-core" }
+digital-formats = { path = "../digital-formats" }
+digital-components = { path = "../digital-components" }
+digital-hgs = { path = "../digital-hgs" }

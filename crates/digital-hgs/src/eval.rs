@@ -99,6 +99,26 @@ const BUILTINS: &[BuiltinDef] = &[
         name: "loadFile",
         arity: 1,
     },
+    BuiltinDef {
+        name: "print",
+        arity: -1,
+    },
+    BuiltinDef {
+        name: "println",
+        arity: -1,
+    },
+    BuiltinDef {
+        name: "printf",
+        arity: -1,
+    },
+    BuiltinDef {
+        name: "format",
+        arity: -1,
+    },
+    BuiltinDef {
+        name: "output",
+        arity: 0,
+    },
 ];
 
 /// Returns the callable id of a built-in function (if `name` is one).
@@ -174,18 +194,19 @@ pub(crate) fn run<H: Host>(
     program: &[Stmt],
     root: &mut Env,
     host: &mut H,
-) -> Result<(), EvalError> {
+) -> Result<String, EvalError> {
     let root_vars = std::mem::take(&mut root.vars);
     let mut rt = Runtime {
         vm,
         host,
         frames: vec![root_vars],
+        output: String::new(),
     };
     let res = rt.exec_stmts(program);
     let mut frames = std::mem::take(&mut rt.frames);
     root.vars = frames.drain(..).next().unwrap_or_default();
     match res? {
-        Flow::Normal => Ok(()),
+        Flow::Normal => Ok(rt.output),
         Flow::Return(_) => Err(EvalError(
             "The return statement is allowed only in a function!".to_string(),
         )),
@@ -198,6 +219,25 @@ struct Runtime<'a, H: Host> {
     /// Scope chain; `frames[0]` is the root scope (the caller's [`Env`]) and
     /// `frames.last()` is the current scope.
     frames: Vec<Vec<(String, Value)>>,
+    /// Template / `print` output buffer.
+    output: String,
+}
+
+fn has_line_suffix(s: &str) -> bool {
+    if let Some(pos) = s.rfind("; line ") {
+        let rest = &s[pos + 7..];
+        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    } else {
+        false
+    }
+}
+
+fn with_line(err: EvalError, line: u32) -> EvalError {
+    if has_line_suffix(&err.0) {
+        err
+    } else {
+        EvalError(format!("{}; line {line}", err.0))
+    }
 }
 
 impl<H: Host> Runtime<'_, H> {
@@ -335,6 +375,22 @@ impl<H: Host> Runtime<'_, H> {
                 let v = self.eval(expr)?;
                 Ok(Flow::Return(v))
             }
+            Stmt::PrintText(text) => {
+                self.output.push_str(text);
+                Ok(Flow::Normal)
+            }
+            Stmt::PrintExpr(expr) => {
+                let v = self.eval(expr)?;
+                if matches!(v, Value::Null) {
+                    return Err(EvalError("null value used as a string".to_string()));
+                }
+                self.output.push_str(&v.display_string());
+                Ok(Flow::Normal)
+            }
+            Stmt::Line(line, inner) => match self.exec_stmt(inner) {
+                Ok(flow) => Ok(flow),
+                Err(e) => Err(with_line(e, *line)),
+            },
         }
     }
 
@@ -667,6 +723,10 @@ impl<H: Host> Runtime<'_, H> {
                 let id = self.vm.alloc_closure(f.clone(), self.frames.clone(), None);
                 Ok(Value::HostFn(id))
             }
+            Expr::Line(line, inner) => match self.eval(inner) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(with_line(e, *line)),
+            },
         }
     }
 
@@ -718,10 +778,8 @@ impl<H: Host> Runtime<'_, H> {
             }
             frame.push((p.clone(), a.clone()));
         }
-        if let Some(name) = &closure.name
-            && !frame.iter().any(|(k, _)| k == name)
-        {
-            frame.push((name.clone(), Value::HostFn(id)));
+        if let Some(name) = &closure.name {
+            new_frames.push(vec![(name.clone(), Value::HostFn(id))]);
         }
         new_frames.push(frame);
         let saved = std::mem::replace(&mut self.frames, new_frames);
@@ -759,7 +817,7 @@ impl<H: Host> Runtime<'_, H> {
             "bitsNeededFor" => {
                 let b = to_long(&args[0])?;
                 let mut out: i64 = 1;
-                while (1i128 << out) <= i128::from(b) {
+                while out < 63 && (1i128 << out) <= i128::from(b) {
                     out += 1;
                 }
                 Ok(Value::Int(out))
@@ -850,12 +908,253 @@ impl<H: Host> Runtime<'_, H> {
                 // Host function id 4: read a text file relative to the circuit.
                 self.host.call_host(4, &args)
             }
+            "print" => {
+                for a in &args {
+                    self.output.push_str(&a.display_string());
+                }
+                Ok(Value::Null)
+            }
+            "println" => {
+                for a in &args {
+                    self.output.push_str(&a.display_string());
+                }
+                self.output.push('\n');
+                Ok(Value::Null)
+            }
+            "printf" => {
+                let text = java_format(&args)?;
+                self.output.push_str(&text);
+                Ok(Value::Null)
+            }
+            "format" => Ok(Value::Str(java_format(&args)?)),
+            "output" => Ok(Value::Str(self.output.clone())),
             _ => Err(EvalError(format!(
                 "builtin '{}' is not implemented",
                 def.name
             ))),
         }
     }
+}
+
+/// Java `String.format(Locale.US, fmt, args)` subset used by HDL templates
+/// and toolchain configuration files.
+fn java_format(args: &[Value]) -> Result<String, EvalError> {
+    if args.len() < 2 {
+        return Err(EvalError(
+            "format/printf needs at least two arguments!".to_string(),
+        ));
+    }
+    let fmt = match &args[0] {
+        Value::Str(s) => s.clone(),
+        other => {
+            return Err(EvalError(format!(
+                "must be a string, is a {}",
+                class_name(other)
+            )));
+        }
+    };
+    let vals = &args[1..];
+    let mut out = String::new();
+    let chars: Vec<char> = fmt.chars().collect();
+    let mut i = 0usize;
+    let mut arg_idx = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c != '%' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= chars.len() {
+            out.push('%');
+            break;
+        }
+        if chars[i] == '%' {
+            out.push('%');
+            i += 1;
+            continue;
+        }
+        if chars[i] == 'n' {
+            out.push('\n');
+            i += 1;
+            continue;
+        }
+        let mut left = false;
+        let mut plus = false;
+        let mut space = false;
+        let mut zero = false;
+        let mut alt = false;
+        while i < chars.len() {
+            match chars[i] {
+                '-' => left = true,
+                '+' => plus = true,
+                ' ' => space = true,
+                '0' => zero = true,
+                '#' => alt = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        let mut width: usize = 0;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            width = width * 10 + (chars[i] as u8 - b'0') as usize;
+            i += 1;
+        }
+        let mut precision: Option<usize> = None;
+        if i < chars.len() && chars[i] == '.' {
+            i += 1;
+            let mut p = 0usize;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                p = p * 10 + (chars[i] as u8 - b'0') as usize;
+                i += 1;
+            }
+            precision = Some(p);
+        }
+        if i >= chars.len() {
+            return Err(EvalError("incomplete format specifier".to_string()));
+        }
+        let conv = chars[i];
+        i += 1;
+        if arg_idx >= vals.len() {
+            return Err(EvalError(
+                "missing argument for format specifier".to_string(),
+            ));
+        }
+        let v = &vals[arg_idx];
+        arg_idx += 1;
+        let mut body = match conv {
+            'd' => {
+                let n = to_long(v)?;
+                if n < 0 {
+                    format!("{}", n.unsigned_abs())
+                } else {
+                    format!("{n}")
+                }
+            }
+            'x' | 'X' => {
+                let n = to_long(v)? as u64;
+                let s = if conv == 'x' {
+                    format!("{n:x}")
+                } else {
+                    format!("{n:X}")
+                };
+                if alt && n != 0 {
+                    format!("0{}{s}", if conv == 'x' { "x" } else { "X" })
+                } else {
+                    s
+                }
+            }
+            'o' => {
+                let n = to_long(v)? as u64;
+                format!("{n:o}")
+            }
+            's' | 'S' => {
+                let mut s = if matches!(v, Value::Null) {
+                    "null".to_string()
+                } else {
+                    v.display_string()
+                };
+                if let Some(p) = precision {
+                    s = s.chars().take(p).collect();
+                }
+                if conv == 'S' {
+                    s = s.to_uppercase();
+                }
+                s
+            }
+            'f' | 'F' => {
+                let d = to_double(v)?;
+                let p = precision.unwrap_or(6);
+                if d.is_nan() {
+                    "NaN".to_string()
+                } else if d.is_infinite() {
+                    if d > 0.0 {
+                        "Infinity".to_string()
+                    } else {
+                        "-Infinity".to_string()
+                    }
+                } else {
+                    let abs = format!("{:.*}", p, d.abs());
+                    if d.is_sign_negative() {
+                        format!("-{abs}")
+                    } else {
+                        abs
+                    }
+                }
+            }
+            'e' | 'E' => {
+                let d = to_double(v)?;
+                let p = precision.unwrap_or(6);
+                let s = format!("{:.*e}", p, d);
+                let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+                let e: i32 = exp.parse().unwrap_or(0);
+                let sign = if e < 0 { '-' } else { '+' };
+                let body = format!("{mant}e{sign}{:02}", e.abs());
+                if conv == 'E' {
+                    body.to_uppercase()
+                } else {
+                    body
+                }
+            }
+            'b' | 'B' => {
+                let s = match v {
+                    Value::Bool(b) => b.to_string(),
+                    Value::Null => "false".to_string(),
+                    _ => "true".to_string(),
+                };
+                if conv == 'B' { s.to_uppercase() } else { s }
+            }
+            'c' => match v {
+                Value::Int(n) => char::from_u32(*n as u32)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default(),
+                Value::Str(s) => s.chars().next().map(|c| c.to_string()).unwrap_or_default(),
+                other => other.display_string(),
+            },
+            other => {
+                return Err(EvalError(format!("unknown format conversion: '{other}'")));
+            }
+        };
+        let is_negative = body.starts_with('-');
+        let sign = if is_negative {
+            body.remove(0);
+            "-".to_string()
+        } else if plus && matches!(conv, 'd' | 'f' | 'F' | 'e' | 'E') {
+            "+".to_string()
+        } else if space && matches!(conv, 'd' | 'f' | 'F' | 'e' | 'E') {
+            " ".to_string()
+        } else {
+            String::new()
+        };
+        let total = sign.len() + body.chars().count();
+        if total < width {
+            let pad = width - total;
+            if left {
+                out.push_str(&sign);
+                out.push_str(&body);
+                for _ in 0..pad {
+                    out.push(' ');
+                }
+            } else if zero && !matches!(conv, 's' | 'S' | 'b' | 'B' | 'c') {
+                out.push_str(&sign);
+                for _ in 0..pad {
+                    out.push('0');
+                }
+                out.push_str(&body);
+            } else {
+                for _ in 0..pad {
+                    out.push(' ');
+                }
+                out.push_str(&sign);
+                out.push_str(&body);
+            }
+        } else {
+            out.push_str(&sign);
+            out.push_str(&body);
+        }
+    }
+    Ok(out)
 }
 
 fn list_get(container: &Value, i: i32) -> Result<Value, EvalError> {

@@ -56,9 +56,9 @@ fn string_concatenation() {
     // In Java's Value.add a Double operand wins over the String branch, so
     // concatenating a string with a double is an error, not "1.5".
     let e = must_err(r#"x := ""+1.5;"#);
-    assert_eq!(e.0, "not a number: ");
+    assert_eq!(e.0, "not a number: ; line 1");
     let e = must_err(r#"x := "n"+2.0;"#);
-    assert_eq!(e.0, "not a number: n");
+    assert_eq!(e.0, "not a number: n; line 1");
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn logical_operators_do_not_short_circuit() {
         "right operand must be evaluated: {e}"
     );
     let e = must_err(r#"x := false & panic("rhs evaluated");"#);
-    assert_eq!(e.0, "rhs evaluated");
+    assert_eq!(e.0, "rhs evaluated; line 1");
     // left operand error also surfaces even with true on the right
     let e = must_err("x := (1/0=0) | true;");
     assert!(e.0.contains("division by zero"), "{e}");
@@ -182,7 +182,7 @@ fn equality_versus_declaration() {
     assert!(!bool_var(&env, "ne2"));
 
     let e = must_err("x:=1; x:=2;");
-    assert_eq!(e.0, "Variable 'x' already declared!");
+    assert_eq!(e.0, "Variable 'x' already declared!; line 1");
 }
 
 #[test]
@@ -253,17 +253,17 @@ fn builtins_math() {
     for (code, expected) in [
         (
             "x := bitsNeededFor();",
-            "wrong number of arguments! found: 0, expected: 1",
+            "wrong number of arguments! found: 0, expected: 1; line 1",
         ),
         (
             "x := bitsNeededFor(1, 2);",
-            "wrong number of arguments! found: 2, expected: 1",
+            "wrong number of arguments! found: 2, expected: 1; line 1",
         ),
         (
             "x := int();",
-            "wrong number of arguments! found: 0, expected: 1",
+            "wrong number of arguments! found: 0, expected: 1; line 1",
         ),
-        ("x := bitsNeededFor(\"a\");", "not a number: a"),
+        ("x := bitsNeededFor(\"a\");", "not a number: a; line 1"),
     ] {
         let e = must_err(code);
         assert_eq!(e.0, expected, "code: {code}");
@@ -315,7 +315,10 @@ fn random_is_reproducible_and_bounded() {
         assert!(e.0.contains("positive"), "{code} -> {e}");
     }
     let e = must_err("x := random();");
-    assert_eq!(e.0, "wrong number of arguments! found: 0, expected: 1");
+    assert_eq!(
+        e.0,
+        "wrong number of arguments! found: 0, expected: 1; line 1"
+    );
 }
 
 #[test]
@@ -360,41 +363,41 @@ fn list_and_map_literals() {
     assert_eq!(int_var(&env, "v7"), 21);
 
     let e = must_err("m := {a:1}; v := m.b;");
-    assert_eq!(e.0, "Value 'b' is not available in the struct!");
+    assert_eq!(e.0, "Value 'b' is not available in the struct!; line 1");
     let e = must_err("m := {a:1}; m.b = 2;");
-    assert_eq!(e.0, "Value 'b' not declared in struct!");
+    assert_eq!(e.0, "Value 'b' not declared in struct!; line 1");
     let e = must_err("m := {a:1}; m.a := 2;");
-    assert_eq!(e.0, "Value 'a' redeclared in struct!");
+    assert_eq!(e.0, "Value 'a' redeclared in struct!; line 1");
     let e = must_err("l := [1]; v := l[2];");
-    assert_eq!(e.0, "Index out of bounds: 2");
+    assert_eq!(e.0, "Index out of bounds: 2; line 1");
     let e = must_err("l := [1]; l[-1] = 0;");
-    assert_eq!(e.0, "Index out of bounds: -1");
+    assert_eq!(e.0, "Index out of bounds: -1; line 1");
     let e = must_err("l := [1]; l[2] := 5;");
-    assert_eq!(e.0, "Index out of bounds: 2");
+    assert_eq!(e.0, "Index out of bounds: 2; line 1");
     let e = must_err("x := 1; y := x[0];");
-    assert_eq!(e.0, "must be an array, is a Long");
+    assert_eq!(e.0, "must be an array, is a Long; line 1");
 }
 
 #[test]
 fn errors_use_java_wording() {
     let e = must_err("x := y;");
-    assert_eq!(e.0, "Variable not found: y");
+    assert_eq!(e.0, "Variable not found: y; line 1");
     let e = must_err("x = 1;");
-    assert_eq!(e.0, "Variable 'x' not declared!");
+    assert_eq!(e.0, "Variable 'x' not declared!; line 1");
     let e = must_err("x := 1; x = true;");
     assert_eq!(
         e.0,
-        "Variable 'x' has wrong type. Needs to be Long, is Boolean"
+        "Variable 'x' has wrong type. Needs to be Long, is Boolean; line 1"
     );
     let e = must_err("x := true; x = 1;");
     assert_eq!(
         e.0,
-        "Variable 'x' has wrong type. Needs to be Boolean, is Long"
+        "Variable 'x' has wrong type. Needs to be Boolean, is Long; line 1"
     );
     let e = must_err("x := 1; x = 1.5;");
     assert_eq!(
         e.0,
-        "Variable 'x' has wrong type. Needs to be Long, is Double"
+        "Variable 'x' has wrong type. Needs to be Long, is Double; line 1"
     );
     let e = must_err("x := 1; x();");
     assert!(e.0.contains("is not a function!"), "{e}");

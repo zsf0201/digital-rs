@@ -1,5 +1,10 @@
 //! Recursive descent parser for HGS, ported from
-//! `de.neemann.digital.hdl.hgs.Parser` (code mode, `parse(false)`).
+//! `de.neemann.digital.hdl.hgs.Parser`.
+//!
+//! Two entry points exist: [`parse_program`] parses plain code (used by the
+//! `generic` attributes of `.dig` elements) and [`parse_template`] parses
+//! text templates (`<? ... ?>`, `<?= ... ?>`, `<?-` / `-?>` trimming) used by
+//! HDL templates and toolchain configuration files.
 
 use std::sync::Arc;
 
@@ -72,7 +77,7 @@ fn binop_of(tok: &Tok) -> Option<BinOp> {
 
 /// Parses a complete HGS program (one `generic` code string).
 pub(crate) fn parse_program(src: &str) -> Result<Vec<Stmt>, EvalError> {
-    let mut p = Parser::new(src);
+    let mut p = Parser::new(src, false);
     let mut stmts = Vec::new();
     while !matches!(p.peek()?, Tok::Eof) {
         stmts.push(p.parse_stmt(true)?);
@@ -80,16 +85,45 @@ pub(crate) fn parse_program(src: &str) -> Result<Vec<Stmt>, EvalError> {
     Ok(stmts)
 }
 
+/// Parses a template source (text interleaved with `<? ... ?>` code blocks).
+pub(crate) fn parse_template(src: &str) -> Result<Vec<Stmt>, EvalError> {
+    let mut p = Parser::new(src, true);
+    let mut stmts = Vec::new();
+    let mut text = p.lex.read_text();
+    if p.next_is(&Tok::Sub)? {
+        text = trim_right(&text);
+    }
+    if !text.is_empty() {
+        stmts.push(Stmt::PrintText(text));
+    }
+    while !matches!(p.peek()?, Tok::Eof) {
+        stmts.push(p.parse_stmt(true)?);
+    }
+    Ok(stmts)
+}
+
+/// Java `Value.trimRight` (whitespace: space, tab, CR, LF).
+pub(crate) fn trim_right(s: &str) -> String {
+    s.trim_end_matches([' ', '\t', '\n', '\r']).to_string()
+}
+
+/// Java `Value.trimLeft`.
+pub(crate) fn trim_left(s: &str) -> String {
+    s.trim_start_matches([' ', '\t', '\n', '\r']).to_string()
+}
+
 struct Parser {
     lex: Lexer,
     peeked: Option<Tok>,
+    template: bool,
 }
 
 impl Parser {
-    fn new(src: &str) -> Self {
+    fn new(src: &str, template: bool) -> Self {
         Parser {
             lex: Lexer::new(src),
             peeked: None,
+            template,
         }
     }
 
@@ -144,8 +178,25 @@ impl Parser {
         self.err(format!("unexpected Token: {}", tok.display()))
     }
 
+    fn line_expr(&self, expr: Expr) -> Expr {
+        Expr::Line(self.lex.line(), Box::new(expr))
+    }
+
     fn parse_stmt(&mut self, is_real_statement: bool) -> Result<Stmt, EvalError> {
         let token = self.next()?;
+        let wrap_line = !matches!(
+            token,
+            Tok::CodeEnd | Tok::Sub | Tok::OpenBrace | Tok::Semicolon
+        );
+        let stmt = self.parse_stmt_inner(token, is_real_statement)?;
+        if wrap_line {
+            Ok(Stmt::Line(self.lex.line(), Box::new(stmt)))
+        } else {
+            Ok(stmt)
+        }
+    }
+
+    fn parse_stmt_inner(&mut self, token: Tok, is_real_statement: bool) -> Result<Stmt, EvalError> {
         match token {
             Tok::Export => {
                 let name = match self.next()? {
@@ -159,6 +210,7 @@ impl Parser {
             Tok::If => {
                 self.expect(&Tok::Open)?;
                 let cond = self.parse_expression()?;
+                let cond = self.line_expr(cond);
                 self.expect(&Tok::Close)?;
                 let then = Box::new(self.parse_stmt(true)?);
                 let els = if self.next_is(&Tok::Else)? {
@@ -178,6 +230,7 @@ impl Parser {
                     s
                 };
                 let cond = self.parse_expression()?;
+                let cond = self.line_expr(cond);
                 self.expect(&Tok::Semicolon)?;
                 let inc = Box::new(self.parse_stmt(false)?);
                 self.expect(&Tok::Close)?;
@@ -192,6 +245,7 @@ impl Parser {
             Tok::While => {
                 self.expect(&Tok::Open)?;
                 let cond = self.parse_expression()?;
+                let cond = self.line_expr(cond);
                 self.expect(&Tok::Close)?;
                 let body = Box::new(self.parse_stmt(true)?);
                 Ok(Stmt::While { cond, body })
@@ -200,6 +254,7 @@ impl Parser {
                 let body = Box::new(self.parse_stmt(true)?);
                 self.expect(&Tok::Until)?;
                 let cond = self.parse_expression()?;
+                let cond = self.line_expr(cond);
                 if is_real_statement {
                     self.expect(&Tok::Semicolon)?;
                 }
@@ -214,6 +269,7 @@ impl Parser {
             }
             Tok::Return => {
                 let expr = self.parse_expression()?;
+                let expr = self.line_expr(expr);
                 self.expect(&Tok::Semicolon)?;
                 Ok(Stmt::Return(expr))
             }
@@ -221,6 +277,25 @@ impl Parser {
                 let name = self.expect_ident()?;
                 let func = self.parse_function()?;
                 Ok(Stmt::FuncDecl { name, func })
+            }
+            Tok::CodeEnd if self.template => {
+                let mut text = self.lex.read_text();
+                if self.next_is(&Tok::Sub)? {
+                    text = trim_right(&text);
+                }
+                Ok(Stmt::PrintText(text))
+            }
+            Tok::Sub if self.template => {
+                self.expect(&Tok::CodeEnd)?;
+                let text = trim_left(&self.lex.read_text());
+                Ok(Stmt::PrintText(text))
+            }
+            Tok::Equal if self.template => {
+                let expr = self.parse_expression()?;
+                if self.peek()? != Tok::CodeEnd {
+                    self.expect(&Tok::Semicolon)?;
+                }
+                Ok(Stmt::PrintExpr(expr))
             }
             other => Err(self.unexpected(&other)),
         }

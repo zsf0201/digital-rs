@@ -187,11 +187,42 @@ impl Vm {
         root: &mut Env,
         host: &mut H,
     ) -> Result<(), EvalError> {
-        let program = match self.cache.get(code) {
+        self.run_output(code, root, host, false).map(|_| ())
+    }
+
+    /// Parses and executes a template source (`<? ... ?>` code blocks,
+    /// `<?= expr ?>` output expressions, `<?-` / `-?>` whitespace trimming)
+    /// and returns the generated text.
+    pub fn run_template<H: Host>(
+        &mut self,
+        source: &str,
+        root: &mut Env,
+        host: &mut H,
+    ) -> Result<String, EvalError> {
+        self.run_output(source, root, host, true)
+    }
+
+    fn run_output<H: Host>(
+        &mut self,
+        code: &str,
+        root: &mut Env,
+        host: &mut H,
+        template: bool,
+    ) -> Result<String, EvalError> {
+        let key = if template {
+            format!("\0template\0{code}")
+        } else {
+            code.to_string()
+        };
+        let program = match self.cache.get(&key) {
             Some(p) => p.clone(),
             None => {
-                let p = Arc::new(parser::parse_program(code)?);
-                self.cache.insert(code.to_string(), p.clone());
+                let p = Arc::new(if template {
+                    parser::parse_template(code)?
+                } else {
+                    parser::parse_program(code)?
+                });
+                self.cache.insert(key, p.clone());
                 p
             }
         };
