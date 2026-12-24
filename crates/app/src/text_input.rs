@@ -8,12 +8,13 @@
 
 use std::ops::Range;
 
+use digital_ui::Theme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
-    point, prelude::*, px, relative, rgb, rgba, size,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
+    fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -32,6 +33,7 @@ actions!(
         Paste,
         Cut,
         Copy,
+        Submit,
     ]
 );
 
@@ -49,6 +51,7 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, None),
         KeyBinding::new("home", Home, None),
         KeyBinding::new("end", End, None),
+        KeyBinding::new("enter", Submit, None),
     ]);
 }
 
@@ -64,7 +67,28 @@ pub struct TextInput {
     is_selecting: bool,
 }
 
+pub enum TextInputEvent {
+    /// Content changed outside an active IME composition.
+    Changed(String),
+    /// User pressed Enter (not composing).
+    Submitted(String),
+}
+
+impl EventEmitter<TextInputEvent> for TextInput {}
+
 impl TextInput {
+    fn emit_changed(&self, cx: &mut Context<Self>) {
+        if self.marked_range.is_none() {
+            cx.emit(TextInputEvent::Changed(self.content.to_string()));
+        }
+    }
+
+    fn submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_none() {
+            cx.emit(TextInputEvent::Submitted(self.content.to_string()));
+        }
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
@@ -405,6 +429,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        self.emit_changed(cx);
         cx.notify();
     }
 
@@ -543,6 +568,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let tokens = &Theme::of(cx).tokens;
         let input = self.input.read(cx);
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
@@ -550,7 +576,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgba(0x64748BFF).into())
+            (input.placeholder.clone(), tokens.ink3.into())
         } else {
             (content, style.color)
         };
@@ -604,7 +630,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
-                    rgba(0x38BDF8FF),
+                    tokens.accent,
                 )),
             )
         } else {
@@ -620,7 +646,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x38BDF83D),
+                    tokens.accent_soft,
                 )),
                 None,
             )
@@ -677,7 +703,17 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx);
+        let tokens = &theme.tokens;
+        let sizes = theme.sizes;
+        let layout = theme.layout;
+        let fonts = theme.fonts.clone();
         let focused = self.focus_handle.is_focused(window);
+        let border = if focused {
+            tokens.accent
+        } else {
+            tokens.line_control
+        };
         div()
             .flex()
             .key_context("TextInput")
@@ -695,29 +731,26 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::submit))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .rounded(px(6.0))
+            .rounded(px(theme.radii.sm))
             .border_1()
-            .border_color(if focused {
-                rgb(0x38BDF8)
-            } else {
-                rgb(0x223043)
-            })
-            .bg(rgb(0x0D141D))
-            .line_height(px(22.))
-            .text_size(px(13.))
-            .text_color(rgb(0xE2E8F0))
-            .font_family("Microsoft YaHei UI")
+            .border_color(border)
+            .bg(tokens.bg)
+            .line_height(px(layout.control * 0.75))
+            .text_size(px(sizes.md))
+            .text_color(tokens.ink)
+            .font_family(fonts.ui)
             .child(
                 div()
-                    .h(px(22. + 4. * 2.))
+                    .h(px(layout.control - 2.0))
                     .w_full()
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px(px(sizes.sm))
+                    .py(px(sizes.xs))
                     .child(TextElement { input: cx.entity() }),
             )
     }

@@ -7,5 +7,6 @@ pub mod library;
 pub mod palette_state;
 pub mod shortcuts;
 pub mod simulation;
+pub mod text_input;
 pub mod theme_fade;
 pub mod toast;
