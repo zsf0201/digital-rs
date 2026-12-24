@@ -228,6 +228,114 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// SplitMix64 PRNG used for deterministic noise mode (SUP-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    pub const fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mix64(self.state)
+    }
+
+    pub fn state(&self) -> u64 {
+        self.state
+    }
+}
+
+/// Last-value summary of one signal in an [`OscillationReport`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignalValueSummary {
+    pub signal: SignalId,
+    pub name: String,
+    pub bits: u32,
+    pub value: u64,
+    pub high_z: u64,
+    pub formatted: String,
+}
+
+/// Structured oscillation diagnosis attached to the model when
+/// `Logic seems to oscillate.` is raised (SUP-02).
+///
+/// The default error message and detection threshold are unchanged; this
+/// report is additional information for the GUI / diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OscillationReport {
+    /// Configured oscillation detection threshold (micro steps).
+    pub detection_counter: u32,
+    /// Number of micro steps observed during the collecting phase.
+    pub samples: u32,
+    /// Smallest state repetition period (in micro steps) found in the tail
+    /// of the collecting window, if any.
+    pub period: Option<u32>,
+    /// Stable ring members: intersection of the per-period active-node
+    /// unions (denoised); without a detected period, nodes active in every
+    /// collecting step.
+    pub cycle_nodes: Vec<NodeId>,
+    /// Union of all nodes active during the collecting phase (the original
+    /// `oscillatingNodes` set).
+    pub oscillating_nodes: Vec<NodeId>,
+    /// Nodes that joined the active set after the first collecting step and
+    /// stayed active until detection (monotonically growing membership).
+    pub growing_nodes: Vec<NodeId>,
+    /// Signals whose values changed monotonically (strictly increasing or
+    /// decreasing) during the collecting phase.
+    pub monotonic_signals: Vec<SignalId>,
+    /// Last value of every signal observed by the oscillating nodes.
+    pub last_values: Vec<SignalValueSummary>,
+}
+
+#[derive(Clone, Debug)]
+struct MonoTracker {
+    prev_value: u64,
+    prev_high_z: u64,
+    up: bool,
+    down: bool,
+    changes: u32,
+}
+
+impl MonoTracker {
+    fn new(value: u64, high_z: u64) -> Self {
+        Self {
+            prev_value: value,
+            prev_high_z: high_z,
+            up: true,
+            down: true,
+            changes: 0,
+        }
+    }
+
+    fn observe(&mut self, value: u64, high_z: u64) {
+        if value == self.prev_value && high_z == self.prev_high_z {
+            return;
+        }
+        self.changes += 1;
+        if high_z != self.prev_high_z {
+            self.up = false;
+            self.down = false;
+        } else if value > self.prev_value {
+            self.down = false;
+        } else if value < self.prev_value {
+            self.up = false;
+        } else {
+            self.up = false;
+            self.down = false;
+        }
+        self.prev_value = value;
+        self.prev_high_z = high_z;
+    }
+
+    fn is_monotonic(&self) -> bool {
+        self.changes >= 2 && (self.up || self.down)
+    }
+}
+
 /// A bus resolves several outputs connected to the same net.
 #[derive(Clone, Debug)]
 pub struct Bus {
@@ -419,6 +527,8 @@ pub struct Model {
     pub closed_event: bool,
     /// Optional noise seed (SUP-02): when set, shuffling is reproducible.
     pub noise_seed: Option<u64>,
+    noise_rng: Option<SplitMix64>,
+    oscillation_report: Option<OscillationReport>,
 }
 
 impl Default for Model {
@@ -458,7 +568,34 @@ impl Model {
             rng_state: nanos | 1,
             closed_event: false,
             noise_seed: None,
+            noise_rng: None,
+            oscillation_report: None,
         }
+    }
+
+    /// Enables deterministic noise mode (SUP-02): when `Some(seed)`, node
+    /// shuffling uses SplitMix64 seeded with `seed`, so repeated runs with
+    /// the same seed are identical. `None` restores the default unseeded
+    /// behaviour (the original implementation).
+    pub fn set_noise_seed(&mut self, seed: Option<u64>) -> &mut Self {
+        self.noise_seed = seed;
+        self.noise_rng = seed.map(SplitMix64::new);
+        self
+    }
+
+    /// The configured deterministic noise seed, if any.
+    pub fn noise_seed(&self) -> Option<u64> {
+        self.noise_seed
+    }
+
+    /// Structured diagnosis of the last oscillation error, if any.
+    pub fn oscillation_report(&self) -> Option<&OscillationReport> {
+        self.oscillation_report.as_ref()
+    }
+
+    /// Takes the structured oscillation diagnosis out of the model.
+    pub fn take_oscillation_report(&mut self) -> Option<OscillationReport> {
+        self.oscillation_report.take()
     }
 
     pub fn add_signal(&mut self, sig: Signal) -> SignalId {
@@ -1006,6 +1143,9 @@ impl Model {
             let mut counter: i32 = 0;
             let mut oscillating: Vec<NodeId> = Vec::new();
             let mut collecting = false;
+            let mut step_nodes: Vec<Vec<NodeId>> = Vec::new();
+            let mut step_hashes: Vec<u64> = Vec::new();
+            let mut monotonic: Vec<MonoTracker> = Vec::new();
             while self.needs_update() && self.state != ModelState::Closed {
                 let c = counter;
                 counter += 1;
@@ -1013,9 +1153,22 @@ impl Model {
                     if !collecting {
                         collecting = true;
                         oscillating.clear();
+                        step_nodes.clear();
+                        step_hashes.clear();
+                        monotonic = self
+                            .signals
+                            .iter()
+                            .map(|s| MonoTracker::new(s.value, s.high_z))
+                            .collect();
                     }
                     if counter > self.oscillation_detection_counter as i32 + 100 {
-                        let _ = oscillating;
+                        let report = self.build_oscillation_report(
+                            &oscillating,
+                            &step_nodes,
+                            &step_hashes,
+                            &monotonic,
+                        );
+                        self.oscillation_report = Some(report);
                         self.error_occurred(CoreError::new("Logic seems to oscillate."));
                         return;
                     }
@@ -1023,6 +1176,11 @@ impl Model {
                         if !oscillating.contains(&n) {
                             oscillating.push(n);
                         }
+                    }
+                    step_nodes.push(self.next.clone());
+                    step_hashes.push(self.state_hash());
+                    for (tracker, signal) in monotonic.iter_mut().zip(self.signals.iter()) {
+                        tracker.observe(signal.value, signal.high_z);
                     }
                     self.do_micro_step(noise);
                 } else {
@@ -1176,16 +1334,160 @@ impl Model {
     }
 
     fn next_rand(&mut self) -> u64 {
-        // xorshift64*
-        let mut x = self.rng_state;
-        if let Some(seed) = self.noise_seed {
-            x = seed;
+        if let Some(rng) = &mut self.noise_rng {
+            return rng.next_u64();
         }
+        // xorshift64* (default unseeded noise, seeded from the clock)
+        let mut x = self.rng_state;
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
         self.rng_state = x;
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// Fingerprint of the current signal values and the active node set,
+    /// used to find the state repetition period during oscillation detection.
+    fn state_hash(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for signal in &self.signals {
+            let mixed =
+                mix64(signal.value ^ signal.high_z.rotate_left(17) ^ ((signal.bits as u64) << 48));
+            h ^= mixed;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut nodes = 0u64;
+        for &node in &self.next {
+            nodes ^= mix64(node as u64 ^ 0x9E37_79B9_7F4A_7C15);
+        }
+        h ^ mix64(nodes ^ self.next.len() as u64)
+    }
+
+    fn build_oscillation_report(
+        &self,
+        oscillating: &[NodeId],
+        step_nodes: &[Vec<NodeId>],
+        step_hashes: &[u64],
+        monotonic: &[MonoTracker],
+    ) -> OscillationReport {
+        let samples = step_nodes.len();
+        let period = if samples >= 2 {
+            (1..=samples / 2).find(|&p| {
+                let start = samples - 2 * p;
+                (start + p..samples).all(|i| step_hashes[i] == step_hashes[i - p])
+            })
+        } else {
+            None
+        };
+        // Stable ring members: intersect the per-period active-node unions
+        // (denoising nodes that only appear in some periods). Without a
+        // detected period, intersect the active sets of all collecting steps.
+        let mut cycle_nodes: Vec<NodeId> = match period {
+            Some(p) if p > 0 => {
+                let windows = samples / p;
+                let mut acc: Option<Vec<NodeId>> = None;
+                for window in 0..windows {
+                    let mut union: Vec<NodeId> = Vec::new();
+                    for nodes in &step_nodes[window * p..(window + 1) * p] {
+                        for &node in nodes {
+                            if !union.contains(&node) {
+                                union.push(node);
+                            }
+                        }
+                    }
+                    acc = Some(match acc {
+                        None => union,
+                        Some(mut previous) => {
+                            previous.retain(|node| union.contains(node));
+                            previous
+                        }
+                    });
+                }
+                acc.unwrap_or_default()
+            }
+            _ => {
+                let mut acc = step_nodes.first().cloned().unwrap_or_default();
+                for nodes in step_nodes.iter().skip(1) {
+                    acc.retain(|node| nodes.contains(node));
+                }
+                acc
+            }
+        };
+        cycle_nodes.sort_unstable();
+        cycle_nodes.dedup();
+
+        let mut oscillating_nodes = oscillating.to_vec();
+        oscillating_nodes.sort_unstable();
+        oscillating_nodes.dedup();
+
+        let mut growing_nodes = Vec::new();
+        for &node in &oscillating_nodes {
+            if cycle_nodes.contains(&node) {
+                continue;
+            }
+            let first = step_nodes.iter().position(|nodes| nodes.contains(&node));
+            let last = step_nodes.iter().rposition(|nodes| nodes.contains(&node));
+            let count = step_nodes
+                .iter()
+                .filter(|nodes| nodes.contains(&node))
+                .count();
+            if let (Some(first), Some(last)) = (first, last)
+                && first > 0
+                && last + 1 == samples
+                && count == samples - first
+            {
+                growing_nodes.push(node);
+            }
+        }
+
+        let monotonic_signals: Vec<SignalId> = monotonic
+            .iter()
+            .enumerate()
+            .filter(|(_, tracker)| tracker.is_monotonic())
+            .map(|(index, _)| index)
+            .collect();
+
+        let mut last_values = Vec::new();
+        for (id, signal) in self.signals.iter().enumerate() {
+            let observed = signal
+                .observers
+                .iter()
+                .any(|node| oscillating_nodes.contains(node));
+            if !observed {
+                continue;
+            }
+            last_values.push(SignalValueSummary {
+                signal: id,
+                name: signal.name.clone(),
+                bits: signal.bits,
+                value: signal.value,
+                high_z: signal.high_z,
+                formatted: signal.snapshot().format(),
+            });
+        }
+        if last_values.is_empty() {
+            for (id, signal) in self.signals.iter().enumerate() {
+                last_values.push(SignalValueSummary {
+                    signal: id,
+                    name: signal.name.clone(),
+                    bits: signal.bits,
+                    value: signal.value,
+                    high_z: signal.high_z,
+                    formatted: signal.snapshot().format(),
+                });
+            }
+        }
+
+        OscillationReport {
+            detection_counter: self.oscillation_detection_counter,
+            samples: samples as u32,
+            period: period.map(|p| p as u32),
+            cycle_nodes,
+            oscillating_nodes,
+            growing_nodes,
+            monotonic_signals,
+            last_values,
+        }
     }
 }
 

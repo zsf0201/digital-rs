@@ -13,6 +13,8 @@ pub mod palette;
 pub mod schematic;
 mod shapes;
 mod text;
+pub mod text_format;
+pub mod waveform;
 
 #[cfg(test)]
 mod integration_tests;
@@ -26,6 +28,16 @@ pub use geom::{Rect, Vec2};
 pub use hit_test::{BoxSelectMode, Hit, Selection, box_select, hit_test};
 pub use palette::Palette;
 pub use schematic::{ElementShape, Schematic, SchematicElement};
+pub use text_format::{
+    ParseError, Text, TextStyle, format_latex, format_latex_str, format_plain, format_plain_str,
+    format_plain_with_not, format_svg, format_svg_str, parse as parse_text,
+};
+pub use waveform::{
+    CursorMeasurement, SignalCursorValue, SignalStats, TimeTick, TransitionEvent, WaveformOptions,
+    WaveformRender, WaveformRow, WaveformView, build_waveform_draw_list, layout_rows,
+    measure_cursors, render_waveform, row_at_y, signal_stats, time_ticks, transition_events,
+    value_at_time,
+};
 
 /// Minor schematic grid spacing in world units (`.dig` pins mostly sit on
 /// multiples of 20, which are also multiples of 10).

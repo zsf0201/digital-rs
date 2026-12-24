@@ -3,6 +3,7 @@
 //! `TestResult.java`, `MatchedValue.java`, `data/ValueTable.java`).
 
 use crate::bits::to_short_hex;
+use crate::data::{ColumnInfo, DataValue};
 use crate::model::{CoreError, Model, SignalId};
 use crate::testing_parser::{
     CellValue, Expr, InitAction, PResult, ParsedTest, Runtime, Stmt, TestError, perr,
@@ -34,11 +35,18 @@ pub struct TableRow {
 }
 
 /// Port of `de.neemann.digital.data.ValueTable`.
+///
+/// Rows keep their pre-formatted cell strings (so `Display` stays
+/// byte-compatible with the CLI `-verbose` output) and, in parallel, the
+/// typed [`DataValue`] cells used by CSV export, column formatting and
+/// `get_max`.
 #[derive(Clone, Debug, Default)]
 pub struct ValueTable {
     pub names: Vec<String>,
     pub values: Vec<TableRow>,
     row_index: Option<Vec<usize>>,
+    max_size: usize,
+    raw: Vec<Vec<Option<DataValue>>>,
 }
 
 impl ValueTable {
@@ -47,15 +55,68 @@ impl ValueTable {
             names,
             values: Vec::new(),
             row_index: None,
+            max_size: 0,
+            raw: Vec::new(),
         }
     }
 
+    /// Java `ValueTable.setMaxSize`: `0` means unlimited. When the table is
+    /// full, adding a row drops the oldest one (the legacy table path; use
+    /// [`crate::recorder::Recorder`] for O(1) long recordings).
+    pub fn set_max_size(&mut self, max_size: usize) -> &mut Self {
+        self.max_size = max_size;
+        self
+    }
+
+    /// Builder variant of [`Self::set_max_size`].
+    pub fn with_max_size(mut self, max_size: usize) -> Self {
+        self.max_size = max_size;
+        self
+    }
+
+    pub fn max_size(&self) -> usize {
+        self.max_size
+    }
+
     pub fn add(&mut self, row: TableRow) -> &mut Self {
+        self.push_row(row, None);
+        self
+    }
+
+    /// Adds a typed row (Java `ValueTable.add(TestRow)` with `data.Value`
+    /// cells). Cell strings are formatted like `Value.toString()`.
+    pub fn add_values(
+        &mut self,
+        values: &[DataValue],
+        description: impl Into<String>,
+    ) -> &mut Self {
+        let strings = values.iter().map(|v| v.format()).collect();
+        let row = TableRow {
+            values: strings,
+            description: description.into(),
+        };
+        self.push_row(row, Some(values.to_vec()));
+        self
+    }
+
+    fn push_row(&mut self, row: TableRow, typed: Option<Vec<DataValue>>) {
+        if self.max_size > 0 && self.values.len() >= self.max_size {
+            if self.row_index.is_some() {
+                panic!("delete not allowed if table index is present");
+            }
+            let excess = self.values.len() + 1 - self.max_size;
+            self.values.drain(..excess);
+            self.raw.drain(..excess);
+        }
         if let Some(idx) = &mut self.row_index {
             idx.push(self.values.len());
         }
+        let parsed: Vec<Option<DataValue>> = match typed {
+            Some(values) => values.into_iter().map(Some).collect(),
+            None => row.values.iter().map(|s| DataValue::parse(s)).collect(),
+        };
         self.values.push(row);
-        self
+        self.raw.push(parsed);
     }
 
     /// Java `ValueTable.omitInTable`.
@@ -66,6 +127,146 @@ impl ValueTable {
         if let Some(idx) = &mut self.row_index {
             idx.pop();
         }
+    }
+
+    /// Java `ValueTable.getRows`.
+    pub fn get_rows(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Java `ValueTable.getTableRows`.
+    pub fn get_table_rows(&self) -> usize {
+        match &self.row_index {
+            Some(idx) => idx.len(),
+            None => self.values.len(),
+        }
+    }
+
+    /// Java `ValueTable.getColumns`.
+    pub fn get_columns(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Java `ValueTable.getColumnName`.
+    pub fn get_column_name(&self, col: usize) -> Option<&str> {
+        self.names.get(col).map(|s| s.as_str())
+    }
+
+    /// Java `ValueTable.getValue` (raw row, pre-formatted cell string).
+    pub fn get_value(&self, row: usize, col: usize) -> Option<&str> {
+        self.values
+            .get(row)
+            .and_then(|r| r.values.get(col))
+            .map(|s| s.as_str())
+    }
+
+    /// Java `ValueTable.getTableValue` (respects `omit_last`).
+    pub fn get_table_value(&self, row: usize, col: usize) -> Option<&str> {
+        self.get_table_row(row)
+            .and_then(|r| r.values.get(col))
+            .map(|s| s.as_str())
+    }
+
+    /// Java `ValueTable.getTableRow`.
+    pub fn get_table_row(&self, row: usize) -> Option<&TableRow> {
+        let index = match &self.row_index {
+            Some(idx) => *idx.get(row)?,
+            None => row,
+        };
+        self.values.get(index)
+    }
+
+    /// Java `ValueTable.getDescription` (respects `omit_last`).
+    pub fn get_description(&self, row: usize) -> Option<&str> {
+        self.get_table_row(row).map(|r| r.description.as_str())
+    }
+
+    /// Typed cell value (from [`Self::add_values`] or parsed from the
+    /// pre-formatted string).
+    pub fn get_data_value(&self, row: usize, col: usize) -> Option<DataValue> {
+        self.raw
+            .get(row)
+            .and_then(|r| r.get(col))
+            .copied()
+            .flatten()
+    }
+
+    /// Java `ValueTable.getMax`: unsigned maximum of a column.
+    pub fn get_max(&self, col: usize) -> u64 {
+        let mut max = 0u64;
+        for row in &self.raw {
+            if let Some(Some(value)) = row.get(col)
+                && value.kind() == crate::data::DataValueKind::Normal
+                && value.value() > max
+            {
+                max = value.value();
+            }
+        }
+        max
+    }
+
+    /// Java `ValueTable.clear`.
+    pub fn clear(&mut self) {
+        self.values.clear();
+        self.raw.clear();
+        self.row_index = None;
+    }
+
+    /// Iterates over all raw rows (Java `ValueTable.iterator`).
+    pub fn iter(&self) -> impl Iterator<Item = &TableRow> {
+        self.values.iter()
+    }
+
+    /// Iterates over the rows visible in the table representation
+    /// (`omit_last` aware).
+    pub fn table_iter(&self) -> impl Iterator<Item = &TableRow> {
+        let indices: Vec<usize> = match &self.row_index {
+            Some(idx) => idx.clone(),
+            None => (0..self.values.len()).collect(),
+        };
+        indices.into_iter().filter_map(|i| self.values.get(i))
+    }
+
+    /// Java `ValueTable.saveCSV` into a string. Every field is quoted and
+    /// rows are separated by `\n`; `column_info` optionally reformats each
+    /// cell with its [`ColumnInfo`].
+    pub fn save_csv(&self, column_info: Option<&[ColumnInfo]>) -> String {
+        let mut out = String::new();
+        out.push_str("\"step\"");
+        for name in &self.names {
+            out.push_str(",\"");
+            out.push_str(name);
+            out.push('"');
+        }
+        out.push('\n');
+        for (row_index, row) in self.values.iter().enumerate() {
+            out.push('"');
+            out.push_str(&row_index.to_string());
+            out.push('"');
+            for (col, cell) in row.values.iter().enumerate() {
+                out.push_str(",\"");
+                let formatted = match column_info.and_then(|info| info.get(col)) {
+                    Some(info) => match self.get_data_value(row_index, col) {
+                        Some(value) => info.format_value(value),
+                        None => cell.clone(),
+                    },
+                    None => cell.clone(),
+                };
+                out.push_str(&formatted);
+                out.push('"');
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Writes [`Self::save_csv`] to an [`std::io::Write`] sink.
+    pub fn write_csv<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+        column_info: Option<&[ColumnInfo]>,
+    ) -> std::io::Result<()> {
+        writer.write_all(self.save_csv(column_info).as_bytes())
     }
 }
 
