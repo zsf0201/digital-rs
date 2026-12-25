@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use digital_components::peripherals::PeripheralInput;
 use digital_components::pins::{custom_element_pins, element_pins, subcircuit_ports};
 use digital_core::attrs::AttrValue;
 use digital_formats::CircuitData;
@@ -21,7 +22,13 @@ use digital_rs::dialogs::{
     SettingsDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, toast_box,
 };
 use digital_rs::document::{ClipboardFragment, SchematicDocument};
+use digital_rs::expr_view::{ExprView, ExprViewEvent};
+use digital_rs::favorites::ViewFavorites;
+use digital_rs::find_panel::{FindPanel, FindPanelEvent};
 use digital_rs::fsm_view::{FsmView, FsmViewEvent};
+use digital_rs::generic_dialog::{
+    GENERIC_KEY, GenericDialog, GenericDialogEvent, format_generic_args,
+};
 use digital_rs::hdl_view::{HdlView, HdlViewEvent};
 use digital_rs::help_view::{HelpView, HelpViewEvent};
 use digital_rs::library::{
@@ -29,14 +36,23 @@ use digital_rs::library::{
     search_builtins, search_circuits,
 };
 use digital_rs::palette_state::{PaletteAction, build_rows};
+use digital_rs::periph_view::{PeriphView, PeriphViewEvent, probe_rows_from_model};
 use digital_rs::plugin_view::{PluginView, PluginViewEvent};
+use digital_rs::shape_view::{
+    CUSTOM_SHAPE_KEY, SHAPE_TYPE_KEY, ShapeEditorView, ShapeEditorViewEvent, shape_type_attr,
+};
 use digital_rs::simulation::{Simulation, level_u8};
 use digital_rs::skin::{self, hover_key};
+use digital_rs::test_editor_view::{
+    TestCaseDraft, TestEditorView, TestEditorViewEvent, test_case_attributes,
+};
+use digital_rs::test_runner_view::{TestRunnerView, TestRunnerViewEvent};
 use digital_rs::text_input::{TextInput, TextInputEvent};
 use digital_rs::theme_fade::ThemeFade;
 use digital_rs::theme_map::palette_from_tokens;
 use digital_rs::toast::{Toast, ToastAction, ToastTone, Toasts};
 use digital_rs::truth_view::{TruthView, TruthViewEvent};
+use digital_rs::tutorial_view::{TutorialView, TutorialViewEvent};
 use digital_rs::wave_view::{WaveView, WaveViewEvent};
 use digital_scene::Schematic;
 use digital_ui::config::{self, AppConfig, ThemeChoice};
@@ -50,10 +66,10 @@ use digital_ui::views::tests::{
 };
 use digital_ui::{Language, Theme, ThemeId, WindowBackdrop, format_placeholders, t, theme_spec};
 use gpui::{
-    AnimationExt, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Stateful, Subscription,
-    Window, WindowAppearance, WindowBackgroundAppearance, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    AnimationExt, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, ExternalPaths,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString,
+    Stateful, Subscription, TitlebarOptions, Window, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*, px, size,
 };
 
 const SIM_TICK_MS: u64 = 40;
@@ -63,6 +79,23 @@ enum ViewMode {
     Schematic,
     Waveform,
     Tests,
+}
+
+/// What the unsaved-changes confirmation should do once the user decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingClose {
+    Window,
+    Quit,
+}
+
+/// Maps a digit key (`"0"`..`"9"`) to its view-bookmark slot.
+fn favorite_slot(key: &str) -> Option<usize> {
+    let bytes = key.as_bytes();
+    if bytes.len() == 1 && bytes[0].is_ascii_digit() {
+        Some((bytes[0] - b'0') as usize)
+    } else {
+        None
+    }
 }
 
 fn is_dark_window(window: &Window) -> bool {
@@ -576,6 +609,15 @@ pub struct Shell {
     attr_target: Option<usize>,
     plugin_view: Option<Entity<PluginView>>,
     help_view: Option<Entity<HelpView>>,
+    expr_view: Option<Entity<ExprView>>,
+    periph_view: Option<Entity<PeriphView>>,
+    test_editor_view: Option<Entity<TestEditorView>>,
+    test_runner_view: Option<Entity<TestRunnerView>>,
+    find_panel: Option<Entity<FindPanel>>,
+    shape_view: Option<Entity<ShapeEditorView>>,
+    generic_dialog: Option<Entity<GenericDialog>>,
+    tutorial_view: Option<Entity<TutorialView>>,
+    favorites: ViewFavorites,
     wave_view: Entity<WaveView>,
     wave_snapshot_version: u64,
     status_note: Option<String>,
@@ -588,6 +630,11 @@ pub struct Shell {
     menu_seq: u64,
     overlay_seq: u64,
     applied_backdrop: Option<WindowBackgroundAppearance>,
+    confirm_close: bool,
+    pending_close: Option<PendingClose>,
+    allow_close: bool,
+    close_hook_installed: bool,
+    demo_mode: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -676,6 +723,7 @@ impl Shell {
                 }
             },
         ));
+        let favorites = ViewFavorites::load_from_document(&doc);
         let mut shell = Self {
             focus_handle: cx.focus_handle(),
             config: cfg,
@@ -725,6 +773,15 @@ impl Shell {
             attr_target: None,
             plugin_view: None,
             help_view: None,
+            expr_view: None,
+            periph_view: None,
+            test_editor_view: None,
+            test_runner_view: None,
+            find_panel: None,
+            shape_view: None,
+            generic_dialog: None,
+            tutorial_view: None,
+            favorites,
             wave_view,
             wave_snapshot_version: 0,
             status_note: None,
@@ -737,6 +794,11 @@ impl Shell {
             menu_seq: 0,
             overlay_seq: 0,
             applied_backdrop: None,
+            confirm_close: false,
+            pending_close: None,
+            allow_close: false,
+            close_hook_installed: false,
+            demo_mode: false,
             _subscriptions: subs,
         };
         shell.apply_canvas_grid(cx);
@@ -906,6 +968,13 @@ impl Shell {
         self.label_input_for = None;
         self.label_dirty = false;
         self.sync_label_input(cx);
+        self.favorites = ViewFavorites::load_from_document(&self.doc);
+        self.sync_lock_from_doc(cx);
+    }
+
+    fn sync_lock_from_doc(&mut self, cx: &mut Context<Self>) {
+        let locked = self.doc.is_locked();
+        self.canvas.update(cx, |c, cx| c.set_locked(locked, cx));
     }
 
     fn sync_label_input(&mut self, cx: &mut Context<Self>) {
@@ -958,6 +1027,10 @@ impl Shell {
                     c.set_selection(Vec::new(), Vec::new(), cx);
                 });
                 self.sync_label_input(cx);
+                self.find_panel = None;
+                self.canvas.update(cx, |c, cx| c.clear_highlights(cx));
+                self.favorites = ViewFavorites::load_from_document(&self.doc);
+                self.sync_lock_from_doc(cx);
                 self.show_toast(t(self.lang, "toast.opened"), ToastTone::Ok, cx);
             }
             Err(e) => {
@@ -1008,7 +1081,8 @@ impl Shell {
     }
 
     fn any_overlay_open(&self) -> bool {
-        self.palette_dialog.is_some()
+        self.confirm_close
+            || self.palette_dialog.is_some()
             || self.settings_dialog.is_some()
             || self.shortcuts_dialog.is_some()
             || self.about_dialog.is_some()
@@ -1019,6 +1093,13 @@ impl Shell {
             || self.attr_view.is_some()
             || self.plugin_view.is_some()
             || self.help_view.is_some()
+            || self.expr_view.is_some()
+            || self.periph_view.is_some()
+            || self.test_editor_view.is_some()
+            || self.test_runner_view.is_some()
+            || self.shape_view.is_some()
+            || self.generic_dialog.is_some()
+            || self.tutorial_view.is_some()
     }
 
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1033,6 +1114,18 @@ impl Shell {
         self.attr_view = None;
         self.plugin_view = None;
         self.help_view = None;
+        if let Some(v) = &self.periph_view {
+            v.update(cx, |v, cx| v.close_all(cx));
+        }
+        self.periph_view = None;
+        self.expr_view = None;
+        self.test_editor_view = None;
+        self.test_runner_view = None;
+        self.find_panel = None;
+        self.shape_view = None;
+        self.generic_dialog = None;
+        self.tutorial_view = None;
+        self.canvas.update(cx, |c, cx| c.clear_highlights(cx));
         self.open_menu = None;
         self.theme_menu_open = false;
         self.focus_canvas(window, cx);
@@ -1264,6 +1357,446 @@ impl Shell {
         );
         self._subscriptions.push(sub);
         self.truth_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_find_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(v) = &self.find_panel {
+            v.update(cx, |v, cx| v.focus_find(window, cx));
+            return;
+        }
+        let lang = self.lang;
+        let view = cx.new(|cx| FindPanel::new(lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, v, ev: &FindPanelEvent, cx| match ev {
+                FindPanelEvent::SearchRequested { center } => {
+                    let circuit = this.doc.circuit().clone();
+                    v.update(cx, |v, cx| v.search(&circuit, *center, cx));
+                }
+                FindPanelEvent::ResultsChanged {
+                    matches,
+                    current,
+                    center,
+                } => {
+                    this.canvas.update(cx, |c, cx| {
+                        c.highlight_elements(matches.clone(), cx);
+                        c.set_highlight_current(*current, cx);
+                        if *center && let Some(idx) = current {
+                            c.center_on_element(*idx, cx);
+                        }
+                    });
+                    this.selected_elements = current.iter().copied().collect();
+                    let selection = this.selected_elements.clone();
+                    this.canvas
+                        .update(cx, |c, cx| c.set_selection(selection, Vec::new(), cx));
+                    this.sync_label_input(cx);
+                    cx.notify();
+                }
+                FindPanelEvent::Replaced { element, .. } => {
+                    this.selected_elements = vec![*element];
+                    this.after_doc_edit(cx);
+                }
+                FindPanelEvent::ReplacedAll { .. } => {
+                    this.after_doc_edit(cx);
+                }
+                FindPanelEvent::ReplaceCurrentRequested => {
+                    v.update(cx, |v, cx| v.replace_current(&mut this.doc, cx));
+                }
+                FindPanelEvent::ReplaceAllRequested => {
+                    v.update(cx, |v, cx| v.replace_all(&mut this.doc, cx));
+                }
+                FindPanelEvent::Close => {
+                    this.find_panel = None;
+                    this.canvas.update(cx, |c, cx| c.clear_highlights(cx));
+                    cx.notify();
+                }
+                FindPanelEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.find_panel = Some(view.clone());
+        view.update(cx, |v, cx| v.focus_find(window, cx));
+        cx.notify();
+    }
+
+    fn toggle_lock(&mut self, cx: &mut Context<Self>) {
+        match self.doc.toggle_locked() {
+            Ok(locked) => {
+                self.sync_lock_from_doc(cx);
+                let key = if locked {
+                    "toast.locked"
+                } else {
+                    "toast.unlocked"
+                };
+                self.show_toast(t(self.lang, key), ToastTone::Info, cx);
+            }
+            Err(err) => self.show_toast(err, ToastTone::Err, cx),
+        }
+    }
+
+    fn save_favorite(&mut self, slot: usize, cx: &mut Context<Self>) {
+        let camera = self.canvas.read(cx).camera();
+        match self.favorites.save(slot, &camera) {
+            Ok(()) => {
+                if let Err(err) = self.favorites.save_to_document(&mut self.doc) {
+                    self.show_toast(err, ToastTone::Err, cx);
+                    return;
+                }
+                self.after_doc_edit(cx);
+                let msg = format_placeholders(
+                    t(self.lang, "toast.favorite_saved"),
+                    &[&(slot + 1).to_string()],
+                );
+                self.show_toast(msg, ToastTone::Ok, cx);
+            }
+            Err(err) => self.show_toast(err, ToastTone::Err, cx),
+        }
+    }
+
+    fn restore_favorite(&mut self, slot: usize, cx: &mut Context<Self>) {
+        let Some(bookmark) = self.favorites.get(slot) else {
+            let msg = format_placeholders(
+                t(self.lang, "toast.favorite_empty"),
+                &[&(slot + 1).to_string()],
+            );
+            self.show_toast(msg, ToastTone::Info, cx);
+            return;
+        };
+        let mut camera = self.canvas.read(cx).camera();
+        if bookmark.apply_to(&mut camera) {
+            self.canvas.update(cx, |c, cx| c.set_camera(camera, cx));
+            let msg = format_placeholders(
+                t(self.lang, "toast.favorite_restored"),
+                &[&(slot + 1).to_string()],
+            );
+            self.show_toast(msg, ToastTone::Info, cx);
+        }
+    }
+
+    fn open_custom_shape_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let circuit = self.doc.circuit().clone();
+        let view = cx.new(|cx| ShapeEditorView::from_circuit(&circuit, lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &ShapeEditorViewEvent, cx| match ev {
+                ShapeEditorViewEvent::Close => {
+                    this.shape_view = None;
+                    cx.notify();
+                }
+                ShapeEditorViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Warn, cx);
+                }
+                ShapeEditorViewEvent::Apply(shape) => {
+                    let _ = this
+                        .doc
+                        .set_circuit_attribute(CUSTOM_SHAPE_KEY, shape.to_attr());
+                    let _ = this
+                        .doc
+                        .set_circuit_attribute(SHAPE_TYPE_KEY, shape_type_attr());
+                    this.shape_view = None;
+                    this.after_doc_edit(cx);
+                    this.show_toast(t(this.lang, "toast.applied"), ToastTone::Ok, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.shape_view = Some(view.clone());
+        window.focus(&view.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn open_generic_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(&idx) = self.selected_elements.first() else {
+            self.show_toast(t(self.lang, "generic.no_selection"), ToastTone::Info, cx);
+            return;
+        };
+        let Some(el) = self.doc.circuit().elements.get(idx) else {
+            return;
+        };
+        let existing = el
+            .attributes
+            .get(GENERIC_KEY)
+            .map(|v| v.as_text().to_string());
+        let child = self.sim_library.load(&el.element_name).ok();
+        let Some(child) = child else {
+            self.show_toast(t(self.lang, "generic.not_generic"), ToastTone::Warn, cx);
+            return;
+        };
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| GenericDialog::from_circuit(&child, existing.as_deref(), lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            move |this: &mut Self, v, ev: &GenericDialogEvent, cx| match ev {
+                GenericDialogEvent::Close => {
+                    this.generic_dialog = None;
+                    cx.notify();
+                }
+                GenericDialogEvent::Apply(pairs) => {
+                    let code = format_generic_args(pairs);
+                    let _ = this
+                        .doc
+                        .set_element_attribute(idx, GENERIC_KEY, AttrValue::Text(code));
+                    let _ = v;
+                    this.generic_dialog = None;
+                    this.after_doc_edit(cx);
+                    this.show_toast(t(this.lang, "toast.applied"), ToastTone::Ok, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.generic_dialog = Some(view.clone());
+        view.update(cx, |v, cx| v.focus_key_input(window, cx));
+        cx.notify();
+    }
+
+    fn open_tutorial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| TutorialView::new(lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &TutorialViewEvent, cx| match ev {
+                TutorialViewEvent::Close
+                | TutorialViewEvent::Skip
+                | TutorialViewEvent::Finished => {
+                    this.tutorial_view = None;
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.tutorial_view = Some(view.clone());
+        window.focus(&view.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn open_expr_dialog(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| ExprView::new(lang, cx));
+        let (inputs, outputs) = self.circuit_port_names();
+        view.update(cx, |v, cx| v.set_suggested_names(inputs, outputs, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &ExprViewEvent, cx| match ev {
+                ExprViewEvent::Close => {
+                    this.expr_view = None;
+                    cx.notify();
+                }
+                ExprViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                ExprViewEvent::OpenTruthTable(tt) => {
+                    this.expr_view = None;
+                    this.open_truth_table_with(Some((**tt).clone()), cx);
+                }
+                ExprViewEvent::CreateCircuit { xml, name } => {
+                    match SchematicDocument::from_xml(xml) {
+                        Ok(doc) => {
+                            this.doc = doc;
+                            this.selected_elements.clear();
+                            this.selected_wires.clear();
+                            this.expr_view = None;
+                            this.after_doc_edit(cx);
+                            this.show_toast(name.clone(), ToastTone::Ok, cx);
+                        }
+                        Err(err) => this.show_toast(err, ToastTone::Err, cx),
+                    }
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.expr_view = Some(view);
+        cx.notify();
+    }
+
+    fn circuit_port_names(&self) -> (Vec<String>, Vec<String>) {
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        for el in &self.doc.circuit().elements {
+            let label = el.attributes.label();
+            if label.trim().is_empty() {
+                continue;
+            }
+            match el.element_name.as_str() {
+                "In" => inputs.push(label),
+                "Out" => outputs.push(label),
+                _ => {}
+            }
+        }
+        (inputs, outputs)
+    }
+
+    fn open_peripherals(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| PeriphView::new(lang, cx));
+        if let Some(sim) = &self.sim {
+            let instances = sim.peripherals().to_vec();
+            let probes = probe_rows_from_model(sim.model());
+            view.update(cx, |v, cx| {
+                v.set_instances(instances, cx);
+                v.set_probe_rows(probes, cx);
+            });
+        }
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, v, ev: &PeriphViewEvent, cx| match ev {
+                PeriphViewEvent::Close => {
+                    this.periph_view = None;
+                    cx.notify();
+                }
+                PeriphViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                PeriphViewEvent::WindowClosed(_) | PeriphViewEvent::Focused(_) => {}
+                PeriphViewEvent::Input(input) => {
+                    if let Some(sim) = &mut this.sim {
+                        match input {
+                            PeripheralInput::RotEncoder { .. }
+                            | PeripheralInput::RotEncoderButton { .. } => {
+                                let _ = v.read(cx).drive_direct_peripherals(sim.model_mut());
+                                sim.advance();
+                            }
+                            PeripheralInput::Probe {
+                                name,
+                                value,
+                                high_z,
+                            } => {
+                                let _ = sim.model_mut().set_signal_by_name(name, *value, *high_z);
+                                sim.advance();
+                            }
+                            _ => {
+                                sim.advance();
+                            }
+                        }
+                    }
+                    this.refresh_canvas_levels(cx);
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.periph_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_test_editor(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let circuit = self.doc.circuit().clone();
+        let library = self.sim_library.clone();
+        let view = cx.new(|cx| TestEditorView::new_with_all_cases(circuit, library, lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, v, ev: &TestEditorViewEvent, cx| match ev {
+                TestEditorViewEvent::Close => {
+                    this.test_editor_view = None;
+                    cx.notify();
+                }
+                TestEditorViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                TestEditorViewEvent::Apply(text) => {
+                    let selected = v.read(cx).selected_case();
+                    let indices = this.testcase_element_indices();
+                    if let Some(&idx) = indices.get(selected) {
+                        let value = AttrValue::Tagged {
+                            tag: "testData".to_string(),
+                            attrs: Vec::new(),
+                            children: vec![AttrValue::Tagged {
+                                tag: "dataString".to_string(),
+                                attrs: Vec::new(),
+                                children: Vec::new(),
+                                text: text.clone(),
+                            }],
+                            text: String::new(),
+                        };
+                        let _ = this.doc.set_element_attribute(idx, "Testdata", value);
+                        this.after_doc_edit(cx);
+                        this.show_toast(t(this.lang, "test_editor.applied"), ToastTone::Ok, cx);
+                    }
+                }
+                TestEditorViewEvent::ApplyCases(cases) => {
+                    this.apply_test_editor_cases(cases, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.test_editor_view = Some(view);
+        cx.notify();
+    }
+
+    fn testcase_element_indices(&self) -> Vec<usize> {
+        self.doc
+            .circuit()
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, el)| el.element_name == "Testcase")
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn apply_test_editor_cases(&mut self, cases: &[TestCaseDraft], cx: &mut Context<Self>) {
+        let indices = self.testcase_element_indices();
+        let existing = indices.len();
+        for (i, draft) in cases.iter().enumerate() {
+            let attrs = test_case_attributes(draft);
+            if let Some(&idx) = indices.get(i) {
+                for (key, value) in &attrs {
+                    let _ = self.doc.set_element_attribute(idx, key, value.clone());
+                }
+            } else {
+                let pos = (420 + 20 * (i as i64), 220 + 20 * (i as i64));
+                let _ = self.doc.try_add_element("Testcase", pos, &attrs);
+            }
+        }
+        if cases.len() < existing {
+            let extra: Vec<usize> = indices[cases.len()..].to_vec();
+            let _ = self.doc.remove_elements(&extra);
+        }
+        self.after_doc_edit(cx);
+        self.show_toast(t(self.lang, "test_editor.applied"), ToastTone::Ok, cx);
+    }
+
+    fn open_test_runner(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let dir = self
+            .doc
+            .path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let view = cx.new(|cx| match dir {
+            Some(dir) => TestRunnerView::new_with_directory(dir, lang, cx),
+            None => TestRunnerView::new(lang, cx),
+        });
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &TestRunnerViewEvent, cx| match ev {
+                TestRunnerViewEvent::Close => {
+                    this.test_runner_view = None;
+                    cx.notify();
+                }
+                TestRunnerViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                TestRunnerViewEvent::OpenFile(path) => {
+                    this.test_runner_view = None;
+                    this.pending_open_path = Some(path.clone());
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.test_runner_view = Some(view);
         cx.notify();
     }
 
@@ -1606,6 +2139,31 @@ impl Shell {
         if let Some(v) = &self.help_view {
             v.update(cx, |v, cx| v.set_language(lang, cx));
         }
+        if let Some(v) = &self.expr_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.periph_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.test_editor_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.test_runner_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.find_panel {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.shape_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.generic_dialog {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.tutorial_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        self.canvas.update(cx, |c, cx| c.set_language(lang, cx));
         self.wave_view.update(cx, |v, cx| v.set_language(lang, cx));
         self.refresh_settings_state(cx);
         self.show_toast(t(self.lang, "toast.language"), ToastTone::Info, cx);
@@ -1765,6 +2323,19 @@ impl Shell {
         let modifiers = ks.modifiers;
         let ctrl = modifiers.control || modifiers.platform;
 
+        if key == "escape" && self.confirm_close {
+            cx.stop_propagation();
+            self.confirm_close = false;
+            self.pending_close = None;
+            cx.notify();
+            return;
+        }
+        if key == "escape" && self.demo_mode {
+            cx.stop_propagation();
+            self.demo_mode = false;
+            cx.notify();
+            return;
+        }
         if key == "escape" && self.any_overlay_open() {
             cx.stop_propagation();
             self.close_overlays(window, cx);
@@ -1806,6 +2377,20 @@ impl Shell {
                 }
                 return;
             }
+        }
+
+        if focus == FocusContext::Canvas
+            && !modifiers.alt
+            && !modifiers.shift
+            && let Some(slot) = favorite_slot(key)
+        {
+            cx.stop_propagation();
+            if ctrl {
+                self.save_favorite(slot, cx);
+            } else {
+                self.restore_favorite(slot, cx);
+            }
+            return;
         }
 
         if let Some(cmd) = shortcut_command(key, ctrl, modifiers.shift, modifiers.alt, focus) {
@@ -1863,8 +2448,11 @@ impl Shell {
                 }
             }
             C::Exit => {
-                if self.ensure_saved(window, cx) {
+                if self.allow_close || !self.doc.dirty {
                     cx.quit();
+                } else {
+                    self.pending_close = Some(PendingClose::Quit);
+                    self.confirm_close = true;
                 }
             }
             C::Undo => {
@@ -1916,12 +2504,7 @@ impl Shell {
                 });
                 self.sync_label_input(cx);
             }
-            C::Find => {
-                self.left_visible = true;
-                self.config.left_panel = true;
-                let h = self.search_input.read(cx).focus_handle(cx);
-                window.focus(&h, cx);
-            }
+            C::Find => self.open_find_panel(window, cx),
             C::ZoomIn => self.canvas.update(cx, |c, cx| c.zoom_in(cx)),
             C::ZoomOut => self.canvas.update(cx, |c, cx| c.zoom_out(cx)),
             C::Fit => self.canvas.update(cx, |c, cx| c.fit(cx)),
@@ -2044,6 +2627,23 @@ impl Shell {
             C::HelpCenter => self.open_help_center(cx),
             C::CheckUpdate => self.check_update(cx),
             C::RemoteControl => self.toggle_remote(cx),
+            C::NewWindow => self.open_new_window(cx),
+            C::DemoMode => {
+                self.demo_mode = !self.demo_mode;
+                cx.notify();
+            }
+            C::RunTests => {
+                self.view_mode = ViewMode::Tests;
+                self.run_tests(cx);
+            }
+            C::ExpressionDialog => self.open_expr_dialog(cx),
+            C::Peripherals => self.open_peripherals(cx),
+            C::TestEditor => self.open_test_editor(cx),
+            C::TestRunner => self.open_test_runner(cx),
+            C::ToggleLock => self.toggle_lock(cx),
+            C::CustomShape => self.open_custom_shape_editor(window, cx),
+            C::GenericArgs => self.open_generic_dialog(window, cx),
+            C::Tutorial => self.open_tutorial(window, cx),
             C::ThemeSystem => self.set_theme_choice(ThemeChoice::System, cx),
             C::ThemeClearLight => self.set_theme_choice(ThemeChoice::ClearLight, cx),
             C::ThemeClearDark => self.set_theme_choice(ThemeChoice::ClearDark, cx),
@@ -2055,6 +2655,155 @@ impl Shell {
             C::ThemePhosphor => self.set_theme_choice(ThemeChoice::Phosphor, cx),
         }
         cx.notify();
+    }
+
+    fn open_new_window(&mut self, cx: &mut Context<Self>) {
+        let extra = self.extra_lib_dirs.clone();
+        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Digital-RS".into()),
+                    appears_transparent: true,
+                    traffic_light_position: None,
+                }),
+                window_min_size: Some(size(px(1080.), px(680.))),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| Shell::new(None, extra, window, cx)),
+        )
+        .detach_and_log_err(cx);
+    }
+
+    fn on_window_should_close(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.allow_close || !self.doc.dirty {
+            return true;
+        }
+        self.pending_close = Some(PendingClose::Window);
+        self.confirm_close = true;
+        cx.notify();
+        false
+    }
+
+    fn finish_pending_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_close = false;
+        self.allow_close = true;
+        match self.pending_close.take() {
+            Some(PendingClose::Window) => window.remove_window(),
+            Some(PendingClose::Quit) => cx.quit(),
+            None => {}
+        }
+    }
+
+    fn on_drop_files(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = paths
+            .paths()
+            .iter()
+            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dig")))
+            .or_else(|| paths.paths().first())
+            .cloned()
+        else {
+            return;
+        };
+        if path.is_file() {
+            self.open_document_path(&path, window, cx);
+        }
+    }
+
+    fn render_confirm_close(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        let lang = self.lang;
+        let cancel_key = hover_key("confirm-cancel");
+        let discard_key = hover_key("confirm-discard");
+        let save_key = hover_key("confirm-save");
+        let cancel = div()
+            .id("confirm-cancel")
+            .on_hover(self.hover_listener(cx, cancel_key))
+            .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _window, cx| {
+                this.confirm_close = false;
+                this.pending_close = None;
+                cx.notify();
+            }))
+            .child(t(lang, "dialog.cancel"));
+        let discard = div()
+            .id("confirm-discard")
+            .on_hover(self.hover_listener(cx, discard_key))
+            .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+                this.finish_pending_close(window, cx);
+            }))
+            .child(t(lang, "dialog.discard"));
+        let save = div()
+            .id("confirm-save")
+            .on_hover(self.hover_listener(cx, save_key))
+            .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+                this.save_document(false, window, cx);
+                if !this.doc.dirty {
+                    this.finish_pending_close(window, cx);
+                } else {
+                    this.confirm_close = false;
+                    this.pending_close = None;
+                    cx.notify();
+                }
+            }))
+            .child(t(lang, "dialog.save"));
+        skin::glass_overlay(&theme)
+            .flex()
+            .flex_col()
+            .w(px(theme.layout.palette_width * 0.75))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.radii.md))
+                    .p(px(theme.sizes.lg))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.lg))
+                            .text_color(tk.ink)
+                            .child(t(lang, "dialog.unsaved_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.sm))
+                            .text_color(tk.ink2)
+                            .child(t(lang, "dialog.unsaved_body")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(theme.radii.sm))
+                            .child(styled_button(
+                                cancel,
+                                cancel_key,
+                                &theme,
+                                BtnKind::Secondary,
+                                self.hovered == Some(cancel_key),
+                            ))
+                            .child(styled_button(
+                                discard,
+                                discard_key,
+                                &theme,
+                                BtnKind::Secondary,
+                                self.hovered == Some(discard_key),
+                            ))
+                            .child(styled_button(
+                                save,
+                                save_key,
+                                &theme,
+                                BtnKind::Primary,
+                                self.hovered == Some(save_key),
+                            )),
+                    ),
+            )
     }
 
     fn flush_pending_intents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3591,6 +4340,13 @@ impl Focusable for Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.system_dark = is_dark_window(window);
+        if !self.close_hook_installed {
+            self.close_hook_installed = true;
+            let entity = cx.entity();
+            window.on_window_should_close(cx, move |window, cx| {
+                entity.update(cx, |shell, cx| shell.on_window_should_close(window, cx))
+            });
+        }
         self.flush_pending_intents(window, cx);
         if self.palette_needs_focus {
             self.palette_needs_focus = false;
@@ -3624,6 +4380,17 @@ impl Render for Shell {
                     sim.tick(4);
                 }
                 self.refresh_canvas_levels(cx);
+                if let Some(v) = &self.periph_view {
+                    let probes = self
+                        .sim
+                        .as_ref()
+                        .map(|s| probe_rows_from_model(s.model()))
+                        .unwrap_or_default();
+                    v.update(cx, |v, cx| {
+                        v.refresh(cx);
+                        v.set_probe_rows(probes, cx);
+                    });
+                }
             }
             window.request_animation_frame();
         }
@@ -3674,8 +4441,20 @@ impl Render for Shell {
             .font_family(theme.fonts.ui.clone())
             .track_focus(&self.focus_handle(cx))
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(skin::ambient_backdrop(&theme))
-            .child(
+            .on_drop(cx.listener(Self::on_drop_files))
+            .child(skin::ambient_backdrop(&theme));
+        if self.demo_mode {
+            root = root.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .p(px(theme.radii.sm))
+                    .child(self.render_center(cx)),
+            );
+        } else {
+            root = root.child(
                 div()
                     .relative()
                     .flex()
@@ -3699,6 +4478,7 @@ impl Render for Shell {
                     )
                     .child(self.render_statusbar(cx)),
             );
+        }
 
         if let Some(idx) = self.open_menu
             && let Some(menu) = self.render_menu_dropdown(idx, cx)
@@ -3846,6 +4626,110 @@ impl Render for Shell {
             let anim = skin::fade_slide_in(
                 div().child(v.clone()),
                 hover_key(&format!("help-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.expr_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("expr-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.test_editor_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("test-editor-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.test_runner_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("test-runner-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.periph_view {
+            overlays.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.shape_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("shape-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.generic_dialog {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("generic-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.tutorial_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("tutorial-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.find_panel {
+            let top =
+                theme.layout.titlebar + theme.layout.tabbar + theme.layout.toolbar + theme.sizes.sm;
+            let panel = div()
+                .absolute()
+                .top(px(top))
+                .right(px(theme.sizes.lg))
+                .child(v.clone());
+            overlays.push(panel.into_any_element());
+        }
+        if self.confirm_close {
+            let anim = skin::fade_slide_in(
+                div().child(self.render_confirm_close(cx)),
+                hover_key(&format!("confirm-anim-{seq}")),
                 160,
                 10.0,
             );

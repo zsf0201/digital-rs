@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use digital_components::peripherals::{PeripheralInstance, collect_peripherals};
 use digital_components::pins::{custom_element_pins, element_pins, subcircuit_ports};
 use digital_components::{ModelProbes, create_model_with_library_and_probes};
 use digital_core::model::{Model, SignalId};
@@ -122,6 +123,7 @@ pub struct Simulation {
     record_specs: Vec<SignalSpec>,
     recording: bool,
     sample_time: u64,
+    peripherals: Vec<PeripheralInstance>,
 }
 
 /// Maximum number of samples kept by the interactive waveform recorder.
@@ -143,13 +145,15 @@ impl fmt::Debug for Simulation {
 fn build_model(
     circuit: &CircuitData,
     library: &Library,
-) -> Result<(Model, ModelProbes, Option<String>), String> {
-    let (mut model, probes) =
-        create_model_with_library_and_probes(circuit, library).map_err(|e| e.message)?;
+) -> Result<(Model, ModelProbes, Option<String>, Vec<PeripheralInstance>), String> {
+    let (built, peripherals) = collect_peripherals(|| {
+        create_model_with_library_and_probes(circuit, library).map_err(|e| e.message)
+    });
+    let (mut model, probes) = built?;
     model.init();
     let init_error = model.error().map(|e| e.message.clone());
     model.clear_init_error_notification();
-    Ok((model, probes, init_error))
+    Ok((model, probes, init_error, peripherals))
 }
 
 fn pin_names_for_element(el: &DigElement, library: &Library) -> Vec<String> {
@@ -258,7 +262,7 @@ impl Simulation {
     /// Builds a model and probes, runs `init()` (clearing init-phase error
     /// notifications like `testing_executor`) and prepares input/pin caches.
     pub fn new(circuit: &CircuitData, library: &Library) -> Result<Self, String> {
-        let (model, probes, init_error) = build_model(circuit, library)?;
+        let (model, probes, init_error, peripherals) = build_model(circuit, library)?;
         let mut sim = Self {
             inputs: collect_inputs(circuit, &probes, &model),
             pin_names: compute_pin_names(circuit, library),
@@ -274,6 +278,7 @@ impl Simulation {
             record_specs: Vec::new(),
             recording: true,
             sample_time: 0,
+            peripherals,
         };
         let (ids, specs) = collect_record_specs(circuit, &sim.probes, &sim.model, &sim.pin_names);
         sim.record_ids = ids;
@@ -294,9 +299,11 @@ impl Simulation {
             .iter()
             .map(|i| (i.element_index, i.value, i.high_z))
             .collect();
-        let (mut model, probes) =
+        let (built, peripherals) = collect_peripherals(|| {
             create_model_with_library_and_probes(&self.circuit, &self.library)
-                .map_err(|e| e.message)?;
+                .map_err(|e| e.message)
+        });
+        let (mut model, probes) = built?;
         model.init();
         let init_error = model.error().map(|e| e.message.clone());
         model.clear_init_error_notification();
@@ -314,6 +321,7 @@ impl Simulation {
 
         self.model = model;
         self.probes = probes;
+        self.peripherals = peripherals;
         self.inputs = collect_inputs(&self.circuit, &self.probes, &self.model);
         self.running = false;
         self.steps = 0;
@@ -561,6 +569,11 @@ impl Simulation {
 
     /// Mutable access to the underlying model for advanced inspector tooling.
     /// Call [`Simulation::advance`] after driving signals through it.
+    /// Peripheral instances collected while the current model was built.
+    pub fn peripherals(&self) -> &[PeripheralInstance] {
+        &self.peripherals
+    }
+
     pub fn model_mut(&mut self) -> &mut Model {
         &mut self.model
     }

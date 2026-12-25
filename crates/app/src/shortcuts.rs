@@ -47,6 +47,15 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             row("Ctrl++", "menu.zoom_in"),
             row("Ctrl+-", "menu.zoom_out"),
             row("F1", "cmd.fit"),
+            row("F4", "cmd.demo_mode"),
+            row("F5", "cmd.toggle_left"),
+            row("F6", "cmd.data_editor"),
+            row("F7", "cmd.run"),
+            row("F8", "cmd.run_tests"),
+            row("F9", "cmd.truth_table"),
+            row("F11", "cmd.test_runner"),
+            row("Ctrl+0…9", "shortcuts.favorite_save"),
+            row("0…9", "shortcuts.favorite_restore"),
         ],
     },
     ShortcutGroup {
@@ -116,8 +125,8 @@ mod tests {
             .flat_map(|g| g.rows.iter().map(|r| (g.title_key, r.keys)))
             .collect();
         for key in [
-            "Ctrl+N", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "F1", "R", "F", "S", "D", "T", "Q", "P", "Del",
-            "Esc", "Space", "V", "C",
+            "Ctrl+N", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "F1", "F4", "F5", "F6", "F7", "F8", "F9",
+            "F11", "R", "F", "S", "D", "T", "Q", "P", "Del", "Esc", "Space", "V", "C",
         ] {
             assert!(
                 flat.iter().any(|(_, k)| *k == key),

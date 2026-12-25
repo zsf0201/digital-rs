@@ -74,6 +74,18 @@ pub enum CommandId {
     HelpCenter,
     CheckUpdate,
     RemoteControl,
+    // Round 4: remaining GUI gaps
+    NewWindow,
+    DemoMode,
+    ToggleLock,
+    RunTests,
+    TestRunner,
+    TestEditor,
+    ExpressionDialog,
+    CustomShape,
+    GenericArgs,
+    Peripherals,
+    Tutorial,
     // Theme choices
     ThemeSystem,
     ThemeClearLight,
@@ -142,6 +154,17 @@ impl CommandId {
         CommandId::HelpCenter,
         CommandId::CheckUpdate,
         CommandId::RemoteControl,
+        CommandId::NewWindow,
+        CommandId::DemoMode,
+        CommandId::ToggleLock,
+        CommandId::RunTests,
+        CommandId::TestRunner,
+        CommandId::TestEditor,
+        CommandId::ExpressionDialog,
+        CommandId::CustomShape,
+        CommandId::GenericArgs,
+        CommandId::Peripherals,
+        CommandId::Tutorial,
         CommandId::Shortcuts,
         CommandId::About,
         CommandId::ThemeSystem,
@@ -158,20 +181,22 @@ impl CommandId {
     pub fn group(self) -> CommandGroup {
         use CommandId::*;
         match self {
-            New | Open | Save | SaveAs | Close | Exit => CommandGroup::File,
+            New | Open | Save | SaveAs | Close | Exit | NewWindow => CommandGroup::File,
             Undo | Redo | Cut | Copy | Paste | Duplicate | Delete | SelectAll | Find => {
                 CommandGroup::Edit
             }
             ZoomIn | ZoomOut | Fit | ResetZoom | ShowGrid | ToggleLeftPanel | ToggleRightPanel
-            | ViewSchematic | ViewWaveform | ViewTests => CommandGroup::View,
-            ToolSelect | ToolWire | ToolLabel | WireModeRect | WireModeDiag | Rotate | FlipWire
-            | SplitWire | PlaceTunnel | PipetteCopy | PipetteReplace | ProgramElement => {
-                CommandGroup::Tools
+            | ViewSchematic | ViewWaveform | ViewTests | DemoMode | RunTests | TestRunner => {
+                CommandGroup::View
             }
+            ToolSelect | ToolWire | ToolLabel | WireModeRect | WireModeDiag | Rotate | FlipWire
+            | SplitWire | PlaceTunnel | PipetteCopy | PipetteReplace | ProgramElement
+            | ToggleLock | TestEditor | ExpressionDialog | CustomShape | GenericArgs
+            | Peripherals => CommandGroup::Tools,
             Run | Stop | Step | ResetSim | ClockStep => CommandGroup::Simulation,
             CommandPalette | Settings | Shortcuts | About | SwitchLanguage | FsmEditor
             | HdlExport | TruthTable | DataEditor | Attributes | PluginManager | HelpCenter
-            | CheckUpdate | RemoteControl => CommandGroup::View,
+            | CheckUpdate | RemoteControl | Tutorial => CommandGroup::View,
             ThemeSystem | ThemeClearLight | ThemeClearDark | ThemeFrostLight | ThemeFrostDark
             | ThemeInkline | ThemeGraphite | ThemeBlueprint | ThemePhosphor => CommandGroup::Theme,
         }
@@ -237,6 +262,17 @@ impl CommandId {
             HelpCenter => "cmd.help_center",
             CheckUpdate => "cmd.check_update",
             RemoteControl => "cmd.remote",
+            NewWindow => "cmd.new_window",
+            DemoMode => "cmd.demo_mode",
+            ToggleLock => "cmd.lock",
+            RunTests => "cmd.run_tests",
+            TestRunner => "cmd.test_runner",
+            TestEditor => "cmd.test_editor",
+            ExpressionDialog => "cmd.expression",
+            CustomShape => "cmd.custom_shape",
+            GenericArgs => "cmd.generic_args",
+            Peripherals => "cmd.peripherals",
+            Tutorial => "cmd.tutorial",
             ThemeSystem => "settings.theme_system",
             ThemeClearLight => "theme.clear_light",
             ThemeClearDark => "theme.clear_dark",
@@ -314,6 +350,17 @@ impl CommandId {
             HelpCenter => "help documentation manual guide",
             CheckUpdate => "update check release version",
             RemoteControl => "remote control tcp server port 41114",
+            NewWindow => "new window open window",
+            DemoMode => "demo presentation mode fullscreen f4",
+            ToggleLock => "lock locked read-only protect",
+            RunTests => "run tests testcases f8",
+            TestRunner => "run all tests directory f11",
+            TestEditor => "test editor testcase vectors edit",
+            ExpressionDialog => "expression boolean formula parse",
+            CustomShape => "custom shape symbol editor draw",
+            GenericArgs => "generic args parameters circuit",
+            Peripherals => "peripherals terminal keyboard vga led matrix telnet midi probe",
+            Tutorial => "tutorial guide walkthrough learn",
             ThemeSystem => "theme system auto",
             ThemeClearLight => "theme clear light blue glass",
             ThemeClearDark => "theme clear dark blue glass",
@@ -362,6 +409,12 @@ impl CommandId {
             ClockStep => "C",
             CommandPalette => "Ctrl+K",
             Settings => "Ctrl+,",
+            DemoMode => "F4",
+            ToggleLeftPanel => "F5",
+            DataEditor => "F6",
+            RunTests => "F8",
+            TruthTable => "F9",
+            TestRunner => "F11",
             SwitchLanguage => "",
             _ => "",
         }
@@ -396,6 +449,8 @@ pub const MENUS: &[MenuDef] = &[
             I(C::SaveAs),
             S,
             I(C::Close),
+            S,
+            I(C::NewWindow),
             I(C::Exit),
         ],
     },
@@ -433,6 +488,11 @@ pub const MENUS: &[MenuDef] = &[
             I(C::ViewWaveform),
             I(C::ViewTests),
             S,
+            I(C::RunTests),
+            I(C::TestRunner),
+            I(C::DemoMode),
+            I(C::ToggleLock),
+            S,
             I(C::CommandPalette),
         ],
     },
@@ -465,6 +525,12 @@ pub const MENUS: &[MenuDef] = &[
             I(C::Attributes),
             I(C::PluginManager),
             S,
+            I(C::ExpressionDialog),
+            I(C::CustomShape),
+            I(C::GenericArgs),
+            I(C::TestEditor),
+            I(C::Peripherals),
+            S,
             I(C::SwitchLanguage),
             I(C::Settings),
         ],
@@ -473,6 +539,7 @@ pub const MENUS: &[MenuDef] = &[
         label_key: "menu.help",
         entries: &[
             I(C::HelpCenter),
+            I(C::Tutorial),
             I(C::Shortcuts),
             S,
             I(C::CheckUpdate),
@@ -551,7 +618,14 @@ pub fn shortcut_command(
     // Function keys / global single keys (not while typing).
     match key.as_str() {
         "f1" => return Some(C::Fit),
-        "f4" | "f5" => return None,
+        "f4" if focus != FocusContext::TextInput => return Some(C::DemoMode),
+        "f5" if focus != FocusContext::TextInput => return Some(C::ToggleLeftPanel),
+        "f6" if focus != FocusContext::TextInput => return Some(C::DataEditor),
+        "f7" if focus != FocusContext::TextInput => return Some(C::Run),
+        "f8" if focus != FocusContext::TextInput => return Some(C::RunTests),
+        "f9" if focus != FocusContext::TextInput => return Some(C::TruthTable),
+        "f11" if focus != FocusContext::TextInput => return Some(C::TestRunner),
+        "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f11" => return None,
         "escape" if focus == FocusContext::TextInput => return None,
         _ => {}
     }
@@ -571,7 +645,7 @@ pub fn shortcut_command(
         "p" => C::ProgramElement,
         "c" => C::ClockStep,
         "v" => C::Step,
-        "g" | "b" | "f7" => return None,
+        "g" | "b" => return None,
         "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => return None,
         _ => return None,
     };
@@ -644,10 +718,25 @@ pub fn palette_commands(lang: Language, query: &str) -> Vec<PaletteItem> {
         let label_en = id.label(Language::En);
         let kw = id.keywords();
         let mut best: Option<i32> = None;
+        let trimmed = query.trim();
         for text in [label_zh, label_en, kw] {
             if let Some(s) = fuzzy_score(query, text) {
                 let penalty = if text == label_en { 2 } else { 0 };
-                let s = s - penalty;
+                let exact_bonus = if !trimmed.is_empty() && text.eq_ignore_ascii_case(trimmed) {
+                    30
+                } else {
+                    0
+                };
+                let prefix_bonus = if !trimmed.is_empty()
+                    && text
+                        .to_ascii_lowercase()
+                        .starts_with(&trimmed.to_ascii_lowercase())
+                {
+                    12
+                } else {
+                    0
+                };
+                let s = s - penalty + exact_bonus + prefix_bonus;
                 best = Some(best.map_or(s, |b| b.max(s)));
             }
         }

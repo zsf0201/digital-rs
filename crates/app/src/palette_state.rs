@@ -178,10 +178,37 @@ pub fn build_rows(
     recent_rows.sort_by_key(|a| std::cmp::Reverse(a.score));
     recent_rows.truncate(MAX_RECENT_ROWS);
 
-    rows.extend(element_rows);
-    rows.extend(command_rows);
-    rows.extend(recent_rows);
+    rows.extend(order_groups_by_score(
+        element_rows,
+        command_rows,
+        recent_rows,
+    ));
     rows
+}
+
+/// Orders the three result groups for a non-empty query: the group holding the
+/// best-scoring row comes first (ties keep Elements → Commands → Recent), so a
+/// command whose label matches the query is not buried under element help-text
+/// hits.
+fn order_groups_by_score(
+    element_rows: Vec<PaletteRow>,
+    command_rows: Vec<PaletteRow>,
+    recent_rows: Vec<PaletteRow>,
+) -> Vec<PaletteRow> {
+    let best = |rows: &[PaletteRow]| rows.iter().map(|r| r.score).max().unwrap_or(i32::MIN);
+    let mut groups: Vec<(i32, u8, Vec<PaletteRow>)> = Vec::new();
+    for (order, rows) in [(0u8, element_rows), (1u8, command_rows), (2u8, recent_rows)] {
+        if !rows.is_empty() {
+            let score = best(&rows);
+            groups.push((score, order, rows));
+        }
+    }
+    groups.sort_by_key(|(score, order, _)| (std::cmp::Reverse(*score), *order));
+    let mut out = Vec::new();
+    for (_, _, rows) in groups {
+        out.extend(rows);
+    }
+    out
 }
 
 /// A `.dig` circuit query that matches by exact substring ranks above a pure
@@ -347,6 +374,29 @@ mod tests {
         assert_eq!(rows[0].group, PaletteGroup::Commands);
         assert_eq!(rows[0].action, PaletteAction::Command(CommandId::Undo));
         assert_eq!(rows[0].shortcut, "Ctrl+Z");
+    }
+
+    #[test]
+    fn command_group_ranks_first_when_a_command_matches_best() {
+        let rows = build_rows(Language::En, "truth", &[], &[]);
+        assert!(!rows.is_empty());
+        assert_eq!(rows[0].group, PaletteGroup::Commands);
+        assert!(rows.iter().any(|r| {
+            r.group == PaletteGroup::Commands
+                && r.action == PaletteAction::Command(CommandId::TruthTable)
+        }));
+        let first_element = rows
+            .iter()
+            .position(|r| r.group == PaletteGroup::Elements)
+            .unwrap_or(rows.len());
+        let truth_cmd = rows
+            .iter()
+            .position(|r| r.action == PaletteAction::Command(CommandId::TruthTable))
+            .unwrap();
+        assert!(truth_cmd < first_element);
+        // Element queries still rank elements first.
+        let rows = build_rows(Language::En, "xor", &[], &[]);
+        assert_eq!(rows[0].group, PaletteGroup::Elements);
     }
 
     #[test]
