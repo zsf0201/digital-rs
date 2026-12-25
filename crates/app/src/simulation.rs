@@ -9,6 +9,7 @@ use std::fmt;
 use digital_components::pins::{custom_element_pins, element_pins, subcircuit_ports};
 use digital_components::{ModelProbes, create_model_with_library_and_probes};
 use digital_core::model::{Model, SignalId};
+use digital_core::recorder::{Recorder, RecorderSnapshot, SignalSpec};
 use digital_formats::{CircuitData, DigElement, Library};
 
 /// Logic level of a wire or pin net, used by the canvas colouring convention.
@@ -116,7 +117,17 @@ pub struct Simulation {
     pub inputs: Vec<SimInputInfo>,
     pin_names: Vec<Vec<String>>,
     init_error: Option<String>,
+    recorder: Option<Recorder>,
+    record_ids: Vec<SignalId>,
+    record_specs: Vec<SignalSpec>,
+    recording: bool,
+    sample_time: u64,
 }
+
+/// Maximum number of samples kept by the interactive waveform recorder.
+pub const MAX_RECORD_SAMPLES: usize = 4096;
+/// Maximum number of top-level signals recorded for the waveform view.
+pub const MAX_RECORD_SIGNALS: usize = 64;
 
 impl fmt::Debug for Simulation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -192,6 +203,57 @@ fn collect_inputs(circuit: &CircuitData, probes: &ModelProbes, model: &Model) ->
     out
 }
 
+fn collect_record_specs(
+    circuit: &CircuitData,
+    probes: &ModelProbes,
+    model: &Model,
+    pin_names: &[Vec<String>],
+) -> (Vec<SignalId>, Vec<SignalSpec>) {
+    let mut ids: Vec<SignalId> = Vec::new();
+    let mut specs: Vec<SignalSpec> = Vec::new();
+    for (ei, el) in circuit.elements.iter().enumerate() {
+        let Some(row) = probes.element_pins.get(ei) else {
+            continue;
+        };
+        let label = el.attributes.label();
+        for (pi, sig) in row.iter().enumerate() {
+            let Some(sig) = sig else {
+                continue;
+            };
+            if *sig >= model.signals.len() || ids.contains(sig) {
+                continue;
+            }
+            let pin = pin_names
+                .get(ei)
+                .and_then(|names| names.get(pi))
+                .cloned()
+                .unwrap_or_default();
+            let name = match el.element_name.as_str() {
+                "In" | "Out" | "LED" | "Probe" | "Clock" | "Const" | "Ground" | "VDD" => {
+                    if label.is_empty() {
+                        format!("{}.{}", el.element_name, pin)
+                    } else {
+                        label.clone()
+                    }
+                }
+                _ => {
+                    if label.is_empty() {
+                        format!("{}.{}", el.element_name, pin)
+                    } else {
+                        format!("{}.{}", label, pin)
+                    }
+                }
+            };
+            ids.push(*sig);
+            specs.push(SignalSpec::new(name, model.signals[*sig].bits));
+            if ids.len() >= MAX_RECORD_SIGNALS {
+                return (ids, specs);
+            }
+        }
+    }
+    (ids, specs)
+}
+
 impl Simulation {
     /// Builds a model and probes, runs `init()` (clearing init-phase error
     /// notifications like `testing_executor`) and prepares input/pin caches.
@@ -207,8 +269,17 @@ impl Simulation {
             running: false,
             steps: 0,
             init_error,
+            recorder: None,
+            record_ids: Vec::new(),
+            record_specs: Vec::new(),
+            recording: true,
+            sample_time: 0,
         };
+        let (ids, specs) = collect_record_specs(circuit, &sim.probes, &sim.model, &sim.pin_names);
+        sim.record_ids = ids;
+        sim.record_specs = specs;
         sim.refresh_input_cache();
+        sim.record_sample();
         Ok(sim)
     }
 
@@ -247,7 +318,14 @@ impl Simulation {
         self.running = false;
         self.steps = 0;
         self.init_error = init_error;
+        let (ids, specs) =
+            collect_record_specs(&self.circuit, &self.probes, &self.model, &self.pin_names);
+        self.record_ids = ids;
+        self.record_specs = specs;
+        self.recorder = None;
+        self.sample_time = 0;
         self.refresh_input_cache();
+        self.record_sample();
         Ok(())
     }
 
@@ -277,6 +355,7 @@ impl Simulation {
         self.model.do_step();
         self.steps += 1;
         self.refresh_input_cache();
+        self.record_sample();
         self.model.is_error_occurred()
     }
 
@@ -301,6 +380,9 @@ impl Simulation {
             self.running = false;
         }
         self.refresh_input_cache();
+        if executed > 0 {
+            self.record_sample();
+        }
         executed
     }
 
@@ -310,6 +392,7 @@ impl Simulation {
     pub fn advance(&mut self) -> bool {
         self.model.do_step();
         self.refresh_input_cache();
+        self.record_sample();
         self.model.is_error_occurred()
     }
 
@@ -331,6 +414,7 @@ impl Simulation {
             self.model.do_step();
         }
         self.refresh_input_cache();
+        self.record_sample();
         Ok(())
     }
 
@@ -484,6 +568,58 @@ impl Simulation {
     /// Access to the top-level element/wire signal probes.
     pub fn probes(&self) -> &ModelProbes {
         &self.probes
+    }
+
+    /// Zero-copy snapshot of the recorded waveform samples, or `None` when
+    /// nothing has been recorded yet.
+    pub fn recorder_snapshot(&self) -> Option<RecorderSnapshot> {
+        self.recorder.as_ref().map(|r| r.snapshot())
+    }
+
+    /// Clears the recorded waveform samples (the next sample restarts at 0).
+    pub fn clear_recorder(&mut self) {
+        if let Some(r) = &mut self.recorder {
+            r.clear();
+        }
+        self.sample_time = 0;
+    }
+
+    /// Whether new samples are recorded into the waveform buffer.
+    pub fn recording(&self) -> bool {
+        self.recording
+    }
+
+    /// Enables or disables waveform recording.
+    pub fn set_recording(&mut self, on: bool) {
+        self.recording = on;
+    }
+
+    /// Number of signal columns recorded for the waveform view.
+    pub fn recorded_signal_count(&self) -> usize {
+        self.record_ids.len()
+    }
+
+    fn record_sample(&mut self) {
+        if !self.recording || self.record_ids.is_empty() {
+            return;
+        }
+        if self.recorder.is_none() {
+            if self.record_specs.len() != self.record_ids.len() {
+                return;
+            }
+            self.recorder = Some(Recorder::new(self.record_specs.clone(), MAX_RECORD_SAMPLES));
+        }
+        self.sample_time += 1;
+        let time = self.sample_time;
+        let Self {
+            recorder,
+            model,
+            record_ids,
+            ..
+        } = self;
+        if let Some(r) = recorder {
+            r.record_model(time, model, record_ids);
+        }
     }
 
     fn input_signal(&self, element_index: usize) -> Result<SignalId, String> {

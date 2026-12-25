@@ -17,5 +17,9 @@ digital-formats = { path = "../digital-formats" }
 digital-components = { path = "../digital-components" }
 digital-scene = { path = "../digital-scene" }
 digital-ui = { path = "../digital-ui" }
+digital-fsm = { path = "../digital-fsm" }
+digital-hdl = { path = "../digital-hdl" }
+digital-analysis = { path = "../digital-analysis" }
+digital-plugin-host = { path = "../digital-plugin-host" }
 unicode-segmentation = "1"
 rfd = "0.18"

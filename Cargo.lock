@@ -877,8 +877,10 @@ dependencies = [
 name = "digital-analysis"
 version = "0.1.0"
 dependencies = [
+ "digital-components",
  "digital-core",
  "digital-formats",
+ "digital-hgs",
 ]
 
 [[package]]
@@ -950,10 +952,14 @@ dependencies = [
 name = "digital-rs"
 version = "0.1.0"
 dependencies = [
+ "digital-analysis",
  "digital-cli",
  "digital-components",
  "digital-core",
  "digital-formats",
+ "digital-fsm",
+ "digital-hdl",
+ "digital-plugin-host",
  "digital-scene",
  "digital-ui",
  "gpui",

@@ -4,33 +4,51 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use digital_components::pins::{custom_element_pins, element_pins, subcircuit_ports};
 use digital_core::attrs::AttrValue;
 use digital_formats::CircuitData;
 use digital_formats::library::Library;
+use digital_rs::attr_view::{AttrView, AttrViewEvent};
 use digital_rs::canvas::{CanvasEvent, CanvasTool, SchematicCanvas};
 use digital_rs::commands::{CommandId, FocusContext, MENUS, MenuEntry, shortcut_command};
+use digital_rs::data_view::{DataView, DataViewEvent};
 use digital_rs::dialogs::{
     AboutDialog, AboutDialogEvent, CommandPaletteDialog, PaletteDialogEvent, SettingsDialog,
     SettingsDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, toast_box,
 };
 use digital_rs::document::{ClipboardFragment, SchematicDocument};
+use digital_rs::fsm_view::{FsmView, FsmViewEvent};
+use digital_rs::hdl_view::{HdlView, HdlViewEvent};
+use digital_rs::help_view::{HelpView, HelpViewEvent};
 use digital_rs::library::{
     DefaultAttr, LibraryCircuit, default_attributes, default_library_dirs, scan_library_dirs,
     search_builtins, search_circuits,
 };
 use digital_rs::palette_state::{PaletteAction, build_rows};
+use digital_rs::plugin_view::{PluginView, PluginViewEvent};
 use digital_rs::simulation::{Simulation, level_u8};
 use digital_rs::skin::{self, hover_key};
 use digital_rs::text_input::{TextInput, TextInputEvent};
 use digital_rs::theme_fade::ThemeFade;
 use digital_rs::theme_map::palette_from_tokens;
 use digital_rs::toast::{Toast, ToastAction, ToastTone, Toasts};
+use digital_rs::truth_view::{TruthView, TruthViewEvent};
+use digital_rs::wave_view::{WaveView, WaveViewEvent};
 use digital_scene::Schematic;
 use digital_ui::config::{self, AppConfig, ThemeChoice};
-use digital_ui::{Language, Theme, ThemeId, WindowBackdrop, t, theme_spec};
+use digital_ui::remote::{RemoteBackend, RemoteConfig, RemoteServer};
+use digital_ui::update::{SystemTransport, UpdateChecker, UpdateError, UpdateStatus};
+use digital_ui::views::attribute_dialog::{AttributeField, AttributeKind, AttributeValue};
+use digital_ui::views::data_editor::{WordSize, word_at, word_count};
+use digital_ui::views::tests::{
+    self as tests_view, TestCaseRow, TestFilter, TestLabels, TestStatus, TestSummary,
+    TestsHandlers, TestsProps,
+};
+use digital_ui::{Language, Theme, ThemeId, WindowBackdrop, format_placeholders, t, theme_spec};
 use gpui::{
     AnimationExt, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
     IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Stateful, Subscription,
@@ -62,6 +80,87 @@ fn doc_title(doc: &SchematicDocument, lang: Language) -> String {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| t(lang, "file.untitled").to_string());
     if doc.dirty { format!("{base} *") } else { base }
+}
+
+fn fsm_table_to_analysis(tt: &digital_fsm::TruthTable) -> digital_analysis::TruthTable {
+    let mut out = digital_analysis::TruthTable::with_vars(tt.vars.clone());
+    for r in &tt.results {
+        out.add_result(r.name.clone());
+    }
+    for (ri, r) in tt.results.iter().enumerate() {
+        let table = out.get_result_mut(ri);
+        for (row, &v) in r.values.iter().enumerate() {
+            table.set(row, v);
+        }
+    }
+    out
+}
+
+fn data_attr_to_bytes(text: &str) -> (Vec<u8>, WordSize) {
+    let mut values: Vec<u32> = Vec::new();
+    for tok in text.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some((count, val)) = t.split_once('*') {
+            if let (Ok(n), Ok(v)) = (
+                count.trim().parse::<usize>(),
+                u32::from_str_radix(val.trim(), 16),
+            ) {
+                for _ in 0..n.min(65536) {
+                    values.push(v);
+                }
+            }
+        } else if let Ok(v) = u32::from_str_radix(t, 16) {
+            values.push(v);
+        }
+    }
+    let max = values.iter().copied().max().unwrap_or(0);
+    let word_size = if max <= 0xff {
+        WordSize::Bits8
+    } else if max <= 0xffff {
+        WordSize::Bits16
+    } else {
+        WordSize::Bits32
+    };
+    let width = word_size.bytes();
+    let mut bytes = Vec::with_capacity(values.len() * width);
+    for v in &values {
+        for off in 0..width {
+            let shift = 8 * (width - 1 - off);
+            bytes.push(((v >> shift) & 0xff) as u8);
+        }
+    }
+    (bytes, word_size)
+}
+
+fn bytes_to_data_attr(bytes: &[u8], word_size: WordSize) -> String {
+    let words = word_count(bytes.len(), word_size);
+    let mut out = Vec::with_capacity(words);
+    for i in 0..words {
+        out.push(format!("{:x}", word_at(bytes, i, word_size)));
+    }
+    out.join(",")
+}
+
+fn test_labels(lang: Language) -> TestLabels {
+    TestLabels {
+        title: t(lang, "tests.title").to_owned(),
+        empty: t(lang, "tests.no_cases").to_owned(),
+        run_all: t(lang, "tests.run_all").to_owned(),
+        rerun_failed: t(lang, "tests.rerun_failed").to_owned(),
+        passed: t(lang, "tests.passed").to_owned(),
+        failed: t(lang, "tests.failed").to_owned(),
+        skipped: t(lang, "tests.skipped").to_owned(),
+        expected: t(lang, "tests.expected").to_owned(),
+        actual: t(lang, "tests.actual").to_owned(),
+        description: t(lang, "tests.description").to_owned(),
+        duration: t(lang, "tests.duration").to_owned(),
+        line: t(lang, "tests.line").to_owned(),
+        detail: t(lang, "tests.detail").to_owned(),
+        status: t(lang, "tests.status").to_owned(),
+    }
 }
 
 fn build_sim_library(origin: Option<&Path>, extra_lib_dirs: &[PathBuf]) -> Library {
@@ -348,6 +447,85 @@ fn overlay_scrim(theme: &Theme, centered: bool) -> Div {
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
 }
+thread_local! {
+    static REMOTE_SIM: RefCell<Option<Simulation>> = const { RefCell::new(None) };
+}
+
+struct AppRemoteBackend {
+    circuit: CircuitData,
+    library: Library,
+}
+
+impl AppRemoteBackend {
+    fn with_sim<R>(
+        &self,
+        f: impl FnOnce(&mut Simulation) -> Result<R, String>,
+    ) -> Result<R, String> {
+        REMOTE_SIM.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            if guard.is_none() {
+                *guard = Some(Simulation::new(&self.circuit, &self.library)?);
+            }
+            let sim = guard.as_mut().expect("remote simulation");
+            f(sim)
+        })
+    }
+}
+
+impl RemoteBackend for AppRemoteBackend {
+    fn step(&self) -> Result<Option<String>, String> {
+        self.with_sim(|sim| {
+            sim.step();
+            Ok(None)
+        })
+    }
+
+    fn clock(&self) -> Result<Option<String>, String> {
+        self.with_sim(|sim| {
+            sim.step();
+            Ok(None)
+        })
+    }
+
+    fn start(&self, file: &str) -> Result<(), String> {
+        self.with_sim(|sim| {
+            digital_components::preload_program_memory(sim.model_mut(), None, file, false)
+                .map_err(|e| e.message)?;
+            sim.run();
+            Ok(())
+        })
+    }
+
+    fn debug(&self, file: &str) -> Result<(), String> {
+        self.start(file)
+    }
+
+    fn run(&self) -> Result<Option<String>, String> {
+        self.with_sim(|sim| {
+            sim.run();
+            Ok(None)
+        })
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        self.with_sim(|sim| {
+            sim.stop();
+            Ok(())
+        })
+    }
+
+    fn measure(&self) -> Result<Vec<(String, i64)>, String> {
+        self.with_sim(|sim| {
+            let model = sim.model();
+            Ok(model
+                .signals
+                .iter()
+                .map(|s| (s.name.clone(), s.value_high_z_zero() as i64))
+                .collect())
+        })
+    }
+}
+
 /// Main application shell view.
 pub struct Shell {
     focus_handle: FocusHandle,
@@ -382,6 +560,24 @@ pub struct Shell {
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
     about_dialog: Option<Entity<AboutDialog>>,
     toasts: Toasts,
+    test_rows: Vec<TestCaseRow>,
+    test_selected: Option<usize>,
+    test_filter: TestFilter,
+    test_summary: Option<TestSummary>,
+    test_file: Option<String>,
+    remote_server: Option<RemoteServer>,
+    update_rx: Option<Receiver<Result<UpdateStatus, UpdateError>>>,
+    fsm_view: Option<Entity<FsmView>>,
+    hdl_view: Option<Entity<HdlView>>,
+    truth_view: Option<Entity<TruthView>>,
+    data_view: Option<Entity<DataView>>,
+    data_target: Option<usize>,
+    attr_view: Option<Entity<AttrView>>,
+    attr_target: Option<usize>,
+    plugin_view: Option<Entity<PluginView>>,
+    help_view: Option<Entity<HelpView>>,
+    wave_view: Entity<WaveView>,
+    wave_snapshot_version: u64,
     status_note: Option<String>,
     pending_palette_command: Option<CommandId>,
     pending_open_path: Option<PathBuf>,
@@ -470,6 +666,16 @@ impl Shell {
         let left_visible = cfg.left_panel;
         let right_visible = cfg.right_panel;
         let theme_choice = cfg.theme;
+        let wave_view = cx.new(|cx| WaveView::new(lang, cx));
+        subs.push(cx.subscribe(
+            &wave_view,
+            |this: &mut Self, _v, ev: &WaveViewEvent, cx| match ev {
+                WaveViewEvent::Close => {}
+                WaveViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+            },
+        ));
         let mut shell = Self {
             focus_handle: cx.focus_handle(),
             config: cfg,
@@ -503,6 +709,24 @@ impl Shell {
             shortcuts_dialog: None,
             about_dialog: None,
             toasts: Toasts::new(),
+            test_rows: Vec::new(),
+            test_selected: None,
+            test_filter: TestFilter::All,
+            test_summary: None,
+            test_file: None,
+            remote_server: None,
+            update_rx: None,
+            fsm_view: None,
+            hdl_view: None,
+            truth_view: None,
+            data_view: None,
+            data_target: None,
+            attr_view: None,
+            attr_target: None,
+            plugin_view: None,
+            help_view: None,
+            wave_view,
+            wave_snapshot_version: 0,
             status_note: None,
             pending_palette_command: None,
             pending_open_path: None,
@@ -564,7 +788,118 @@ impl Shell {
         self.refresh_canvas_levels(cx);
     }
 
+    fn run_tests(&mut self, cx: &mut Context<Self>) {
+        let cases = self.doc.circuit().test_cases();
+        let circuit = self.doc.circuit().clone();
+        let library = self.sim_library.clone();
+        let mut rows: Vec<TestCaseRow> = Vec::new();
+        let mut index = 0usize;
+        for tc in &cases {
+            index += 1;
+            let label = if tc.label.trim().is_empty() {
+                format!("unnamed{index}")
+            } else {
+                tc.label.clone()
+            };
+            let id = format!("tc-{index}");
+            if !tc.enabled {
+                rows.push(TestCaseRow::new(id, label, TestStatus::Skipped));
+                continue;
+            }
+            let parsed = match digital_core::testing_parser::parse_test(&tc.test_data) {
+                Ok(p) => p,
+                Err(_) => {
+                    rows.push(
+                        TestCaseRow::new(id, label, TestStatus::Error)
+                            .with_detail(t(self.lang, "tests.error").to_owned()),
+                    );
+                    continue;
+                }
+            };
+            let tc_generic = tc.generic.as_deref().filter(|s| !s.is_empty());
+            let model = match digital_components::create_model_with_testcase_generic(
+                &circuit, &library, tc_generic,
+            ) {
+                Ok(m) => m,
+                Err(e) => {
+                    rows.push(
+                        TestCaseRow::new(id, label, TestStatus::Error).with_detail(e.to_string()),
+                    );
+                    continue;
+                }
+            };
+            match digital_core::testing_executor::run_test(&label, &parsed, model, false, None) {
+                Ok(tr) => {
+                    let total = tr.passed_count() + tr.failed_count();
+                    if tr.all_passed() {
+                        rows.push(
+                            TestCaseRow::new(id, label, TestStatus::Passed).with_detail(format!(
+                                "{}/{}",
+                                tr.passed_count(),
+                                total
+                            )),
+                        );
+                    } else if tr.error_occurred {
+                        let msg = tr
+                            .error
+                            .as_ref()
+                            .map(|e| e.message.clone())
+                            .unwrap_or_default();
+                        rows.push(TestCaseRow::new(id, label, TestStatus::Error).with_detail(msg));
+                    } else {
+                        let mut row = TestCaseRow::new(id, label, TestStatus::Failed)
+                            .with_detail(format!("{}%", tr.failed_percent()));
+                        if let Some(fi) = tr.first_failed_row() {
+                            row = row.with_line(fi + 1);
+                            if let Some(tr_row) = tr.value_table().get_table_row(fi) {
+                                row = row.with_actual(tr_row.values.join(" "));
+                                if let Some(desc) = tr.value_table().get_description(fi) {
+                                    row = row.with_expected(desc);
+                                }
+                            }
+                        }
+                        rows.push(row);
+                    }
+                }
+                Err(e) => {
+                    rows.push(
+                        TestCaseRow::new(id, label, TestStatus::Error).with_detail(e.to_string()),
+                    );
+                }
+            }
+        }
+        let summary = TestSummary::from_rows(&rows);
+        self.test_summary = Some(summary.clone());
+        self.test_rows = rows;
+        self.test_selected = None;
+        self.test_file = self
+            .doc
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        if self.test_rows.is_empty() {
+            self.show_toast(t(self.lang, "tests.no_cases"), ToastTone::Info, cx);
+        } else {
+            let passed = summary.passed.to_string();
+            let failed = summary.failed.to_string();
+            let msg = format_placeholders(t(self.lang, "tests.summary"), &[&passed, &failed]);
+            let tone = if summary.failed > 0 {
+                ToastTone::Warn
+            } else {
+                ToastTone::Ok
+            };
+            self.show_toast(msg, tone, cx);
+        }
+        cx.notify();
+    }
+
     fn after_doc_edit(&mut self, cx: &mut Context<Self>) {
+        self.test_rows.clear();
+        self.test_summary = None;
+        self.test_selected = None;
+        self.wave_snapshot_version = 0;
+        self.wave_view.update(cx, |v, cx| v.clear(cx));
         self.rebuild_sim(cx);
         let scene = build_scene(self.doc.circuit(), &self.sim_library);
         self.canvas.update(cx, |c, cx| c.set_scene(scene, cx));
@@ -677,6 +1012,13 @@ impl Shell {
             || self.settings_dialog.is_some()
             || self.shortcuts_dialog.is_some()
             || self.about_dialog.is_some()
+            || self.fsm_view.is_some()
+            || self.hdl_view.is_some()
+            || self.truth_view.is_some()
+            || self.data_view.is_some()
+            || self.attr_view.is_some()
+            || self.plugin_view.is_some()
+            || self.help_view.is_some()
     }
 
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -684,6 +1026,13 @@ impl Shell {
         self.settings_dialog = None;
         self.shortcuts_dialog = None;
         self.about_dialog = None;
+        self.fsm_view = None;
+        self.hdl_view = None;
+        self.truth_view = None;
+        self.data_view = None;
+        self.attr_view = None;
+        self.plugin_view = None;
+        self.help_view = None;
         self.open_menu = None;
         self.theme_menu_open = false;
         self.focus_canvas(window, cx);
@@ -780,6 +1129,380 @@ impl Shell {
         }
     }
 
+    fn open_fsm_editor(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| FsmView::new(lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &FsmViewEvent, cx| match ev {
+                FsmViewEvent::Close => {
+                    this.fsm_view = None;
+                    cx.notify();
+                }
+                FsmViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                FsmViewEvent::TransitionTable(tt) => {
+                    let table = fsm_table_to_analysis(tt);
+                    this.open_truth_table_with(Some(table), cx);
+                }
+                FsmViewEvent::CounterCircuit(xml) => match SchematicDocument::from_xml(xml) {
+                    Ok(doc) => {
+                        this.doc = doc;
+                        this.selected_elements.clear();
+                        this.selected_wires.clear();
+                        this.after_doc_edit(cx);
+                        this.show_toast(t(this.lang, "fsm.counter_ready"), ToastTone::Ok, cx);
+                    }
+                    Err(err) => {
+                        this.show_toast(err, ToastTone::Err, cx);
+                    }
+                },
+            },
+        );
+        self._subscriptions.push(sub);
+        self.fsm_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_hdl_export(&mut self, cx: &mut Context<Self>) {
+        if self.doc.circuit().elements.is_empty() {
+            self.show_toast(t(self.lang, "hdl.empty"), ToastTone::Info, cx);
+            return;
+        }
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| HdlView::new(lang, cx));
+        let circuit = self.doc.circuit().clone();
+        let library = self.sim_library.clone();
+        view.update(cx, |v, cx| v.set_circuit(circuit, library, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &HdlViewEvent, cx| match ev {
+                HdlViewEvent::Close => {
+                    this.hdl_view = None;
+                    cx.notify();
+                }
+                HdlViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.hdl_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_truth_table(&mut self, cx: &mut Context<Self>) {
+        let table = if self.doc.circuit().elements.is_empty() {
+            None
+        } else {
+            match digital_analysis::analyse_truth_table(self.doc.circuit(), &self.sim_library) {
+                Ok(tt) => {
+                    self.show_toast(t(self.lang, "truth.analyzed"), ToastTone::Ok, cx);
+                    Some(tt)
+                }
+                Err(e) => {
+                    self.show_toast(e.message.clone(), ToastTone::Warn, cx);
+                    None
+                }
+            }
+        };
+        self.open_truth_table_with(table, cx);
+    }
+
+    fn open_truth_table_with(
+        &mut self,
+        table: Option<digital_analysis::TruthTable>,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| match &table {
+            Some(tt) => TruthView::from_table(tt, lang, cx),
+            None => TruthView::new(lang, cx),
+        });
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &TruthViewEvent, cx| match ev {
+                TruthViewEvent::Close => {
+                    this.truth_view = None;
+                    cx.notify();
+                }
+                TruthViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                TruthViewEvent::CreateCircuit(tt) => {
+                    let options = digital_analysis::BuilderOptions::default();
+                    match digital_analysis::builder::build_circuit_from_truth_table(tt, &options) {
+                        Ok(circuit) => {
+                            let xml = digital_analysis::builder::circuit_to_dig_xml(&circuit);
+                            match SchematicDocument::from_xml(&xml) {
+                                Ok(doc) => {
+                                    this.doc = doc;
+                                    this.selected_elements.clear();
+                                    this.selected_wires.clear();
+                                    this.after_doc_edit(cx);
+                                    this.show_toast(
+                                        t(this.lang, "truth.circuit_ready"),
+                                        ToastTone::Ok,
+                                        cx,
+                                    );
+                                }
+                                Err(err) => {
+                                    this.show_toast(err, ToastTone::Err, cx);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            this.show_toast(e.message.clone(), ToastTone::Err, cx);
+                        }
+                    }
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.truth_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_data_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(&idx) = self.selected_elements.first() else {
+            self.show_toast(t(self.lang, "data.no_selection"), ToastTone::Info, cx);
+            return;
+        };
+        let Some(el) = self.doc.circuit().elements.get(idx) else {
+            return;
+        };
+        let text = el.attributes.string("Data");
+        self.open_data_editor_for(idx, &text, cx);
+    }
+
+    fn open_data_editor_for(&mut self, idx: usize, text: &str, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let (bytes, word_size) = data_attr_to_bytes(text);
+        let lang = self.lang;
+        let title = self
+            .doc
+            .circuit()
+            .elements
+            .get(idx)
+            .map(|el| format!("{} \u{00b7} {}", t(lang, "data.title"), el.element_name))
+            .unwrap_or_else(|| t(lang, "data.title").to_owned());
+        let view = cx.new(|cx| DataView::new(title, bytes, word_size, true, lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, v, ev: &DataViewEvent, cx| match ev {
+                DataViewEvent::Close => {
+                    this.data_view = None;
+                    cx.notify();
+                }
+                DataViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                DataViewEvent::Apply(bytes) => {
+                    let word_size = v.read(cx).word_size();
+                    let text = bytes_to_data_attr(bytes, word_size);
+                    if let Some(idx) = this.data_target {
+                        let _ = this
+                            .doc
+                            .set_element_attribute(idx, "Data", AttrValue::Text(text));
+                        this.after_doc_edit(cx);
+                        this.show_toast(t(this.lang, "data.applied"), ToastTone::Ok, cx);
+                    }
+                    this.data_view = None;
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.data_target = Some(idx);
+        self.data_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_attributes(&mut self, cx: &mut Context<Self>) {
+        let Some(&idx) = self.selected_elements.first() else {
+            self.show_toast(t(self.lang, "attr.no_selection"), ToastTone::Info, cx);
+            return;
+        };
+        if self.selected_elements.len() != 1 {
+            self.show_toast(t(self.lang, "attr.no_selection"), ToastTone::Info, cx);
+            return;
+        }
+        let Some(el) = self.doc.circuit().elements.get(idx) else {
+            return;
+        };
+        let lang = self.lang;
+        let title = format!("{} \u{00b7} {}", t(lang, "attr.title"), el.element_name);
+        let subtitle = Some(t(lang, "attr.subtitle").to_owned());
+        let mut fields: Vec<AttributeField> = Vec::new();
+        for (key, value) in el.attributes.iter() {
+            let text = value.deep_text();
+            fields.push(AttributeField::new(
+                key.clone(),
+                key.clone(),
+                AttributeKind::Text { placeholder: None },
+                AttributeValue::Text(text),
+            ));
+        }
+        if fields.is_empty() {
+            fields.push(AttributeField::new(
+                "Label",
+                "Label",
+                AttributeKind::Text { placeholder: None },
+                AttributeValue::Text(String::new()),
+            ));
+        }
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let view = cx.new(|cx| AttrView::new(title, subtitle, fields, lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &AttrViewEvent, cx| match ev {
+                AttrViewEvent::Close => {
+                    this.attr_view = None;
+                    cx.notify();
+                }
+                AttrViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                AttrViewEvent::Apply(pairs) => {
+                    if let Some(idx) = this.attr_target {
+                        for (key, value) in pairs {
+                            let _ = this.doc.set_element_attribute(
+                                idx,
+                                key,
+                                AttrValue::Text(value.clone()),
+                            );
+                        }
+                        this.after_doc_edit(cx);
+                        this.show_toast(t(this.lang, "attr.applied"), ToastTone::Ok, cx);
+                    }
+                    this.attr_view = None;
+                    cx.notify();
+                }
+                AttrViewEvent::EditData(_field_index, hex) => {
+                    this.attr_view = None;
+                    if let Some(idx) = this.attr_target {
+                        this.open_data_editor_for(idx, hex, cx);
+                    }
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.attr_target = Some(idx);
+        self.attr_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_plugin_manager(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| PluginView::new(lang, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &PluginViewEvent, cx| match ev {
+                PluginViewEvent::Close => {
+                    this.plugin_view = None;
+                    cx.notify();
+                }
+                PluginViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.plugin_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_help_center(&mut self, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| HelpView::new(lang, cx));
+        let sub = cx.subscribe(&view, |this: &mut Self, _v, _ev: &HelpViewEvent, cx| {
+            this.help_view = None;
+            cx.notify();
+        });
+        self._subscriptions.push(sub);
+        self.help_view = Some(view);
+        cx.notify();
+    }
+
+    fn check_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let checker = UpdateChecker::new(SystemTransport);
+            let result = checker.check_now();
+            let _ = tx.send(result);
+        });
+        self.update_rx = Some(rx);
+        self.show_toast(t(self.lang, "update.checking"), ToastTone::Info, cx);
+    }
+
+    fn poll_update(&mut self, cx: &mut Context<Self>) {
+        let Some(rx) = &self.update_rx else {
+            return;
+        };
+        let Ok(result) = rx.try_recv() else {
+            return;
+        };
+        self.update_rx = None;
+        let lang = self.lang;
+        match result {
+            Ok(UpdateStatus::Available { latest, .. }) => {
+                let msg = format_placeholders(t(lang, "update.available"), &[&latest.to_string()]);
+                self.show_toast(msg, ToastTone::Ok, cx);
+            }
+            Ok(UpdateStatus::UpToDate { current, .. }) => {
+                let msg =
+                    format_placeholders(t(lang, "update.up_to_date"), &[&current.to_string()]);
+                self.show_toast(msg, ToastTone::Info, cx);
+            }
+            Err(err) => {
+                let detail = if lang == Language::Zh {
+                    err.message_zh()
+                } else {
+                    err.message_en()
+                };
+                let msg = format_placeholders(t(lang, "update.failed"), &[&detail]);
+                self.show_toast(msg, ToastTone::Warn, cx);
+            }
+        }
+    }
+
+    fn toggle_remote(&mut self, cx: &mut Context<Self>) {
+        if self.remote_server.is_some() {
+            self.remote_server = None;
+            self.show_toast(t(self.lang, "remote.stopped"), ToastTone::Info, cx);
+            return;
+        }
+        let config = RemoteConfig {
+            enabled: true,
+            ..RemoteConfig::default()
+        };
+        let backend = Arc::new(AppRemoteBackend {
+            circuit: self.doc.circuit().clone(),
+            library: self.sim_library.clone(),
+        });
+        match RemoteServer::start(&config, backend) {
+            Ok(server) => {
+                let addr = server.local_addr().to_string();
+                self.remote_server = Some(server);
+                let msg = format_placeholders(t(self.lang, "remote.started"), &[&addr]);
+                self.show_toast(msg, ToastTone::Ok, cx);
+            }
+            Err(err) => {
+                let msg = format_placeholders(t(self.lang, "remote.failed"), &[&err.to_string()]);
+                self.show_toast(msg, ToastTone::Err, cx);
+            }
+        }
+    }
+
     fn open_shortcuts(&mut self, cx: &mut Context<Self>) {
         self.overlay_seq = self.overlay_seq.wrapping_add(1);
         let lang = self.lang;
@@ -862,6 +1585,28 @@ impl Shell {
         if let Some(d) = &self.about_dialog {
             d.update(cx, |d, cx| d.set_language(lang, cx));
         }
+        if let Some(v) = &self.fsm_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.hdl_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.truth_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.data_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.attr_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.plugin_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        if let Some(v) = &self.help_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
+        self.wave_view.update(cx, |v, cx| v.set_language(lang, cx));
         self.refresh_settings_state(cx);
         self.show_toast(t(self.lang, "toast.language"), ToastTone::Info, cx);
         cx.notify();
@@ -1198,7 +1943,12 @@ impl Shell {
             }
             C::ViewSchematic => self.view_mode = ViewMode::Schematic,
             C::ViewWaveform => self.view_mode = ViewMode::Waveform,
-            C::ViewTests => self.view_mode = ViewMode::Tests,
+            C::ViewTests => {
+                self.view_mode = ViewMode::Tests;
+                if self.test_rows.is_empty() {
+                    self.run_tests(cx);
+                }
+            }
             C::ToolSelect => self.set_tool(CanvasTool::Select, cx),
             C::ToolWire => self.set_tool(CanvasTool::Wire, cx),
             C::ToolLabel | C::PipetteCopy | C::PipetteReplace => {
@@ -1285,6 +2035,15 @@ impl Shell {
                 let next = self.lang.toggled();
                 self.set_language(next, cx);
             }
+            C::FsmEditor => self.open_fsm_editor(cx),
+            C::HdlExport => self.open_hdl_export(cx),
+            C::TruthTable => self.open_truth_table(cx),
+            C::DataEditor => self.open_data_editor(cx),
+            C::Attributes => self.open_attributes(cx),
+            C::PluginManager => self.open_plugin_manager(cx),
+            C::HelpCenter => self.open_help_center(cx),
+            C::CheckUpdate => self.check_update(cx),
+            C::RemoteControl => self.toggle_remote(cx),
             C::ThemeSystem => self.set_theme_choice(ThemeChoice::System, cx),
             C::ThemeClearLight => self.set_theme_choice(ThemeChoice::ClearLight, cx),
             C::ThemeClearDark => self.set_theme_choice(ThemeChoice::ClearDark, cx),
@@ -1445,10 +2204,16 @@ impl Shell {
             .text_color(base_fg)
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
-            .on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                this.view_mode = mode;
-                cx.notify();
-            }))
+            .on_click(
+                cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                    let cmd = match mode {
+                        ViewMode::Schematic => CommandId::ViewSchematic,
+                        ViewMode::Waveform => CommandId::ViewWaveform,
+                        ViewMode::Tests => CommandId::ViewTests,
+                    };
+                    this.execute_command(cmd, window, cx);
+                }),
+            )
             .child(label);
         skin::spring_hover(
             el,
@@ -2359,88 +3124,46 @@ impl Shell {
                 wrap = wrap.child(
                     div()
                         .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(theme.radii.sm))
-                        .child(
-                            div()
-                                .w(px(theme.sizes.xxl * 1.6))
-                                .h(px(theme.sizes.xxl * 1.6))
-                                .rounded(px(theme.radii.xl))
-                                .bg(tk.accent_soft)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(theme.sizes.xl))
-                                .text_color(tk.accent)
-                                .child("∿"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(theme.sizes.lg))
-                                .text_color(tk.ink)
-                                .child(t(lang, "toolbar.waveform")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(theme.sizes.sm))
-                                .text_color(tk.ink3)
-                                .child(t(lang, "status.no_document")),
-                        ),
+                        .rounded(px(theme.radii.lg))
+                        .overflow_hidden()
+                        .child(self.wave_view.clone()),
                 );
             }
             ViewMode::Tests => {
-                let cases = self.doc.circuit().test_cases();
-                let mut list = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme.radii.xs))
-                    .p(px(theme.radii.md))
-                    .overflow_hidden();
-                for tc in cases.into_iter().take(40) {
-                    list = list.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(theme.sizes.sm))
-                            .h(px(theme.layout.row + 4.0))
-                            .rounded(px(theme.radii.md))
-                            .bg(skin::alpha(tk.raised, 0.7))
-                            .border_1()
-                            .border_color(tk.line)
-                            .text_size(px(theme.sizes.sm))
-                            .text_color(tk.ink)
-                            .child(tc.label)
-                            .child(
-                                div()
-                                    .px(px(theme.radii.sm))
-                                    .py(px(2.))
-                                    .rounded(px(theme.radii.sm))
-                                    .bg(if tc.enabled {
-                                        skin::alpha(tk.ok, 0.14)
-                                    } else {
-                                        tk.hover
-                                    })
-                                    .text_size(px(theme.sizes.xs))
-                                    .text_color(if tc.enabled { tk.ok } else { tk.ink3 })
-                                    .child(if tc.enabled { "enabled" } else { "disabled" }),
-                            ),
-                    );
-                }
+                let labels = test_labels(lang);
+                let props = TestsProps {
+                    id: "tests-view".to_owned(),
+                    rows: self.test_rows.clone(),
+                    selected: self.test_selected,
+                    filter: self.test_filter,
+                    labels,
+                    summary: self.test_summary.clone(),
+                    file_name: self.test_file.clone(),
+                };
+                let this = cx.entity();
+                let this_row = this.clone();
+                let this_run = this.clone();
+                let this_rerun = this.clone();
+                let handlers = TestsHandlers {
+                    on_row: Some(Rc::new(move |ev, _w, cx| {
+                        this_row.update(cx, |shell, cx| {
+                            shell.test_selected = Some(ev.index);
+                            cx.notify();
+                        });
+                    })),
+                    on_run_all: Some(Rc::new(move |_ev, _w, cx| {
+                        this_run.update(cx, |shell, cx| shell.run_tests(cx));
+                    })),
+                    on_rerun_failed: Some(Rc::new(move |_ev, _w, cx| {
+                        this_rerun.update(cx, |shell, cx| shell.run_tests(cx));
+                    })),
+                };
                 wrap = wrap.child(
                     div()
                         .size_full()
-                        .flex()
-                        .flex_col()
-                        .child(section_header(
-                            t(lang, "toolbar.tests").to_string(),
-                            t(lang, "panel.field_count").to_string(),
-                            &theme,
-                        ))
-                        .child(list),
+                        .rounded(px(theme.radii.lg))
+                        .overflow_hidden()
+                        .child(tests_view::render_with_handlers(&theme, &props, handlers)),
                 );
             }
         }
@@ -2909,6 +3632,22 @@ impl Render for Shell {
             self.toasts.tick(Instant::now());
             window.request_animation_frame();
         }
+        if self.update_rx.is_some() {
+            self.poll_update(cx);
+            window.request_animation_frame();
+        }
+
+        if self.view_mode == ViewMode::Waveform {
+            let snap = self.sim.as_ref().and_then(|s| s.recorder_snapshot());
+            let version = snap.as_ref().map(|s| s.version()).unwrap_or(0);
+            if version != self.wave_snapshot_version {
+                self.wave_snapshot_version = version;
+                match snap {
+                    Some(snap) => self.wave_view.update(cx, |v, cx| v.set_snapshot(&snap, cx)),
+                    None => self.wave_view.update(cx, |v, cx| v.clear(cx)),
+                }
+            }
+        }
 
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
@@ -3016,6 +3755,97 @@ impl Render for Shell {
             let anim = skin::fade_slide_in(
                 div().child(d.clone()),
                 hover_key(&format!("about-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.fsm_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("fsm-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.hdl_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("hdl-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.truth_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("truth-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.data_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("data-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.attr_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("attr-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.plugin_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("plugin-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.help_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("help-anim-{seq}")),
                 160,
                 10.0,
             );

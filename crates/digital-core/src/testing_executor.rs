@@ -296,6 +296,7 @@ pub struct TestResult {
     to_many_results: bool,
     pub error_occurred: bool,
     pub error: Option<CoreError>,
+    row_results: Vec<bool>,
 }
 
 impl TestResult {
@@ -312,6 +313,7 @@ impl TestResult {
         } else {
             self.failed_count += 1;
         }
+        self.row_results.push(ok);
         let limit = if ok { 1024 } else { 2048 };
         if self.visible_rows < limit {
             self.visible_rows += 1;
@@ -319,6 +321,22 @@ impl TestResult {
         } else {
             self.to_many_results = true;
         }
+    }
+
+    /// Per-row pass/fail flags in the order rows were added (aligned with
+    /// the full result sequence, including rows beyond the visible table).
+    pub fn row_results(&self) -> &[bool] {
+        &self.row_results
+    }
+
+    /// Pass/fail flag of the `row`-th added row, or `None` when out of range.
+    pub fn row_passed(&self, row: usize) -> Option<bool> {
+        self.row_results.get(row).copied()
+    }
+
+    /// Index of the first failing row, if any.
+    pub fn first_failed_row(&self) -> Option<usize> {
+        self.row_results.iter().position(|ok| !ok)
     }
 
     pub fn passed_count(&self) -> usize {
