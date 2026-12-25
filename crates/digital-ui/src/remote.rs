@@ -480,6 +480,7 @@ fn server_loop(listener: TcpListener, backend: Arc<dyn RemoteBackend>, shutdown:
 }
 
 fn handle_connection(mut stream: TcpStream, backend: &dyn RemoteBackend) {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(CONNECTION_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONNECTION_TIMEOUT));
     let request = match read_utf(&mut stream) {
@@ -495,6 +496,16 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use std::sync::atomic::AtomicUsize;
+
+    // Tests that bind TCP ports run one at a time so a port released by one
+    // test cannot be handed to another test while it asserts the port is closed.
+    static PORT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_ports() -> std::sync::MutexGuard<'static, ()> {
+        PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     struct MockBackend {
         step_result: Mutex<Result<Option<String>, String>>,
@@ -759,6 +770,7 @@ mod tests {
 
     #[test]
     fn tcp_server_end_to_end() {
+        let _ports = lock_ports();
         let backend = Arc::new(MockBackend::new());
         let cfg = RemoteConfig {
             enabled: true,
@@ -814,6 +826,7 @@ mod tests {
 
     #[test]
     fn server_reports_port_in_use() {
+        let _ports = lock_ports();
         let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = blocker.local_addr().unwrap().port();
         let cfg = RemoteConfig {
@@ -831,6 +844,7 @@ mod tests {
 
     #[test]
     fn malformed_and_truncated_frames_do_not_kill_the_server() {
+        let _ports = lock_ports();
         let backend = Arc::new(MockBackend::new());
         let cfg = RemoteConfig {
             enabled: true,
@@ -873,6 +887,7 @@ mod tests {
 
     #[test]
     fn server_handles_sequential_clients() {
+        let _ports = lock_ports();
         let backend = Arc::new(MockBackend::new());
         let cfg = RemoteConfig {
             enabled: true,
@@ -895,6 +910,7 @@ mod tests {
 
     #[test]
     fn shutdown_is_idempotent_and_thread_safe() {
+        let _ports = lock_ports();
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<RemoteServer>();
 
@@ -918,6 +934,7 @@ mod tests {
 
     #[test]
     fn stop_alias_stops_accepting() {
+        let _ports = lock_ports();
         let backend = Arc::new(MockBackend::new());
         let cfg = RemoteConfig {
             enabled: true,
