@@ -52,7 +52,16 @@ jobs:
           python scripts/check_i18n.py
 
       - name: Test
-        run: cargo test --workspace --locked
+        shell: pwsh
+        run: |
+          $out = & cargo test --workspace --locked --no-fail-fast 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -ne 0) {
+            $lines = $out -split "`r?`n" | Where-Object { $_ -match 'FAILED|panicked at|^error(\[|:)' } | Select-Object -First 30
+            foreach ($l in $lines) { Write-Output "::error::$($l.Trim())" }
+            exit $code
+          }
 
       - name: Build release
         run: cargo build -p digital-rs --release --locked
