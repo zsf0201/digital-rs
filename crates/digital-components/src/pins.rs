@@ -821,13 +821,14 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
             raw = generic_pins(&ins, &outs, false, false, &[], true, a.int_or("Width", 3));
         }
         "BitSelector" => {
+            // Java `BitSelShape.getPins()` adds `sel` first, then `in`, then `out`.
             let flip = a.bool_or("flipSelPos", false);
-            raw.push(("in".into(), PinDir::Input, (0, 0)));
             raw.push((
                 "sel".into(),
                 PinDir::Input,
                 (SIZE, if flip { -SIZE } else { SIZE }),
             ));
+            raw.push(("in".into(), PinDir::Input, (0, 0)));
             raw.push(("out".into(), PinDir::Output, (SIZE * 2, 0)));
         }
         "PriorityEncoder" => {

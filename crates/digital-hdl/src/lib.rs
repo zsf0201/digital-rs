@@ -45,7 +45,12 @@ pub use model::{
     ClockIntegrator, ClockIntegratorGeneric, Direction, Expr, HDLCircuit, HDLModel, HDLNet,
     HDLNode, HDLPort, NodeKind, Renaming,
 };
-pub use toolchain::{Command, Configuration, FileToCreate};
+pub use toolchain::{
+    Command, Configuration, FileToCreate, HdlTools, compile_and_simulate_verilog,
+    compile_and_simulate_vhdl, find_ghdl, find_iverilog, find_vvp, ghdl_analyze, ghdl_elaborate,
+    ghdl_simulate, iverilog_compile, require_ghdl, require_iverilog, run_ghdl, run_iverilog,
+    run_tool, run_vvp, vvp_simulate,
+};
 pub use verilog::{VerilogRenaming, export_verilog_with_clock, generate_verilog};
 pub use vhdl::{VHDLRenaming, export_vhdl_with_clock, generate_vhdl};
 

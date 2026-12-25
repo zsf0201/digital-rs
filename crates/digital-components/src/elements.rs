@@ -9,9 +9,10 @@ use crate::pins::{
     splitter_bits,
 };
 use digital_core::attrs::{AttrValue, Attrs};
-use digital_core::bits::{bits_up, mask, sign_extend, signed_flag_mask};
+use digital_core::bits::{bits_down, bits_up, is_negative, mask, sign_extend, signed_flag_mask};
 use digital_core::model::{
-    CoreError, CoreResult, Model, Node, Signal, SignalId, StatsEntry, WriteCtx,
+    AsyncInfo, CoreError, CoreResult, Model, Node, Signal, SignalId, SignalSetter, StatsEntry,
+    WriteCtx,
 };
 use digital_core::testing_parser::JavaRandom;
 use digital_formats::DigElement;
@@ -54,7 +55,9 @@ fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
         }
         "Not" => StatsEntry::countable("Not", bits, 1, 0),
         "BitCount" => StatsEntry::countable("BitCount", bits, 0, 0),
-        "Add" | "Sub" | "Mul" | "Neg" | "Comparator" => StatsEntry::countable(name, bits, 0, 0),
+        "Add" | "Sub" | "Mul" | "Neg" | "Comparator" | "Div" | "BarrelShifter" => {
+            StatsEntry::countable(name, bits, 0, 0)
+        }
         "Multiplexer" => {
             let sel = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
             StatsEntry::countable("Multiplexer", bits, 1 << sel, sel)
@@ -78,6 +81,7 @@ fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
         "Counter" => StatsEntry::plain("Counter"),
         "CounterPreset" => StatsEntry::plain("CounterPreset"),
         "ROM" => StatsEntry::countable("ROM", bits, 0, addr_bits()),
+        "ROMDualPort" => StatsEntry::countable("ROMDualPort", bits, 0, addr_bits()),
         "EEPROM" => StatsEntry::countable("EEPROM", bits, 0, addr_bits()),
         "RAMDualPort" | "EEPROMDualPort" | "RAMSinglePort" | "RAMSinglePortSel" | "RAMAsync"
         | "BlockRAMDualPort" | "RAMDualAccess" | "RegisterFile" => {
@@ -330,6 +334,130 @@ impl Node for MulNode {
             self.a_val.wrapping_mul(self.b_val)
         };
         ctx.set(signals, self.out, product)
+    }
+}
+
+/// Java `Div`: signed/unsigned divider with quotient and remainder.
+struct DivNode {
+    bits: u32,
+    signed: bool,
+    remainder_positive: bool,
+    a_in: SignalId,
+    b_in: SignalId,
+    q_out: SignalId,
+    r_out: SignalId,
+    a_val: u64,
+    b_val: u64,
+}
+
+impl Node for DivNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let raw_a = signals[self.a_in].get_value();
+        let raw_b = signals[self.b_in].get_value();
+        if self.signed {
+            self.a_val = sign_extend(raw_a, self.bits);
+            self.b_val = sign_extend(raw_b, self.bits);
+        } else {
+            self.a_val = raw_a;
+            self.b_val = raw_b;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let (q, r) = if self.signed {
+            let av = self.a_val as i64;
+            let mut bv = self.b_val as i64;
+            if bv == 0 {
+                bv = 1;
+            }
+            let mut q = av.wrapping_div(bv);
+            let mut r = av.wrapping_rem(bv);
+            if self.remainder_positive && r < 0 {
+                if bv >= 0 {
+                    r += bv;
+                    q -= 1;
+                } else {
+                    r -= bv;
+                    q += 1;
+                }
+            }
+            (q as u64, r as u64)
+        } else {
+            let mut bv = self.b_val;
+            if bv == 0 {
+                bv = 1;
+            }
+            (self.a_val / bv, self.a_val % bv)
+        };
+        ctx.set(signals, self.q_out, q)?;
+        ctx.set(signals, self.r_out, r)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarrelMode {
+    Logical,
+    Rotate,
+    Arithmetic,
+}
+
+/// Java `BarrelShifter`: logical, rotate and arithmetic shifts in both
+/// directions, with optional signed shift count.
+struct BarrelShifterNode {
+    bits: u32,
+    shift_bits: u32,
+    signed: bool,
+    right: bool,
+    mode: BarrelMode,
+    in_sig: SignalId,
+    shift_sig: SignalId,
+    out: SignalId,
+    in_val: u64,
+    shift_val: u64,
+}
+
+impl Node for BarrelShifterNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.in_val = signals[self.in_sig].get_value();
+        let raw = signals[self.shift_sig].get_value();
+        self.shift_val = if self.signed {
+            sign_extend(raw, self.shift_bits)
+        } else {
+            raw
+        };
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        let bits = self.bits;
+        let in_val = self.in_val;
+        let mut shift_val = self.shift_val as i64 as i32;
+        if self.right {
+            shift_val = shift_val.wrapping_neg();
+        }
+        let mut value: u64 = 0;
+        if shift_val < 0 {
+            let mut s = shift_val.wrapping_neg() as u32;
+            if self.mode == BarrelMode::Rotate {
+                s %= bits;
+                value |= bits_up(in_val, bits.wrapping_sub(s));
+            }
+            value |= bits_down(in_val, s);
+            if self.mode == BarrelMode::Arithmetic && is_negative(in_val, bits) {
+                let mut m = mask(bits);
+                m = bits_down(m, s);
+                value |= !m;
+            }
+        } else {
+            let mut s = shift_val as u32;
+            if self.mode == BarrelMode::Rotate {
+                s %= bits;
+                value |= bits_down(in_val, bits.wrapping_sub(s));
+            }
+            value |= bits_up(in_val, s);
+        }
+        ctx.set(signals, self.out, value)
     }
 }
 
@@ -1296,6 +1424,56 @@ impl Node for RomNode {
     }
 }
 
+/// Java `ROMDualPort`: two independent read ports with high-Z outputs.
+struct RomDualPortNode {
+    addr1: SignalId,
+    sel1: SignalId,
+    addr2: SignalId,
+    sel2: SignalId,
+    out1: SignalId,
+    out2: SignalId,
+    data: Vec<u64>,
+    addr1_val: usize,
+    sel1_val: bool,
+    addr2_val: usize,
+    sel2_val: bool,
+    is_program_memory: bool,
+}
+
+impl Node for RomDualPortNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.addr1_val = signals[self.addr1].get_value() as usize;
+        self.sel1_val = signals[self.sel1].get_bool();
+        self.addr2_val = signals[self.addr2].get_value() as usize;
+        self.sel2_val = signals[self.sel2].get_bool();
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if self.sel1_val {
+            let word = self.data.get(self.addr1_val).copied().unwrap_or(0);
+            ctx.set(signals, self.out1, word)?;
+        } else {
+            ctx.set_high_z(signals, self.out1)?;
+        }
+        if self.sel2_val {
+            let word = self.data.get(self.addr2_val).copied().unwrap_or(0);
+            ctx.set(signals, self.out2, word)?;
+        } else {
+            ctx.set_high_z(signals, self.out2)?;
+        }
+        Ok(())
+    }
+
+    fn is_program_memory(&self) -> bool {
+        self.is_program_memory
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        self.data = data.to_vec();
+    }
+}
+
 struct SplitterNode {
     inputs: Vec<SplitterPort>,
     outputs: Vec<SplitterPort>,
@@ -2038,6 +2216,46 @@ pub fn instantiate(
             }
             Ok(())
         }
+        "PolarityAwareLED" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            let label = a.label();
+            if !label.trim().is_empty() {
+                model.add_output(inputs[0], &label, None);
+            }
+            Ok(())
+        }
+        "RGBLED" => {
+            let bits = a.bits();
+            for &i in inputs {
+                check_bits(&model.signals[i], bits)?;
+            }
+            Ok(())
+        }
+        "Button" | "ButtonLED" => {
+            let out = outputs[0];
+            let invert = a.bool_or("activeLow", false);
+            {
+                let s = &mut model.signals[out];
+                s.value = u64::from(invert);
+                s.high_z = 0;
+            }
+            if el.element_name == "ButtonLED" {
+                check_bits(&model.signals[inputs[0]], 1)?;
+            }
+            let label = a.label();
+            if !label.trim().is_empty() {
+                model.register_signal(out, &label, SignalSetter::None);
+            }
+            Ok(())
+        }
+        "DipSwitch" => {
+            let out = outputs[0];
+            let s = &mut model.signals[out];
+            s.value = u64::from(a.bool_or("dipDefault", false));
+            s.high_z = 0;
+            Ok(())
+        }
         "Seven-Seg" => {
             for &i in inputs {
                 check_bits(&model.signals[i], 1)?;
@@ -2086,7 +2304,19 @@ pub fn instantiate(
             check_bits(&model.signals[inputs[1]], 1)?;
             Ok(())
         }
-        "AsyncSeq" => Ok(()),
+        "AsyncSeq" => {
+            let run = a.bool_or("runRealTime", false);
+            let freq = if run {
+                a.int_or("Frequency", 1).max(1) as u32
+            } else {
+                0
+            };
+            model.set_async_infos(AsyncInfo {
+                frequency: freq,
+                run_real_time: run,
+            });
+            Ok(())
+        }
         "NotConnected" => {
             let out = outputs[0];
             let s = &mut model.signals[out];
@@ -2191,6 +2421,50 @@ pub fn instantiate(
                 out: outputs[0],
                 a_val: 0,
                 b_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "Div" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], bits)?;
+            let node = DivNode {
+                bits,
+                signed: a.bool_or("Signed", false),
+                remainder_positive: a.bool_or("remainderPositive", true),
+                a_in: inputs[0],
+                b_in: inputs[1],
+                q_out: outputs[0],
+                r_out: outputs[1],
+                a_val: 0,
+                b_val: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "BarrelShifter" => {
+            let bits = a.bits();
+            let signed = a.bool_or("barrelSigned", false);
+            let shift_bits = digital_core::bits::bin_ln2(bits as u64) + u32::from(signed);
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(&model.signals[inputs[1]], shift_bits)?;
+            let mode = match a.string_or("barrelShifterMode", "logical").as_str() {
+                "rotate" => BarrelMode::Rotate,
+                "arithmetic" => BarrelMode::Arithmetic,
+                _ => BarrelMode::Logical,
+            };
+            let node = BarrelShifterNode {
+                bits,
+                shift_bits,
+                signed,
+                right: a.string_or("direction", "left") == "right",
+                mode,
+                in_sig: inputs[0],
+                shift_sig: inputs[1],
+                out: outputs[0],
+                in_val: 0,
+                shift_val: 0,
             };
             model.add_node(inputs, Box::new(node));
             Ok(())
@@ -2589,6 +2863,35 @@ pub fn instantiate(
             model.add_node(inputs, Box::new(node));
             Ok(())
         }
+        "ROMDualPort" => {
+            let addr_bits = a.int_or("AddrBits", 2).clamp(0, 64) as u32;
+            check_bits(&model.signals[inputs[0]], addr_bits)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            check_bits(&model.signals[inputs[2]], addr_bits)?;
+            check_bits(&model.signals[inputs[3]], 1)?;
+            for &o in &outputs[..2] {
+                let s = &mut model.signals[o];
+                s.value = 0;
+                s.high_z = s.mask;
+            }
+            let data = parse_data_field(a.get("Data"))?;
+            let node = RomDualPortNode {
+                addr1: inputs[0],
+                sel1: inputs[1],
+                addr2: inputs[2],
+                sel2: inputs[3],
+                out1: outputs[0],
+                out2: outputs[1],
+                data,
+                addr1_val: 0,
+                sel1_val: false,
+                addr2_val: 0,
+                sel2_val: false,
+                is_program_memory: attr_is_program_memory(a),
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
         "JK_FF_AS" => {
             for &i in inputs {
                 check_bits(&model.signals[i], 1)?;
@@ -2671,13 +2974,14 @@ pub fn instantiate(
             Ok(())
         }
         "BitSelector" => {
+            // Pin order follows Java `BitSelShape`: `sel`, `in`, `out`.
             let sel_bits = a.int_or("Selector Bits", 1).clamp(1, 8) as u32;
             let data_bits = 1u32 << sel_bits;
-            check_bits(&model.signals[inputs[0]], data_bits)?;
-            check_bits(&model.signals[inputs[1]], sel_bits)?;
+            check_bits(&model.signals[inputs[0]], sel_bits)?;
+            check_bits(&model.signals[inputs[1]], data_bits)?;
             let node = BitSelectorNode {
-                input: inputs[0],
-                sel: inputs[1],
+                input: inputs[1],
+                sel: inputs[0],
                 out: outputs[0],
                 value: 0,
                 sel_val: 0,
@@ -3136,4 +3440,75 @@ pub fn prepare_output_signal(el: &DigElement, pin_name: &str, sig: &mut Signal) 
     sig.bits = bits;
     sig.mask = mask(bits);
     sig.name = pin_name.to_string();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn async_seq(attrs: Attrs) -> Model {
+        let el = DigElement {
+            element_name: "AsyncSeq".to_string(),
+            attributes: attrs,
+            pos: (0, 0),
+        };
+        let mut model = Model::new();
+        instantiate(&el, &[], &[], &mut model).unwrap();
+        model
+    }
+
+    #[test]
+    fn async_seq_reads_frequency_and_run_real_time() {
+        let mut attrs = Attrs::new();
+        attrs.insert("runRealTime", AttrValue::text("true"));
+        attrs.insert("Frequency", AttrValue::text("500"));
+        let model = async_seq(attrs);
+        assert_eq!(
+            model.async_infos(),
+            Some(&AsyncInfo {
+                frequency: 500,
+                run_real_time: true
+            })
+        );
+        assert!(model.has_async_clock());
+        assert_eq!(model.async_frequency(), 500);
+    }
+
+    #[test]
+    fn async_seq_without_real_time_has_zero_frequency() {
+        let mut attrs = Attrs::new();
+        attrs.insert("runRealTime", AttrValue::text("false"));
+        attrs.insert("Frequency", AttrValue::text("500"));
+        let model = async_seq(attrs);
+        assert_eq!(
+            model.async_infos(),
+            Some(&AsyncInfo {
+                frequency: 0,
+                run_real_time: false
+            })
+        );
+        assert!(!model.has_async_clock());
+    }
+
+    #[test]
+    fn async_seq_clamps_frequency_to_at_least_one() {
+        let mut attrs = Attrs::new();
+        attrs.insert("runRealTime", AttrValue::text("true"));
+        attrs.insert("Frequency", AttrValue::text("0"));
+        let model = async_seq(attrs);
+        assert_eq!(model.async_frequency(), 1);
+        assert!(model.has_async_clock());
+    }
+
+    #[test]
+    fn async_seq_defaults_to_disabled() {
+        let model = async_seq(Attrs::new());
+        assert_eq!(
+            model.async_infos(),
+            Some(&AsyncInfo {
+                frequency: 0,
+                run_real_time: false
+            })
+        );
+    }
 }

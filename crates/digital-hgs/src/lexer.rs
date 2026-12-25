@@ -122,6 +122,43 @@ impl Tok {
             other => other.name().to_string(),
         }
     }
+
+    /// Source text that would insert this token (used for quick-fix hints).
+    pub(crate) fn literal(&self) -> &'static str {
+        match self {
+            Tok::Open => "(",
+            Tok::Close => ")",
+            Tok::OpenBrace => "{",
+            Tok::ClosedBrace => "}",
+            Tok::OpenSquare => "[",
+            Tok::ClosedSquare => "]",
+            Tok::Dot => ".",
+            Tok::Colon => ":",
+            Tok::Semicolon => ";",
+            Tok::Comma => ",",
+            Tok::And => "&",
+            Tok::Or => "|",
+            Tok::Xor => "^",
+            Tok::Add => "+",
+            Tok::Sub => "-",
+            Tok::Mul => "*",
+            Tok::Div => "/",
+            Tok::Mod => "%",
+            Tok::Less => "<",
+            Tok::LessEqual => "<=",
+            Tok::Greater => ">",
+            Tok::GreaterEqual => ">=",
+            Tok::ShiftLeft => "<<",
+            Tok::ShiftRight => ">>",
+            Tok::Equal => "=",
+            Tok::NotEqual => "!=",
+            Tok::Not => "~",
+            Tok::Until => "until",
+            Tok::Else => "else",
+            Tok::CodeEnd => "?>",
+            _ => "",
+        }
+    }
 }
 
 /// Streaming tokenizer over a source string.
@@ -129,6 +166,13 @@ pub(crate) struct Lexer {
     chars: Vec<char>,
     pos: usize,
     line: u32,
+    col: u32,
+    tok_start_line: u32,
+    tok_start_col: u32,
+    tok_end_line: u32,
+    tok_end_col: u32,
+    err_start_line: u32,
+    err_start_col: u32,
 }
 
 impl Lexer {
@@ -137,12 +181,59 @@ impl Lexer {
             chars: src.chars().collect(),
             pos: 0,
             line: 1,
+            col: 1,
+            tok_start_line: 1,
+            tok_start_col: 1,
+            tok_end_line: 1,
+            tok_end_col: 1,
+            err_start_line: 1,
+            err_start_col: 1,
         }
     }
 
     /// Current (1-based) line number.
     pub(crate) fn line(&self) -> u32 {
         self.line
+    }
+
+    /// Start line of the most recently lexed token (1-based).
+    pub(crate) fn token_start_line(&self) -> u32 {
+        self.tok_start_line
+    }
+
+    /// `(line, column, length)` of the most recently lexed token. Line and
+    /// column are 1-based; length is measured in Unicode scalar values and is
+    /// at least 1.
+    pub(crate) fn token_span(&self) -> (u32, u32, u32) {
+        let len =
+            if self.tok_start_line == self.tok_end_line && self.tok_end_col > self.tok_start_col {
+                self.tok_end_col - self.tok_start_col
+            } else {
+                1
+            };
+        (self.tok_start_line, self.tok_start_col, len)
+    }
+
+    /// `(line, column, length)` of the token that produced the last lexical
+    /// error (the start of the offending literal).
+    pub(crate) fn error_span(&self) -> (u32, u32, u32) {
+        let len =
+            if self.err_start_line == self.tok_end_line && self.tok_end_col > self.err_start_col {
+                self.tok_end_col - self.err_start_col
+            } else {
+                1
+            };
+        (self.err_start_line, self.err_start_col, len)
+    }
+
+    /// Skips the rest of the current line (used by error recovery after a
+    /// lexical error such as an invalid string escape).
+    pub(crate) fn skip_to_next_line(&mut self) {
+        while let Some(c) = self.next_char() {
+            if c == '\n' {
+                break;
+            }
+        }
     }
 
     fn peek_char(&self) -> Option<char> {
@@ -154,6 +245,9 @@ impl Lexer {
         self.pos += 1;
         if c == '\n' {
             self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
         }
         Some(c)
     }
@@ -161,6 +255,12 @@ impl Lexer {
     fn next_is(&mut self, expected: char) -> bool {
         if self.peek_char() == Some(expected) {
             self.pos += 1;
+            if expected == '\n' {
+                self.line += 1;
+                self.col = 1;
+            } else {
+                self.col += 1;
+            }
             true
         } else {
             false
@@ -175,6 +275,7 @@ impl Lexer {
             if c == '<' || c == '{' {
                 if self.peek_char() == Some('?') {
                     self.pos += 1;
+                    self.col += 1;
                     return out;
                 }
                 out.push(c);
@@ -189,77 +290,95 @@ impl Lexer {
     pub(crate) fn next_token(&mut self) -> Result<Tok, EvalError> {
         loop {
             let Some(c) = self.next_char() else {
+                self.tok_start_line = self.line;
+                self.tok_start_col = self.col;
+                self.tok_end_line = self.line;
+                self.tok_end_col = self.col;
                 return Ok(Tok::Eof);
             };
             if matches!(c, ' ' | '\t' | '\n' | '\r') {
                 continue;
             }
-            match c {
-                '(' => return Ok(Tok::Open),
-                ')' => return Ok(Tok::Close),
-                '{' => return Ok(Tok::OpenBrace),
-                '}' => return Ok(Tok::ClosedBrace),
-                '[' => return Ok(Tok::OpenSquare),
-                ']' => return Ok(Tok::ClosedSquare),
-                '.' => return Ok(Tok::Dot),
-                ':' => return Ok(Tok::Colon),
-                ';' => return Ok(Tok::Semicolon),
-                ',' => return Ok(Tok::Comma),
-                '&' => return Ok(Tok::And),
-                '|' => return Ok(Tok::Or),
-                '^' => return Ok(Tok::Xor),
-                '+' => return Ok(Tok::Add),
-                '-' => return Ok(Tok::Sub),
-                '*' => return Ok(Tok::Mul),
-                '%' => return Ok(Tok::Mod),
-                '~' => return Ok(Tok::Not),
-                '=' => return Ok(Tok::Equal),
-                '/' => {
-                    if self.next_is('/') {
-                        // line comment: skip up to and including the newline
-                        while let Some(c) = self.next_char() {
-                            if c == '\n' {
-                                break;
-                            }
-                        }
-                        continue;
+            self.tok_start_line = self.line;
+            self.tok_start_col = self.col.saturating_sub(1).max(1);
+            self.err_start_line = self.tok_start_line;
+            self.err_start_col = self.tok_start_col;
+            if c == '/' && self.peek_char() == Some('/') {
+                // line comment: skip up to and including the newline
+                self.next_is('/');
+                while let Some(c) = self.next_char() {
+                    if c == '\n' {
+                        break;
                     }
-                    return Ok(Tok::Div);
                 }
-                '<' => {
-                    if self.next_is('<') {
-                        return Ok(Tok::ShiftLeft);
-                    } else if self.next_is('=') {
-                        return Ok(Tok::LessEqual);
-                    }
-                    return Ok(Tok::Less);
-                }
-                '>' => {
-                    if self.next_is('>') {
-                        return Ok(Tok::ShiftRight);
-                    } else if self.next_is('=') {
-                        return Ok(Tok::GreaterEqual);
-                    }
-                    return Ok(Tok::Greater);
-                }
-                '!' => {
-                    if self.next_is('=') {
-                        return Ok(Tok::NotEqual);
-                    }
-                    return Ok(Tok::Not);
-                }
-                '"' => return self.read_string(),
-                '\'' => return self.read_quoted_ident(),
-                '?' => {
-                    if self.next_is('>') || self.next_is('}') {
-                        return Ok(Tok::CodeEnd);
-                    }
-                    return Ok(Tok::Unknown('?'));
-                }
-                c if is_ident_char(c) => return Ok(self.read_ident(c)),
-                c if c.is_ascii_digit() => return Ok(self.read_number(c)),
-                c => return Ok(Tok::Unknown(c)),
+                continue;
             }
+            let result = self.read_token(c);
+            self.tok_end_line = self.line;
+            self.tok_end_col = self.col;
+            return result;
+        }
+    }
+
+    fn read_token(&mut self, c: char) -> Result<Tok, EvalError> {
+        match c {
+            '(' => Ok(Tok::Open),
+            ')' => Ok(Tok::Close),
+            '{' => Ok(Tok::OpenBrace),
+            '}' => Ok(Tok::ClosedBrace),
+            '[' => Ok(Tok::OpenSquare),
+            ']' => Ok(Tok::ClosedSquare),
+            '.' => Ok(Tok::Dot),
+            ':' => Ok(Tok::Colon),
+            ';' => Ok(Tok::Semicolon),
+            ',' => Ok(Tok::Comma),
+            '&' => Ok(Tok::And),
+            '|' => Ok(Tok::Or),
+            '^' => Ok(Tok::Xor),
+            '+' => Ok(Tok::Add),
+            '-' => Ok(Tok::Sub),
+            '*' => Ok(Tok::Mul),
+            '%' => Ok(Tok::Mod),
+            '~' => Ok(Tok::Not),
+            '=' => Ok(Tok::Equal),
+            '/' => Ok(Tok::Div),
+            '<' => {
+                if self.next_is('<') {
+                    Ok(Tok::ShiftLeft)
+                } else if self.next_is('=') {
+                    Ok(Tok::LessEqual)
+                } else {
+                    Ok(Tok::Less)
+                }
+            }
+            '>' => {
+                if self.next_is('>') {
+                    Ok(Tok::ShiftRight)
+                } else if self.next_is('=') {
+                    Ok(Tok::GreaterEqual)
+                } else {
+                    Ok(Tok::Greater)
+                }
+            }
+            '!' => {
+                if self.next_is('=') {
+                    Ok(Tok::NotEqual)
+                } else {
+                    Ok(Tok::Not)
+                }
+            }
+            '"' => self.read_string(),
+            '\'' => self.read_quoted_ident(),
+            '?' => {
+                if self.next_is('>') || self.next_is('}') {
+                    Ok(Tok::CodeEnd)
+                } else {
+                    Ok(Tok::Unknown('?'))
+                }
+            }
+            c if is_ident_char(c) => Ok(self.read_ident(c)),
+            c if c.is_ascii_digit() => Ok(self.read_number(c)),
+            c => Ok(Tok::Unknown(c)),
         }
     }
 
@@ -319,9 +438,11 @@ impl Lexer {
             if c.is_ascii_digit() || c.is_ascii_hexdigit() || c == 'x' || c == 'X' {
                 raw.push(c);
                 self.pos += 1;
+                self.col += 1;
             } else if c == '.' {
                 raw.push(c);
                 self.pos += 1;
+                self.col += 1;
                 is_double = true;
             } else {
                 break;
@@ -341,6 +462,7 @@ impl Lexer {
             if is_ident_char(c) || c.is_ascii_digit() {
                 raw.push(c);
                 self.pos += 1;
+                self.col += 1;
             } else {
                 break;
             }

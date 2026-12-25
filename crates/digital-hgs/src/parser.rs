@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
-use crate::EvalError;
 use crate::ast::{BinOp, Expr, FuncDef, Ref, RefPart, Stmt, UnOp};
 use crate::lexer::{Lexer, Tok};
+use crate::{Diagnostic, EvalError, Fix, Severity, Span};
 
 /// Operator precedence, lowest first (mirrors Java `OperatorPrecedence`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +102,80 @@ pub(crate) fn parse_template(src: &str) -> Result<Vec<Stmt>, EvalError> {
     Ok(stmts)
 }
 
+/// Parses a program with error recovery and returns every syntax diagnostic.
+pub(crate) fn parse_program_diagnostics(src: &str) -> Vec<Diagnostic> {
+    let mut p = Parser::new_recover(src, false);
+    let mut stmts = Vec::new();
+    loop {
+        match p.peek() {
+            Ok(Tok::Eof) => break,
+            Ok(_) => {}
+            Err(_) => {
+                p.peeked = None;
+                p.last_error_was_lex = false;
+                p.lex.skip_to_next_line();
+                continue;
+            }
+        }
+        match p.parse_stmt(true) {
+            Ok(s) => stmts.push(s),
+            Err(_) => {
+                if p.last_error_was_lex {
+                    p.last_error_was_lex = false;
+                    p.peeked = None;
+                    p.lex.skip_to_next_line();
+                } else {
+                    p.recover_statement(false);
+                }
+            }
+        }
+    }
+    p.diagnostics
+}
+
+/// Parses a template with error recovery and returns every syntax diagnostic.
+pub(crate) fn parse_template_diagnostics(src: &str) -> Vec<Diagnostic> {
+    let mut p = Parser::new_recover(src, true);
+    let mut stmts = Vec::new();
+    let mut text = p.lex.read_text();
+    match p.next_is(&Tok::Sub) {
+        Ok(true) => text = trim_right(&text),
+        Ok(false) => {}
+        Err(_) => {
+            p.peeked = None;
+            p.lex.skip_to_next_line();
+        }
+    }
+    if !text.is_empty() {
+        stmts.push(Stmt::PrintText(text));
+    }
+    loop {
+        match p.peek() {
+            Ok(Tok::Eof) => break,
+            Ok(_) => {}
+            Err(_) => {
+                p.peeked = None;
+                p.last_error_was_lex = false;
+                p.lex.skip_to_next_line();
+                continue;
+            }
+        }
+        match p.parse_stmt(true) {
+            Ok(s) => stmts.push(s),
+            Err(_) => {
+                if p.last_error_was_lex {
+                    p.last_error_was_lex = false;
+                    p.peeked = None;
+                    p.lex.skip_to_next_line();
+                } else {
+                    p.recover_statement(false);
+                }
+            }
+        }
+    }
+    p.diagnostics
+}
+
 /// Java `Value.trimRight` (whitespace: space, tab, CR, LF).
 pub(crate) fn trim_right(s: &str) -> String {
     s.trim_end_matches([' ', '\t', '\n', '\r']).to_string()
@@ -116,6 +190,49 @@ struct Parser {
     lex: Lexer,
     peeked: Option<Tok>,
     template: bool,
+    recover: bool,
+    diagnostics: Vec<Diagnostic>,
+    last_line: u32,
+    last_error_was_lex: bool,
+}
+
+fn is_statement_start(tok: &Tok) -> bool {
+    matches!(
+        tok,
+        Tok::Ident(_)
+            | Tok::Export
+            | Tok::If
+            | Tok::For
+            | Tok::While
+            | Tok::Repeat
+            | Tok::Return
+            | Tok::Func
+            | Tok::OpenBrace
+            | Tok::Semicolon
+            | Tok::ClosedBrace
+            | Tok::CodeEnd
+            | Tok::Sub
+            | Tok::Equal
+            | Tok::Eof
+    )
+}
+
+fn diagnostic_code(msg: &str) -> &'static str {
+    if msg.starts_with("expected:") {
+        "HGS001"
+    } else if msg.starts_with("unexpected Token:") {
+        "HGS002"
+    } else if msg.starts_with("not a number:") {
+        "HGS003"
+    } else if msg.starts_with("EOF detected while scanning") {
+        "HGS004"
+    } else if msg.starts_with("not allowed in string:") {
+        "HGS005"
+    } else if msg.starts_with("export ") {
+        "HGS006"
+    } else {
+        "HGS999"
+    }
 }
 
 impl Parser {
@@ -124,26 +241,85 @@ impl Parser {
             lex: Lexer::new(src),
             peeked: None,
             template,
+            recover: false,
+            diagnostics: Vec::new(),
+            last_line: 1,
+            last_error_was_lex: false,
         }
     }
 
-    fn err(&self, msg: impl Into<String>) -> EvalError {
-        EvalError(format!("{} (line {})", msg.into(), self.lex.line()))
+    fn new_recover(src: &str, template: bool) -> Self {
+        let mut p = Self::new(src, template);
+        p.recover = true;
+        p
+    }
+
+    fn record_diagnostic(&mut self, msg: &str, span: Span, fix: Option<Fix>) {
+        if !self.recover {
+            return;
+        }
+        if self
+            .diagnostics
+            .iter()
+            .any(|d| d.span == span && d.message == msg)
+        {
+            return;
+        }
+        self.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: diagnostic_code(msg).to_string(),
+            message: msg.to_string(),
+            span,
+            notes: Vec::new(),
+            fixes: fix.into_iter().collect(),
+        });
+    }
+
+    fn err(&mut self, msg: impl Into<String>) -> EvalError {
+        let msg = msg.into();
+        self.last_error_was_lex = false;
+        let (line, col, len) = self.lex.token_span();
+        self.record_diagnostic(&msg, Span::new(line, col, len), None);
+        EvalError(format!("{} (line {})", msg, self.lex.line()))
+    }
+
+    fn err_with_fix(&mut self, msg: impl Into<String>, fix: Fix) -> EvalError {
+        let msg = msg.into();
+        self.last_error_was_lex = false;
+        let (line, col, len) = self.lex.token_span();
+        self.record_diagnostic(&msg, Span::new(line, col, len), Some(fix));
+        EvalError(format!("{} (line {})", msg, self.lex.line()))
+    }
+
+    fn lex_token(&mut self) -> Result<Tok, EvalError> {
+        match self.lex.next_token() {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                self.last_error_was_lex = true;
+                if self.recover {
+                    let (line, col, len) = self.lex.error_span();
+                    self.record_diagnostic(&e.0, Span::new(line, col, len), None);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn peek(&mut self) -> Result<Tok, EvalError> {
         if self.peeked.is_none() {
-            self.peeked = Some(self.lex.next_token()?);
+            self.peeked = Some(self.lex_token()?);
         }
         Ok(self.peeked.clone().unwrap_or(Tok::Eof))
     }
 
     fn next(&mut self) -> Result<Tok, EvalError> {
-        if let Some(t) = self.peeked.take() {
-            Ok(t)
+        let t = if let Some(t) = self.peeked.take() {
+            t
         } else {
-            self.lex.next_token()
-        }
+            self.lex_token()?
+        };
+        self.last_line = self.lex.token_start_line();
+        Ok(t)
     }
 
     fn next_is(&mut self, t: &Tok) -> Result<bool, EvalError> {
@@ -158,11 +334,22 @@ impl Parser {
     fn expect(&mut self, t: &Tok) -> Result<(), EvalError> {
         let found = self.next()?;
         if &found != t {
-            return Err(self.err(format!(
-                "expected: {}, but found: {}",
-                t.name(),
-                found.display()
-            )));
+            let msg = format!("expected: {}, but found: {}", t.name(), found.display());
+            let literal = t.literal();
+            let replacement = if literal.is_empty() {
+                t.name()
+            } else {
+                literal
+            };
+            let fix = Fix {
+                title: format!("Insert {replacement}"),
+                replacement: replacement.to_string(),
+            };
+            let err = self.err_with_fix(msg, fix);
+            if self.recover && is_statement_start(&found) {
+                self.peeked = Some(found);
+            }
+            return Err(err);
         }
         Ok(())
     }
@@ -170,12 +357,95 @@ impl Parser {
     fn expect_ident(&mut self) -> Result<String, EvalError> {
         match self.next()? {
             Tok::Ident(name) => Ok(name),
-            other => Err(self.err(format!("expected: IDENT, but found: {}", other.display()))),
+            other => {
+                let msg = format!("expected: IDENT, but found: {}", other.display());
+                let err = self.err(msg);
+                if self.recover && is_statement_start(&other) {
+                    self.peeked = Some(other);
+                }
+                Err(err)
+            }
         }
     }
 
-    fn unexpected(&self, tok: &Tok) -> EvalError {
+    fn unexpected(&mut self, tok: &Tok) -> EvalError {
         self.err(format!("unexpected Token: {}", tok.display()))
+    }
+
+    /// Skips tokens after a syntax error until a synchronization point.
+    ///
+    /// `stop_at_closed_brace` is used inside `{ ... }` blocks: recovery stops
+    /// before the closing brace so the block loop can consume it. At top
+    /// level a stray `}` is consumed.
+    fn recover_statement(&mut self, stop_at_closed_brace: bool) {
+        if let Some(tok) = &self.peeked
+            && (is_statement_start(tok)
+                || (stop_at_closed_brace && matches!(tok, Tok::ClosedBrace)))
+        {
+            return;
+        }
+        let mut prev_line = self.last_line;
+        loop {
+            let tok = match self.peek() {
+                Ok(t) => t,
+                Err(_) => {
+                    self.peeked = None;
+                    self.last_error_was_lex = false;
+                    self.lex.skip_to_next_line();
+                    return;
+                }
+            };
+            let next_line = self.lex.token_start_line();
+            if matches!(tok, Tok::Eof) {
+                return;
+            }
+            if matches!(tok, Tok::ClosedBrace) {
+                if stop_at_closed_brace {
+                    return;
+                }
+                let _ = self.next();
+                return;
+            }
+            if matches!(tok, Tok::Semicolon) {
+                let _ = self.next();
+                return;
+            }
+            if self.template && matches!(tok, Tok::CodeEnd) {
+                // Leave `?>` for `parse_stmt`, which reads the following text.
+                return;
+            }
+            if is_statement_start(&tok) && next_line > prev_line {
+                return;
+            }
+            if matches!(tok, Tok::OpenBrace) {
+                let _ = self.next();
+                let mut depth = 1usize;
+                while depth > 0 {
+                    match self.peek() {
+                        Ok(Tok::OpenBrace) => {
+                            let _ = self.next();
+                            depth += 1;
+                        }
+                        Ok(Tok::ClosedBrace) => {
+                            let _ = self.next();
+                            depth -= 1;
+                        }
+                        Ok(Tok::Eof) => return,
+                        Ok(_) => {
+                            let _ = self.next();
+                        }
+                        Err(_) => {
+                            self.peeked = None;
+                            self.lex.skip_to_next_line();
+                            return;
+                        }
+                    }
+                }
+                return;
+            }
+            let _ = self.next();
+            prev_line = next_line;
+        }
     }
 
     fn line_expr(&self, expr: Expr) -> Expr {
@@ -262,8 +532,49 @@ impl Parser {
             }
             Tok::OpenBrace => {
                 let mut stmts = Vec::new();
-                while !self.next_is(&Tok::ClosedBrace)? {
-                    stmts.push(self.parse_stmt(true)?);
+                loop {
+                    match self.next_is(&Tok::ClosedBrace) {
+                        Ok(true) => break,
+                        Ok(false) => {}
+                        Err(e) => {
+                            if self.recover {
+                                self.peeked = None;
+                                self.last_error_was_lex = false;
+                                self.lex.skip_to_next_line();
+                                continue;
+                            }
+                            return Err(e);
+                        }
+                    }
+                    match self.peek() {
+                        Ok(Tok::Eof) => break,
+                        Ok(_) => {}
+                        Err(e) => {
+                            if self.recover {
+                                self.peeked = None;
+                                self.last_error_was_lex = false;
+                                self.lex.skip_to_next_line();
+                                continue;
+                            }
+                            return Err(e);
+                        }
+                    }
+                    match self.parse_stmt(true) {
+                        Ok(s) => stmts.push(s),
+                        Err(e) => {
+                            if self.recover {
+                                if self.last_error_was_lex {
+                                    self.last_error_was_lex = false;
+                                    self.peeked = None;
+                                    self.lex.skip_to_next_line();
+                                } else {
+                                    self.recover_statement(true);
+                                }
+                            } else {
+                                return Err(e);
+                            }
+                        }
+                    }
                 }
                 Ok(Stmt::Block(stmts))
             }

@@ -1,11 +1,13 @@
 //! Truth table editor view with a companion Karnaugh-map grid (2–6 inputs).
 
 use gpui::{
-    Div, ElementId, FontWeight, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, div, prelude::*, px, uniform_list,
+    App, Bounds, ClickEvent, Div, ElementId, FontWeight, MouseButton, ParentElement, Pixels, Rgba,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    Window, canvas, div, point, prelude::*, px, size, uniform_list,
 };
 
 use super::Handler;
+use super::paint;
 use crate::i18n::{Language, t};
 use crate::theme::Theme;
 use crate::tokens::ThemeTokens;
@@ -89,6 +91,7 @@ pub struct TruthTableLabels {
     pub outputs: String,
     pub output: String,
     pub fixed: String,
+    pub kmap_hint: String,
 }
 
 impl TruthTableLabels {
@@ -157,6 +160,55 @@ pub struct OutputSelected {
     pub index: usize,
 }
 
+/// Emitted when a Karnaugh-map cell is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KmapCellClicked {
+    /// Truth-table row index of the clicked cell.
+    pub row: usize,
+    /// Selected output column.
+    pub output: usize,
+    /// Grid index (0 for 2–4 variables; 0..3 for 5–6 variables).
+    pub grid: usize,
+    /// Row inside the grid.
+    pub cell_row: usize,
+    /// Column inside the grid.
+    pub cell_col: usize,
+}
+
+/// Emitted when a Karnaugh-map variable header is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KmapVarClicked {
+    /// Original variable index.
+    pub var: usize,
+    /// Current inversion flag of the header.
+    pub invert: bool,
+    /// Layout position of the header.
+    pub position: usize,
+    /// True on a double click.
+    pub double: bool,
+}
+
+/// Emitted when a Karnaugh-map variable header drag starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KmapVarDragStart {
+    pub var: usize,
+    pub invert: bool,
+    pub position: usize,
+}
+
+/// Emitted when a dragged Karnaugh-map variable is dropped on another header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KmapVarSwap {
+    pub from_var: usize,
+    pub from_invert: bool,
+    pub to_var: usize,
+    pub to_invert: bool,
+}
+
+/// Emitted when a Karnaugh-map variable drag is cancelled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KmapVarDragCancel;
+
 /// Optional callbacks for the truth table view.
 #[derive(Clone, Default)]
 pub struct TruthTableHandlers {
@@ -164,6 +216,11 @@ pub struct TruthTableHandlers {
     pub on_row: Option<Handler<RowClicked>>,
     pub on_cell: Option<Handler<CellClicked>>,
     pub on_output: Option<Handler<OutputSelected>>,
+    pub on_kmap_cell: Option<Handler<KmapCellClicked>>,
+    pub on_kmap_var_click: Option<Handler<KmapVarClicked>>,
+    pub on_kmap_var_drag_start: Option<Handler<KmapVarDragStart>>,
+    pub on_kmap_var_swap: Option<Handler<KmapVarSwap>>,
+    pub on_kmap_var_cancel: Option<Handler<KmapVarDragCancel>>,
 }
 
 /// Optional scroll handles for the truth table list. Passing handles lets the
@@ -194,6 +251,173 @@ pub struct KarnaughGrid {
     pub row_codes: Vec<u32>,
     pub col_codes: Vec<u32>,
     pub cells: Vec<Vec<KarnaughCell>>,
+}
+
+/// Layout of a Karnaugh map: variable order and inversion per layout position.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KarnaughLayout {
+    pub order: Vec<usize>,
+    pub invert: Vec<bool>,
+}
+
+impl KarnaughLayout {
+    pub fn identity(n: usize) -> Self {
+        Self {
+            order: (0..n).collect(),
+            invert: vec![false; n],
+        }
+    }
+
+    pub fn new(order: Vec<usize>, invert: Vec<bool>) -> Self {
+        Self { order, invert }
+    }
+
+    /// Returns a valid layout for `n` variables, falling back to the identity
+    /// order when the stored order is missing or not a permutation.
+    pub fn normalized(&self, n: usize) -> Self {
+        let valid_order = self.order.len() == n && {
+            let mut seen = vec![false; n];
+            self.order
+                .iter()
+                .all(|&var| var < n && !std::mem::replace(&mut seen[var], true))
+        };
+        if !valid_order {
+            return Self::identity(n);
+        }
+        let invert = if self.invert.len() == n {
+            self.invert.clone()
+        } else {
+            vec![false; n]
+        };
+        Self {
+            order: self.order.clone(),
+            invert,
+        }
+    }
+
+    pub fn position_of(&self, var: usize) -> Option<usize> {
+        self.order.iter().position(|&v| v == var)
+    }
+
+    pub fn var_at(&self, pos: usize) -> Option<usize> {
+        self.order.get(pos).copied()
+    }
+
+    pub fn invert_at(&self, pos: usize) -> bool {
+        self.invert.get(pos).copied().unwrap_or(false)
+    }
+
+    pub fn swap_positions(&mut self, a: usize, b: usize) -> bool {
+        if a == b || a >= self.order.len() || b >= self.order.len() {
+            return false;
+        }
+        self.order.swap(a, b);
+        true
+    }
+
+    pub fn toggle_invert(&mut self, pos: usize) -> bool {
+        if let Some(flag) = self.invert.get_mut(pos) {
+            *flag = !*flag;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Java `MapLayout.swapByDragAndDrop` semantics: swaps the two variables
+    /// and toggles the destination inversion when the flags differ.
+    pub fn swap_by_drag(
+        &mut self,
+        start_var: usize,
+        start_invert: bool,
+        end_var: usize,
+        end_invert: bool,
+    ) -> bool {
+        if start_var == end_var && start_invert == end_invert {
+            return false;
+        }
+        let (Some(start_pos), Some(end_pos)) =
+            (self.position_of(start_var), self.position_of(end_var))
+        else {
+            return false;
+        };
+        if start_pos != end_pos {
+            self.order.swap(start_pos, end_pos);
+        }
+        if start_invert != end_invert && end_pos < self.invert.len() {
+            self.invert[end_pos] = !self.invert[end_pos];
+        }
+        true
+    }
+}
+
+/// One cover (group) of a Karnaugh map, ready for rendering.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KarnaughCover {
+    pub cells: Vec<(usize, usize)>,
+    /// Bounding box `(row, col, width, height)`.
+    pub pos: (usize, usize, usize, usize),
+    pub inset: usize,
+    pub color_index: usize,
+    pub disconnected: bool,
+    pub only_edges: bool,
+    pub vertical_divided: bool,
+}
+
+impl KarnaughCover {
+    pub fn row(&self) -> usize {
+        self.pos.0
+    }
+
+    pub fn col(&self) -> usize {
+        self.pos.1
+    }
+
+    pub fn width(&self) -> usize {
+        self.pos.2
+    }
+
+    pub fn height(&self) -> usize {
+        self.pos.3
+    }
+}
+
+/// Karnaugh-map rendering options passed to [`render_with_kmap`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KarnaughProps {
+    pub layout: KarnaughLayout,
+    /// Covers per grid (indexed like the grids returned by
+    /// [`karnaugh_grids_with_layout`]).
+    pub covers: Vec<Vec<KarnaughCover>>,
+    /// Selected variable (original variable index) for click-to-swap.
+    pub selected_var: Option<usize>,
+    /// Variable currently being dragged as `(variable index, invert)`.
+    pub drag_var: Option<(usize, bool)>,
+}
+
+/// Number of distinct cover colors cycled by [`kmap_cover_color`].
+pub const KMAP_COVER_COLOR_COUNT: usize = 8;
+/// Cell offset used when drawing the two halves of a disconnected cover.
+const KMAP_COVER_SPLIT_OFFSET_CELLS: f32 = 3.0;
+/// Size in cells of each corner rectangle of an `onlyEdges` cover.
+const KMAP_COVER_EDGE_SIZE_CELLS: f32 = 2.0;
+/// Frame thickness is applied on both sides of a cover outline.
+const KMAP_COVER_FRAME_SIDES: f32 = 2.0;
+/// Maximum corner radius as a fraction of the shorter side.
+const KMAP_COVER_RADIUS_RATIO: f32 = 0.5;
+
+/// Theme-token color for a cover color index (no raw palette values).
+pub fn kmap_cover_color(tokens: &ThemeTokens, index: usize) -> Rgba {
+    match index % KMAP_COVER_COLOR_COUNT {
+        0 => tokens.accent,
+        1 => tokens.ok,
+        2 => tokens.warn,
+        3 => tokens.info,
+        4 => tokens.err,
+        5 => tokens.bus,
+        6 => tokens.wire_hi,
+        _ => tokens.wire_lo,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -254,46 +478,84 @@ pub fn cell_value(rows: &[TruthRow], bits: &[BitValue], output: usize) -> BitVal
         .unwrap_or(BitValue::DontCare)
 }
 
-/// Builds the Karnaugh-map grids for `output`.
+/// Builds the Karnaugh-map grids for `output` using the identity layout.
 pub fn karnaugh_grids(inputs: &[String], rows: &[TruthRow], output: usize) -> Vec<KarnaughGrid> {
+    karnaugh_grids_with_layout(
+        inputs,
+        rows,
+        output,
+        &KarnaughLayout::identity(inputs.len()),
+    )
+}
+
+/// Builds the Karnaugh-map grids for `output` honoring `layout` (variable
+/// order and per-position inversion).
+pub fn karnaugh_grids_with_layout(
+    inputs: &[String],
+    rows: &[TruthRow],
+    output: usize,
+    layout: &KarnaughLayout,
+) -> Vec<KarnaughGrid> {
     let n = inputs.len();
     if n > 6 {
         return Vec::new();
     }
+    let layout = layout.normalized(n);
     let (row_bits, col_bits) = karnaugh_split(n);
     let extra_bits = n.saturating_sub(row_bits + col_bits);
-    let row_vars = inputs[..row_bits].to_vec();
-    let col_vars = inputs[row_bits..row_bits + col_bits].to_vec();
-    let extra_vars = inputs[row_bits + col_bits..].to_vec();
+    let row_vars: Vec<String> = (0..row_bits)
+        .map(|pos| {
+            let var = layout.var_at(pos).unwrap_or(pos);
+            inputs.get(var).cloned().unwrap_or_default()
+        })
+        .collect();
+    let col_vars: Vec<String> = (row_bits..row_bits + col_bits)
+        .map(|pos| {
+            let var = layout.var_at(pos).unwrap_or(pos);
+            inputs.get(var).cloned().unwrap_or_default()
+        })
+        .collect();
     let row_codes = gray_code(row_bits);
     let col_codes = gray_code(col_bits);
     let mut grids = Vec::new();
     for combo in 0..(1u32 << extra_bits) {
         let mut fixed = Vec::with_capacity(extra_bits);
-        for (index, var) in extra_vars.iter().enumerate() {
+        for index in 0..extra_bits {
+            let pos = row_bits + col_bits + index;
+            let var = layout.var_at(pos).unwrap_or(pos);
             let shift = extra_bits - 1 - index;
-            fixed.push((var.clone(), (combo >> shift) & 1 == 1));
+            let base = (combo >> shift) & 1 == 1;
+            let actual = base ^ layout.invert_at(pos);
+            fixed.push((inputs.get(var).cloned().unwrap_or_default(), actual));
         }
         let mut cells = Vec::with_capacity(row_codes.len());
-        for &row_code in &row_codes {
+        for (row_index, &row_code) in row_codes.iter().enumerate() {
             let mut row_cells = Vec::with_capacity(col_codes.len());
             for (col_index, &col_code) in col_codes.iter().enumerate() {
-                let mut bits = Vec::with_capacity(n);
-                for shift in (0..row_bits).rev() {
-                    bits.push(BitValue::from_bool((row_code >> shift) & 1 == 1));
-                }
-                for shift in (0..col_bits).rev() {
-                    bits.push(BitValue::from_bool((col_code >> shift) & 1 == 1));
-                }
-                for (_, value) in &fixed {
-                    bits.push(BitValue::from_bool(*value));
+                let mut bits = vec![BitValue::Zero; n];
+                for pos in 0..n {
+                    let var = layout.var_at(pos).unwrap_or(pos);
+                    let base = if pos < row_bits {
+                        (row_code >> (row_bits - 1 - pos)) & 1 == 1
+                    } else if pos < row_bits + col_bits {
+                        let col_pos = pos - row_bits;
+                        (col_code >> (col_bits - 1 - col_pos)) & 1 == 1
+                    } else {
+                        let extra_pos = pos - row_bits - col_bits;
+                        let shift = extra_bits - 1 - extra_pos;
+                        (combo >> shift) & 1 == 1
+                    };
+                    let actual = base ^ layout.invert_at(pos);
+                    if var < n {
+                        bits[var] = BitValue::from_bool(actual);
+                    }
                 }
                 let input_index = find_row(rows, &bits);
                 let value = input_index
                     .and_then(|index| rows[index].outputs.get(output).copied())
                     .unwrap_or(BitValue::DontCare);
                 row_cells.push(KarnaughCell {
-                    row: row_cells.len(),
+                    row: row_index,
                     col: col_index,
                     input_index,
                     value,
@@ -364,6 +626,18 @@ pub fn render_with_handlers_and_scroll(
     handlers: TruthTableHandlers,
     scroll: &TruthTableScroll,
 ) -> Div {
+    render_with_kmap(theme, props, handlers, scroll, &KarnaughProps::default())
+}
+
+/// Renders the truth table + Karnaugh map with callbacks, scroll handles and
+/// Karnaugh-map layout/cover options.
+pub fn render_with_kmap(
+    theme: &Theme,
+    props: &TruthTableProps,
+    handlers: TruthTableHandlers,
+    scroll: &TruthTableScroll,
+    kmap: &KarnaughProps,
+) -> Div {
     let tokens = &theme.tokens;
     let root = div()
         .flex()
@@ -378,7 +652,12 @@ pub fn render_with_handlers_and_scroll(
         ));
     }
     let grids = if props.show_karnaugh {
-        karnaugh_grids(&props.inputs, &props.rows, props.selected_output)
+        karnaugh_grids_with_layout(
+            &props.inputs,
+            &props.rows,
+            props.selected_output,
+            &kmap.layout,
+        )
     } else {
         Vec::new()
     };
@@ -392,7 +671,7 @@ pub fn render_with_handlers_and_scroll(
         .p(px(space::S3))
         .child(render_table(theme, props, &handlers, scroll));
     if !grids.is_empty() {
-        body = body.child(render_karnaugh(theme, props, &grids, &handlers));
+        body = body.child(render_karnaugh(theme, props, &grids, &handlers, kmap));
     }
     root.child(body)
 }
@@ -702,6 +981,7 @@ fn render_karnaugh(
     props: &TruthTableProps,
     grids: &[KarnaughGrid],
     handlers: &TruthTableHandlers,
+    kmap: &KarnaughProps,
 ) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
@@ -732,6 +1012,16 @@ fn render_karnaugh(
                 Some(output_name.as_str())
             },
         ));
+    if !labels.kmap_hint.is_empty() {
+        pane = pane.child(
+            div()
+                .px(px(space::S3))
+                .pt(px(space::S2))
+                .text_size(px(theme.sizes.xs))
+                .text_color(tokens.ink3)
+                .child(labels.kmap_hint.clone()),
+        );
+    }
     let mut grids_row = div()
         .flex()
         .flex_row()
@@ -739,8 +1029,8 @@ fn render_karnaugh(
         .items_start()
         .gap(px(space::S3))
         .p(px(space::S3));
-    for grid in grids {
-        grids_row = grids_row.child(render_grid(theme, props, grid, handlers));
+    for (grid_index, grid) in grids.iter().enumerate() {
+        grids_row = grids_row.child(render_grid(theme, props, grid, grid_index, handlers, kmap));
     }
     pane = pane.child(grids_row);
     pane
@@ -750,11 +1040,15 @@ fn render_grid(
     theme: &Theme,
     props: &TruthTableProps,
     grid: &KarnaughGrid,
+    grid_index: usize,
     handlers: &TruthTableHandlers,
-) -> Div {
+    kmap: &KarnaughProps,
+) -> impl IntoElement {
     let tokens = &theme.tokens;
     let labels = &props.labels;
     let cell = kmap_cell_size(theme);
+    let layout = kmap.layout.normalized(props.inputs.len());
+    let row_bits = grid.row_vars.len();
     let mut column = div().flex().flex_col().gap(px(space::S1));
     if !grid.fixed.is_empty() {
         let fixed_text = grid
@@ -775,6 +1069,34 @@ fn render_grid(
                 .text_color(tokens.ink2)
                 .child(format!("{prefix}{fixed_text}")),
         );
+    }
+    let mut top_chips = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S1))
+        .pl(px(cell));
+    for (col_pos, name) in grid.col_vars.iter().enumerate() {
+        let position = row_bits + col_pos;
+        let var = layout.var_at(position).unwrap_or(position);
+        let invert = layout.invert_at(position);
+        top_chips = top_chips.child(render_var_chip(
+            theme, props, kmap, handlers, grid_index, var, invert, position, name, cell,
+        ));
+    }
+    let mut row_chips = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(space::S1))
+        .pt(px(cell));
+    for (row_pos, name) in grid.row_vars.iter().enumerate() {
+        let position = row_pos;
+        let var = layout.var_at(position).unwrap_or(position);
+        let invert = layout.invert_at(position);
+        row_chips = row_chips.child(render_var_chip(
+            theme, props, kmap, handlers, grid_index, var, invert, position, name, cell,
+        ));
     }
     let row_header = grid.row_vars.join("");
     let col_header = grid.col_vars.join("");
@@ -813,7 +1135,7 @@ fn render_grid(
                 .child(gray_label(code, grid.col_vars.len())),
         );
     }
-    let mut table = div()
+    let mut table_inner = div()
         .flex()
         .flex_col()
         .border_1()
@@ -843,10 +1165,10 @@ fn render_grid(
                 && props.selected_cell
                     == Some((kcell.input_index.unwrap_or(0), props.selected_output));
             let mut cell_el = div()
-                .id(ElementId::named_usize(
-                    SharedString::from(format!("{}-kmap", props.id)),
-                    row_index * grid.col_codes.len().max(1) + col_index,
-                ))
+                .id(ElementId::Name(SharedString::from(format!(
+                    "{}-kmap-{}-{}-{}",
+                    props.id, grid_index, row_index, col_index
+                ))))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -872,27 +1194,272 @@ fn render_grid(
                 .text_color(kcell.value.color(tokens))
                 .hover(|style| style.bg(tokens.hover))
                 .child(kcell.value.label().to_owned());
-            if let (Some(input_index), Some(callback)) =
-                (kcell.input_index, handlers.on_cell.clone())
-            {
+            if let Some(input_index) = kcell.input_index {
                 let selected_output = props.selected_output;
-                cell_el = cell_el.cursor_pointer().on_click(move |_, window, cx| {
-                    callback(
-                        &CellClicked {
-                            row: input_index,
-                            output: selected_output,
-                        },
-                        window,
-                        cx,
-                    );
-                });
+                if let Some(callback) = handlers.on_kmap_cell.clone() {
+                    let cell_row = row_index;
+                    let cell_col = col_index;
+                    cell_el = cell_el.cursor_pointer().on_click(move |_, window, cx| {
+                        callback(
+                            &KmapCellClicked {
+                                row: input_index,
+                                output: selected_output,
+                                grid: grid_index,
+                                cell_row,
+                                cell_col,
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                } else if let Some(callback) = handlers.on_cell.clone() {
+                    cell_el = cell_el.cursor_pointer().on_click(move |_, window, cx| {
+                        callback(
+                            &CellClicked {
+                                row: input_index,
+                                output: selected_output,
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                }
             }
             row = row.child(cell_el);
         }
-        table = table.child(row);
+        table_inner = table_inner.child(row);
     }
-    column = column.child(table);
-    column
+    let covers = kmap
+        .covers
+        .get(grid_index)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut table = div().relative().child(table_inner);
+    if !covers.is_empty() {
+        table = table.child(render_cover_overlay(
+            theme,
+            covers,
+            grid.col_codes.len(),
+            grid.row_codes.len(),
+            cell,
+        ));
+    }
+    let mut body = div().flex().flex_row().items_start().gap(px(space::S1));
+    if !grid.row_vars.is_empty() {
+        body = body.child(row_chips);
+    }
+    body = body.child(table);
+    if !grid.col_vars.is_empty() {
+        column = column.child(top_chips);
+    }
+    column = column.child(body);
+    let mut container = div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "{}-kmap-grid-{}",
+            props.id, grid_index
+        ))))
+        .flex()
+        .flex_col()
+        .gap(px(space::S1));
+    if let Some(callback) = handlers.on_kmap_var_cancel.clone() {
+        container = container.on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            callback(&KmapVarDragCancel, window, cx);
+        });
+    }
+    container.child(column)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_var_chip(
+    theme: &Theme,
+    props: &TruthTableProps,
+    kmap: &KarnaughProps,
+    handlers: &TruthTableHandlers,
+    grid_index: usize,
+    var: usize,
+    invert: bool,
+    position: usize,
+    name: &str,
+    cell: f32,
+) -> impl IntoElement {
+    let tokens = &theme.tokens;
+    let selected = kmap.selected_var == Some(var);
+    let dragging = kmap.drag_var.map(|(v, _)| v) == Some(var);
+    let chip_h = (theme.layout.control - space::S1).max(space::S3);
+    let label = if invert {
+        format!("!{name}")
+    } else {
+        name.to_string()
+    };
+    let mut chip = div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "{}-kmap-var-{}-{}",
+            props.id, grid_index, var
+        ))))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .w(px(cell))
+        .h(px(chip_h))
+        .flex_shrink_0()
+        .rounded(px(theme.radii.xs))
+        .border_1()
+        .border_color(if selected {
+            tokens.accent
+        } else if dragging {
+            tokens.focus
+        } else {
+            tokens.line
+        })
+        .bg(if selected {
+            tokens.accent_soft
+        } else if dragging {
+            tokens.active
+        } else {
+            tokens.raised
+        })
+        .font_family(theme.fonts.mono.clone())
+        .text_size(px(theme.sizes.xs))
+        .font_weight(if selected || dragging {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(if selected { tokens.accent } else { tokens.ink })
+        .cursor_pointer()
+        .hover(|style| style.bg(tokens.hover))
+        .child(label);
+    if let Some(callback) = handlers.on_kmap_var_drag_start.clone() {
+        chip = chip.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            callback(
+                &KmapVarDragStart {
+                    var,
+                    invert,
+                    position,
+                },
+                window,
+                cx,
+            );
+        });
+    }
+    if let Some(callback) = handlers.on_kmap_var_swap.clone() {
+        let drag_var = kmap.drag_var;
+        chip = chip.on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            if let Some((from_var, from_invert)) = drag_var
+                && from_var != var
+            {
+                callback(
+                    &KmapVarSwap {
+                        from_var,
+                        from_invert,
+                        to_var: var,
+                        to_invert: invert,
+                    },
+                    window,
+                    cx,
+                );
+            }
+        });
+    }
+    if let Some(callback) = handlers.on_kmap_var_click.clone() {
+        chip = chip.on_click(move |event: &ClickEvent, window, cx| {
+            callback(
+                &KmapVarClicked {
+                    var,
+                    invert,
+                    position,
+                    double: event.click_count() >= 2,
+                },
+                window,
+                cx,
+            );
+        });
+    }
+    chip
+}
+
+fn render_cover_overlay(
+    theme: &Theme,
+    covers: &[KarnaughCover],
+    cols: usize,
+    rows: usize,
+    cell: f32,
+) -> Div {
+    let tokens = &theme.tokens;
+    let colors: Vec<Rgba> = (0..KMAP_COVER_COLOR_COUNT)
+        .map(|index| kmap_cover_color(tokens, index))
+        .collect();
+    let covers = covers.to_vec();
+    let stroke = widgets::ACCENT_STROKE;
+    let prepaint = move |_bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {};
+    let paint = move |_bounds: Bounds<Pixels>, _data: (), window: &mut Window, _cx: &mut App| {
+        for cover in &covers {
+            if cover.cells.is_empty() {
+                continue;
+            }
+            let color = colors[cover.color_index % colors.len()];
+            let frame = (cover.inset + 1) as f32 * stroke;
+            let (row, col, width, height) = cover.pos;
+            let frame_total = frame * KMAP_COVER_FRAME_SIDES;
+            let radius = (cell - frame_total).max(0.0);
+            let mut draw = |x: f32, y: f32, w: f32, h: f32| {
+                if w <= 0.0 || h <= 0.0 {
+                    return;
+                }
+                let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+                let r = radius
+                    .min(w * KMAP_COVER_RADIUS_RATIO)
+                    .min(h * KMAP_COVER_RADIUS_RATIO);
+                paint::rect(window, bounds, None, Some((stroke, color)), r);
+            };
+            if cover.disconnected {
+                if cover.only_edges {
+                    let x0 = frame - cell;
+                    let y0 = frame - cell;
+                    let x1 = KMAP_COVER_SPLIT_OFFSET_CELLS * cell + frame;
+                    let y1 = KMAP_COVER_SPLIT_OFFSET_CELLS * cell + frame;
+                    let w = KMAP_COVER_EDGE_SIZE_CELLS * cell - frame_total;
+                    draw(x0, y0, w, w);
+                    draw(x1, y0, w, w);
+                    draw(x0, y1, w, w);
+                    draw(x1, y1, w, w);
+                } else {
+                    let (xofs, yofs) = if cover.vertical_divided {
+                        (KMAP_COVER_SPLIT_OFFSET_CELLS * cell, 0.0)
+                    } else {
+                        (0.0, KMAP_COVER_SPLIT_OFFSET_CELLS * cell)
+                    };
+                    let base_x = col as f32 * cell + frame;
+                    let base_y = row as f32 * cell + frame;
+                    let w = width as f32 * cell - frame_total;
+                    let h = height as f32 * cell - frame_total;
+                    draw(base_x + xofs, base_y + yofs, w, h);
+                    draw(base_x - xofs, base_y - yofs, w, h);
+                }
+            } else {
+                let x = col as f32 * cell + frame;
+                let y = row as f32 * cell + frame;
+                let w = width as f32 * cell - frame_total;
+                let h = height as f32 * cell - frame_total;
+                draw(x, y, w, h);
+            }
+        }
+    };
+    div()
+        .absolute()
+        .left(px(cell + widgets::HAIRLINE))
+        .top(px(cell + widgets::HAIRLINE))
+        .w(px(cols as f32 * cell))
+        .h(px(rows as f32 * cell))
+        .overflow_hidden()
+        .child(
+            canvas(prepaint, paint)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        )
 }
 
 #[cfg(test)]
@@ -1112,5 +1679,159 @@ mod tests {
         assert_eq!(zh.empty, t(Language::Zh, "palette.empty"));
         let en = TruthTableLabels::from_lang(Language::En);
         assert_eq!(en.empty, t(Language::En, "palette.empty"));
+    }
+
+    #[test]
+    fn karnaugh_layout_normalization_and_swaps() {
+        let layout = KarnaughLayout::identity(3);
+        assert_eq!(layout.order, vec![0, 1, 2]);
+        assert_eq!(layout.invert, vec![false, false, false]);
+        assert_eq!(layout.position_of(2), Some(2));
+        assert_eq!(layout.var_at(1), Some(1));
+        assert!(!layout.invert_at(1));
+
+        // Invalid orders fall back to the identity layout.
+        let bad = KarnaughLayout::new(vec![0, 0, 2], vec![true, false, true]);
+        assert_eq!(bad.normalized(3), KarnaughLayout::identity(3));
+        let short = KarnaughLayout::new(vec![0, 1], vec![true, true]);
+        assert_eq!(short.normalized(3), KarnaughLayout::identity(3));
+        // Valid order with missing invert flags keeps the order, clears invert.
+        let partial = KarnaughLayout::new(vec![2, 0, 1], vec![true]);
+        let normalized = partial.normalized(3);
+        assert_eq!(normalized.order, vec![2, 0, 1]);
+        assert_eq!(normalized.invert, vec![false, false, false]);
+
+        let mut layout = KarnaughLayout::identity(3);
+        assert!(layout.swap_positions(0, 2));
+        assert_eq!(layout.order, vec![2, 1, 0]);
+        assert!(!layout.swap_positions(0, 0));
+        assert!(!layout.swap_positions(0, 9));
+        assert!(layout.toggle_invert(1));
+        assert!(layout.invert_at(1));
+        assert!(!layout.toggle_invert(9));
+
+        // Java MapLayout.swapByDragAndDrop semantics.
+        let mut layout = KarnaughLayout::identity(2);
+        assert!(!layout.swap_by_drag(0, false, 0, false));
+        assert!(layout.swap_by_drag(0, false, 1, false));
+        assert_eq!(layout.order, vec![1, 0]);
+        assert_eq!(layout.invert, vec![false, false]);
+        assert!(layout.swap_by_drag(1, false, 1, true));
+        assert_eq!(layout.order, vec![1, 0]);
+        assert_eq!(layout.invert, vec![true, false]);
+
+        let mut layout = KarnaughLayout::identity(2);
+        layout.invert[1] = true;
+        assert!(layout.swap_by_drag(0, false, 1, true));
+        assert_eq!(layout.order, vec![1, 0]);
+        assert_eq!(layout.invert, vec![false, false]);
+        assert!(!layout.swap_by_drag(0, false, 9, false));
+    }
+
+    #[test]
+    fn karnaugh_grids_with_layout_reorders_and_inverts() {
+        let inputs = vec!["A".to_owned(), "B".to_owned()];
+        let rows = and_rows();
+        // Order [B, A]: B is the row variable, A is the column variable.
+        let layout = KarnaughLayout::new(vec![1, 0], vec![false, false]);
+        let grids = karnaugh_grids_with_layout(&inputs, &rows, 0, &layout);
+        assert_eq!(grids.len(), 1);
+        let grid = &grids[0];
+        assert_eq!(grid.row_vars, vec!["B".to_owned()]);
+        assert_eq!(grid.col_vars, vec!["A".to_owned()]);
+        // cell(0,0): B=0,A=0 -> row 0; cell(0,1): B=0,A=1 -> row 2;
+        // cell(1,0): B=1,A=0 -> row 1; cell(1,1): B=1,A=1 -> row 3.
+        assert_eq!(grid.cells[0][0].input_index, Some(0));
+        assert_eq!(grid.cells[0][1].input_index, Some(2));
+        assert_eq!(grid.cells[1][0].input_index, Some(1));
+        assert_eq!(grid.cells[1][1].input_index, Some(3));
+        assert_eq!(grid.cells[1][1].value, BitValue::One);
+
+        // Invert the row position (B): row 0 is B=1, row 1 is B=0.
+        let layout = KarnaughLayout::new(vec![1, 0], vec![true, false]);
+        let grids = karnaugh_grids_with_layout(&inputs, &rows, 0, &layout);
+        let grid = &grids[0];
+        assert_eq!(grid.cells[0][0].input_index, Some(1));
+        assert_eq!(grid.cells[1][0].input_index, Some(0));
+        assert_eq!(grid.cells[0][1].input_index, Some(3));
+        assert_eq!(grid.cells[1][1].input_index, Some(2));
+    }
+
+    #[test]
+    fn karnaugh_grids_with_layout_five_variables_fixed_invert() {
+        let inputs: Vec<String> = ["A", "B", "C", "D", "E"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let rows: Vec<TruthRow> = (0..32)
+            .map(|index| {
+                let bits: Vec<BitValue> = (0..5)
+                    .rev()
+                    .map(|shift| BitValue::from_bool((index >> shift) & 1 == 1))
+                    .collect();
+                let out = if index == 31 {
+                    BitValue::One
+                } else {
+                    BitValue::Zero
+                };
+                TruthRow::new(bits, vec![out])
+            })
+            .collect();
+        let mut layout = KarnaughLayout::identity(5);
+        layout.invert[4] = true;
+        let grids = karnaugh_grids_with_layout(&inputs, &rows, 0, &layout);
+        assert_eq!(grids.len(), 2);
+        assert_eq!(grids[0].fixed, vec![("E".to_owned(), true)]);
+        assert_eq!(grids[1].fixed, vec![("E".to_owned(), false)]);
+        // E=1 grid: A=B=C=D=1 is at row 2, col 2 -> truth table row 31.
+        assert_eq!(grids[0].cells[2][2].input_index, Some(31));
+        assert_eq!(grids[0].cells[2][2].value, BitValue::One);
+        // E=0 grid: A=B=C=D=1 -> truth table row 30.
+        assert_eq!(grids[1].cells[2][2].input_index, Some(30));
+        assert_eq!(grids[1].cells[2][2].value, BitValue::Zero);
+    }
+
+    #[test]
+    fn kmap_cover_colors_use_theme_tokens() {
+        let t = theme();
+        let tokens = &t.tokens;
+        assert_eq!(kmap_cover_color(tokens, 0), tokens.accent);
+        assert_eq!(kmap_cover_color(tokens, 1), tokens.ok);
+        assert_eq!(kmap_cover_color(tokens, 2), tokens.warn);
+        assert_eq!(kmap_cover_color(tokens, 3), tokens.info);
+        assert_eq!(kmap_cover_color(tokens, 4), tokens.err);
+        assert_eq!(kmap_cover_color(tokens, 5), tokens.bus);
+        assert_eq!(kmap_cover_color(tokens, 6), tokens.wire_hi);
+        assert_eq!(kmap_cover_color(tokens, 7), tokens.wire_lo);
+        // Colors cycle every KMAP_COVER_COLOR_COUNT covers.
+        assert_eq!(
+            kmap_cover_color(tokens, KMAP_COVER_COLOR_COUNT),
+            tokens.accent
+        );
+        assert_eq!(
+            kmap_cover_color(tokens, KMAP_COVER_COLOR_COUNT + 3),
+            tokens.info
+        );
+    }
+
+    #[test]
+    fn kmap_props_default_and_cover_helpers() {
+        let props = KarnaughProps::default();
+        assert!(props.covers.is_empty());
+        assert_eq!(props.selected_var, None);
+        assert_eq!(props.drag_var, None);
+        let cover = KarnaughCover {
+            cells: vec![(0, 0), (0, 3), (3, 0), (3, 3)],
+            pos: (0, 0, 4, 4),
+            inset: 1,
+            color_index: 2,
+            disconnected: true,
+            only_edges: true,
+            vertical_divided: false,
+        };
+        assert_eq!(cover.row(), 0);
+        assert_eq!(cover.col(), 0);
+        assert_eq!(cover.width(), 4);
+        assert_eq!(cover.height(), 4);
     }
 }

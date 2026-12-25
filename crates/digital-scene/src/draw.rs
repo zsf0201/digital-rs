@@ -7,7 +7,7 @@ use crate::palette::Palette;
 use crate::schematic::{ElementShape, Schematic, SchematicElement};
 use crate::shapes::{
     const_value_text, display_type_label, gate_back_anchor_x, gate_has_inverted_output, gate_mid_y,
-    gate_outline_local, is_gate, tunnel_display_label,
+    gate_outline_local, is_gate, rounded_rect_points, tunnel_display_label,
 };
 use crate::text::{eval_multilingual, truncate_to_width};
 use crate::{GRID, hit_test::Hit};
@@ -186,7 +186,7 @@ pub fn build_draw_list(
             from: camera.world_to_screen(a),
             to: camera.world_to_screen(b),
             color,
-            width: if selected { 3.0 } else { 2.0 },
+            width: if selected { 2.4 } else { 1.8 },
         });
     }
 
@@ -351,7 +351,7 @@ fn draw_element(
     } else {
         palette.body_stroke
     };
-    let stroke_width = if selected || hovered { 2.0 } else { 1.4 };
+    let stroke_width = if selected || hovered { 2.0 } else { 1.6 };
     let label = el.label();
 
     if zoom < 0.4 {
@@ -390,7 +390,7 @@ fn draw_element(
             out.push(DrawCommand::Text {
                 text,
                 position: Vec2::new(body_screen.center().x, body_screen.center().y + 4.0),
-                size: 11.0,
+                size: 13.0,
                 color: palette.label,
                 align: TextAlign::Center,
             });
@@ -419,8 +419,13 @@ fn draw_element(
             });
         }
     } else {
-        out.push(DrawCommand::Rect {
-            rect: body_screen,
+        let body_radius = match el.shape {
+            ElementShape::Tunnel => (el.local_body.h * 0.5 * zoom).clamp(2.0, 9.0),
+            _ => (5.0 * zoom).clamp(2.0, 12.0),
+        };
+        out.push(DrawCommand::Path {
+            points: rounded_rect_points(body_screen, body_radius),
+            closed: true,
             fill: Some(palette.body_fill),
             stroke: Some(stroke),
             width: stroke_width,
@@ -448,11 +453,12 @@ fn draw_element(
                 }
             }
             ElementShape::Led => {
+                draw_led_glyph(out, body_screen, stroke, zoom);
                 if !label.is_empty() {
                     out.push(DrawCommand::Text {
                         text: label.clone(),
                         position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
-                        size: 11.0,
+                        size: 12.0,
                         color: palette.label_muted,
                         align: TextAlign::Center,
                     });
@@ -487,7 +493,7 @@ fn draw_element(
                     out.push(DrawCommand::Text {
                         text: label.clone(),
                         position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
-                        size: 11.0,
+                        size: 12.0,
                         color: palette.label_muted,
                         align: TextAlign::Center,
                     });
@@ -500,7 +506,7 @@ fn draw_element(
         out.push(DrawCommand::Text {
             text: label,
             position: Vec2::new(body_screen.center().x, body_screen.y - 5.0),
-            size: 11.0,
+            size: 12.0,
             color: palette.label_muted,
             align: TextAlign::Center,
         });
@@ -512,13 +518,46 @@ fn draw_element(
 
     if selected {
         for corner in body_screen.corners() {
-            out.push(DrawCommand::Rect {
-                rect: Rect::from_center(corner, 6.0, 6.0),
+            out.push(DrawCommand::Path {
+                points: rounded_rect_points(Rect::from_center(corner, 7.0, 7.0), 2.0),
+                closed: true,
                 fill: Some(palette.handle_fill),
                 stroke: Some(palette.body_stroke_selected),
-                width: 1.0,
+                width: 1.5,
             });
         }
+    }
+}
+
+/// Diode glyph inside an LED body: triangle, cathode bar and two light rays.
+fn draw_led_glyph(out: &mut DrawList, body: Rect, color: u32, zoom: f32) {
+    let c = body.center();
+    let s = (body.w.min(body.h) * 0.5).clamp(4.0, 40.0);
+    let w = (1.3 * zoom).clamp(1.0, 2.0);
+    out.push(DrawCommand::Path {
+        points: vec![
+            Vec2::new(c.x - s * 0.42, c.y - s * 0.42),
+            Vec2::new(c.x - s * 0.42, c.y + s * 0.42),
+            Vec2::new(c.x + s * 0.26, c.y),
+        ],
+        closed: true,
+        fill: None,
+        stroke: Some(color),
+        width: w,
+    });
+    out.push(DrawCommand::Line {
+        from: Vec2::new(c.x + s * 0.30, c.y - s * 0.42),
+        to: Vec2::new(c.x + s * 0.30, c.y + s * 0.42),
+        color,
+        width: w,
+    });
+    for (dx, dy) in [(0.44, -0.58), (0.70, -0.32)] {
+        out.push(DrawCommand::Line {
+            from: Vec2::new(c.x + s * dx, c.y + s * dy),
+            to: Vec2::new(c.x + s * (dx + 0.24), c.y + s * (dy - 0.24)),
+            color,
+            width: w,
+        });
     }
 }
 
@@ -586,7 +625,7 @@ fn draw_gate(
                 from: ps,
                 to: anchor,
                 color: pin_color,
-                width: 1.4,
+                width: 1.5,
             });
             if inverted_inputs.iter().any(|n| n == &pin.name) {
                 let bc_local = Vec2::new((p_local.x + ax) * 0.5, p_local.y);
@@ -611,7 +650,7 @@ fn draw_gate(
                 from: anchor,
                 to: ps,
                 color: pin_color,
-                width: 1.4,
+                width: 1.5,
             });
             if gate_has_inverted_output(el.shape) {
                 let bc_local = Vec2::new(el.local_body.right() + 5.0, p_local.y);
@@ -626,7 +665,7 @@ fn draw_gate(
         }
         out.push(DrawCommand::Circle {
             center: ps,
-            radius: 2.4,
+            radius: 2.2,
             fill: Some(pin_color),
             stroke: None,
             width: 0.0,
@@ -658,11 +697,11 @@ fn draw_generic_pins(
             from: camera.world_to_screen(el.local_to_world(on_edge)),
             to: camera.world_to_screen(p_world),
             color: pin_color,
-            width: 1.2,
+            width: 1.4,
         });
         out.push(DrawCommand::Circle {
             center: camera.world_to_screen(p_world),
-            radius: 2.4,
+            radius: 2.2,
             fill: Some(pin_color),
             stroke: None,
             width: 0.0,
@@ -712,7 +751,7 @@ fn draw_pin_names(
         out.push(DrawCommand::Text {
             text: pin.name.clone(),
             position,
-            size: 10.0,
+            size: 12.0,
             color: if hovered_pin == Some(pin_index) {
                 palette.pin_selected
             } else {

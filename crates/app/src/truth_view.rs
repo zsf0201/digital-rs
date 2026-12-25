@@ -12,11 +12,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use digital_analysis::expression::format::FormatToExpression;
+use digital_analysis::karnaugh::{KarnaughMap, MapLayout, VarState};
 use digital_analysis::{BoolTable, Expression, QuineMcCluskey, TruthTable};
 use digital_ui::views::truth_table::{
-    BitValue, CellClicked, InputClicked, OutputSelected, RowClicked, TruthRow, TruthTableHandlers,
-    TruthTableLabels, TruthTableProps, TruthTableScroll, column_width,
-    render_with_handlers_and_scroll, row_height,
+    BitValue, CellClicked, InputClicked, KarnaughCover, KarnaughLayout, KarnaughProps,
+    KmapCellClicked, KmapVarClicked, KmapVarDragCancel, KmapVarDragStart, KmapVarSwap,
+    OutputSelected, RowClicked, TruthRow, TruthTableHandlers, TruthTableLabels, TruthTableProps,
+    TruthTableScroll, column_width, render_with_kmap, row_height,
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, space};
 use digital_ui::{Language, Theme, t};
@@ -136,6 +138,10 @@ pub struct TruthView {
     selected_cell: Option<(usize, usize)>,
     selected_output: usize,
     show_karnaugh: bool,
+    kmap_layout: MapLayout,
+    selected_kmap_var: Option<usize>,
+    drag_kmap_var: Option<(usize, bool)>,
+    suppress_kmap_click: bool,
     lang: Language,
     expression: String,
     path: Option<PathBuf>,
@@ -222,6 +228,100 @@ impl TruthView {
     pub fn set_expression_result(&mut self, text: String, cx: &mut Context<Self>) {
         self.expression = text;
         cx.notify();
+    }
+
+    /// True while the Karnaugh map is shown next to the truth table.
+    pub fn show_karnaugh(&self) -> bool {
+        self.show_karnaugh
+    }
+
+    /// Shows or hides the Karnaugh map (F1 toggles it).
+    pub fn set_show_karnaugh(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_karnaugh != show {
+            self.show_karnaugh = show;
+            cx.notify();
+        }
+    }
+
+    /// Toggles the Karnaugh map visibility (F1).
+    pub fn toggle_karnaugh(&mut self, cx: &mut Context<Self>) {
+        self.toggle_karnaugh_inner();
+        cx.notify();
+    }
+
+    /// Current Karnaugh-map layout (variable order and inversions).
+    pub fn kmap_layout(&self) -> &MapLayout {
+        &self.kmap_layout
+    }
+
+    /// Replaces the Karnaugh-map layout.
+    pub fn set_kmap_layout(&mut self, layout: MapLayout, cx: &mut Context<Self>) {
+        self.kmap_layout = layout;
+        self.kmap_layout.check_size(self.inputs.len());
+        self.selected_kmap_var = None;
+        self.drag_kmap_var = None;
+        self.suppress_kmap_click = false;
+        cx.notify();
+    }
+
+    /// Variable selected for click-to-swap in the Karnaugh map.
+    pub fn selected_kmap_var(&self) -> Option<usize> {
+        self.selected_kmap_var
+    }
+
+    /// Covers for the current output, grouped per Karnaugh-map grid.
+    pub fn kmap_covers(&self) -> Vec<Vec<KarnaughCover>> {
+        self.kmap_covers_for()
+    }
+
+    /// Handles a click on a Karnaugh-map cell: cycles the corresponding truth
+    /// table output bit `0 → 1 → X → 0` (Java `TruthTableTableModel.incValue`)
+    /// and records an undo snapshot.
+    pub fn on_kmap_cell_click(&mut self, row: usize, output: usize, cx: &mut Context<Self>) {
+        if self.kmap_cell_click_inner(row, output) {
+            cx.notify();
+        }
+    }
+
+    /// Handles a click on a Karnaugh-map variable header.
+    pub fn on_kmap_var_click(
+        &mut self,
+        var: usize,
+        invert: bool,
+        double: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kmap_var_click_inner(var, invert, double) {
+            cx.notify();
+        }
+    }
+
+    /// Handles the start of a Karnaugh-map variable drag.
+    pub fn on_kmap_var_drag_start(&mut self, var: usize, invert: bool, cx: &mut Context<Self>) {
+        if self.kmap_var_drag_start_inner(var, invert) {
+            cx.notify();
+        }
+    }
+
+    /// Handles a Karnaugh-map variable drag-and-drop swap.
+    pub fn on_kmap_var_swap(
+        &mut self,
+        from_var: usize,
+        from_invert: bool,
+        to_var: usize,
+        to_invert: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kmap_var_swap_inner(from_var, from_invert, to_var, to_invert) {
+            cx.notify();
+        }
+    }
+
+    /// Cancels an in-progress Karnaugh-map variable drag.
+    pub fn on_kmap_var_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.kmap_var_cancel_inner() {
+            cx.notify();
+        }
     }
 
     /// Loads a `.tru` (or `.csv`) truth table from disk.
@@ -447,12 +547,17 @@ impl TruthView {
         };
         self.solutions.clear();
         self.show_solutions = false;
+        self.kmap_layout.check_size(self.inputs.len());
+        self.selected_kmap_var = None;
+        self.drag_kmap_var = None;
+        self.suppress_kmap_click = false;
     }
 
     fn new_inner(lang: Language) -> Self {
         let inputs: Vec<String> = DEFAULT_INPUTS.iter().map(|s| (*s).to_string()).collect();
         let outputs = vec![DEFAULT_OUTPUT.to_string()];
         let rows = default_rows(inputs.len(), outputs.len());
+        let kmap_layout = MapLayout::new(inputs.len());
         let saved = TruthSnapshot {
             inputs: inputs.clone(),
             outputs: outputs.clone(),
@@ -468,6 +573,10 @@ impl TruthView {
             selected_cell: None,
             selected_output: 0,
             show_karnaugh: true,
+            kmap_layout,
+            selected_kmap_var: None,
+            drag_kmap_var: None,
+            suppress_kmap_click: false,
             lang,
             expression: String::new(),
             path: None,
@@ -498,6 +607,7 @@ impl TruthView {
                 .collect();
             rows.push(TruthRow::new(input_bits, output_bits));
         }
+        let kmap_layout = MapLayout::new(inputs.len());
         let saved = TruthSnapshot {
             inputs: inputs.clone(),
             outputs: outputs.clone(),
@@ -513,6 +623,10 @@ impl TruthView {
             selected_cell: None,
             selected_output: 0,
             show_karnaugh: true,
+            kmap_layout,
+            selected_kmap_var: None,
+            drag_kmap_var: None,
+            suppress_kmap_click: false,
             lang,
             expression: String::new(),
             path: None,
@@ -611,6 +725,10 @@ impl TruthView {
         self.selected_row = None;
         self.selected_input = Some(self.inputs.len() - 1);
         self.selected_cell = None;
+        self.kmap_layout.check_size(self.inputs.len());
+        self.selected_kmap_var = None;
+        self.drag_kmap_var = None;
+        self.suppress_kmap_click = false;
         self.record_before(before);
         Ok(())
     }
@@ -654,6 +772,10 @@ impl TruthView {
         } else {
             self.selected_output.min(self.outputs.len() - 1)
         };
+        self.kmap_layout.check_size(self.inputs.len());
+        self.selected_kmap_var = None;
+        self.drag_kmap_var = None;
+        self.suppress_kmap_click = false;
         self.record_before(before);
         Ok(())
     }
@@ -955,6 +1077,17 @@ impl TruthView {
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
         let modifiers = ks.modifiers;
+        if key == "f1"
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+            && !modifiers.shift
+        {
+            self.toggle_karnaugh_inner();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let ctrl = modifiers.control || modifiers.platform;
         if ctrl {
             match key {
@@ -1231,9 +1364,167 @@ impl TruthView {
         self.invert_outputs(cx);
     }
 
-    fn toggle_karnaugh_action(&mut self, cx: &mut Context<Self>) {
+    fn toggle_karnaugh_inner(&mut self) -> bool {
         self.show_karnaugh = !self.show_karnaugh;
+        self.show_karnaugh
+    }
+
+    fn toggle_karnaugh_action(&mut self, cx: &mut Context<Self>) {
+        self.toggle_karnaugh_inner();
         cx.notify();
+    }
+
+    fn kmap_layout_ui(&self) -> KarnaughLayout {
+        let mut layout = self.kmap_layout.clone();
+        layout.check_size(self.inputs.len());
+        KarnaughLayout::new(layout.order().to_vec(), layout.invert_flags())
+    }
+
+    fn kmap_invert_of(&self, var: usize) -> bool {
+        let mut layout = self.kmap_layout.clone();
+        layout.check_size(self.inputs.len());
+        layout
+            .index_of(var)
+            .map(|pos| layout.get_invert(pos))
+            .unwrap_or(false)
+    }
+
+    fn toggle_kmap_invert_inner(&mut self, var: usize) -> bool {
+        let mut layout = self.kmap_layout.clone();
+        layout.check_size(self.inputs.len());
+        let Some(pos) = layout.index_of(var) else {
+            return false;
+        };
+        layout.toggle_invert(pos);
+        self.kmap_layout = layout;
+        true
+    }
+
+    fn kmap_cell_click_inner(&mut self, row: usize, output: usize) -> bool {
+        if row >= self.rows.len() || output >= self.outputs.len() {
+            return false;
+        }
+        let before = self.snapshot();
+        self.rows[row].outputs[output] = self.rows[row].outputs[output].next();
+        self.selected_row = Some(row);
+        self.selected_cell = Some((row, output));
+        self.selected_output = output;
+        self.record_before(before);
+        true
+    }
+
+    fn kmap_var_click_inner(&mut self, var: usize, invert: bool, double: bool) -> bool {
+        if var >= self.inputs.len() {
+            return false;
+        }
+        if self.suppress_kmap_click {
+            self.suppress_kmap_click = false;
+            self.drag_kmap_var = None;
+            return true;
+        }
+        self.drag_kmap_var = None;
+        if double {
+            return self.toggle_kmap_invert_inner(var);
+        }
+        match self.selected_kmap_var {
+            Some(prev) if prev == var => self.toggle_kmap_invert_inner(var),
+            Some(prev) => {
+                let prev_invert = self.kmap_invert_of(prev);
+                let mut layout = self.kmap_layout.clone();
+                layout.check_size(self.inputs.len());
+                let changed = layout.swap_by_drag_and_drop(
+                    VarState::new(prev, prev_invert),
+                    VarState::new(var, invert),
+                );
+                if changed {
+                    self.kmap_layout = layout;
+                }
+                self.selected_kmap_var = None;
+                changed
+            }
+            None => {
+                self.selected_kmap_var = Some(var);
+                true
+            }
+        }
+    }
+
+    fn kmap_var_drag_start_inner(&mut self, var: usize, invert: bool) -> bool {
+        if var >= self.inputs.len() {
+            return false;
+        }
+        self.drag_kmap_var = Some((var, invert));
+        self.suppress_kmap_click = false;
+        true
+    }
+
+    fn kmap_var_swap_inner(
+        &mut self,
+        from_var: usize,
+        from_invert: bool,
+        to_var: usize,
+        to_invert: bool,
+    ) -> bool {
+        if from_var >= self.inputs.len() || to_var >= self.inputs.len() {
+            return false;
+        }
+        let mut layout = self.kmap_layout.clone();
+        layout.check_size(self.inputs.len());
+        let changed = layout.swap_by_drag_and_drop(
+            VarState::new(from_var, from_invert),
+            VarState::new(to_var, to_invert),
+        );
+        if changed {
+            self.kmap_layout = layout;
+        }
+        self.drag_kmap_var = None;
+        self.selected_kmap_var = None;
+        self.suppress_kmap_click = true;
+        changed
+    }
+
+    fn kmap_var_cancel_inner(&mut self) -> bool {
+        self.drag_kmap_var.take().is_some()
+    }
+
+    fn kmap_covers_for(&self) -> Vec<Vec<KarnaughCover>> {
+        if !self.show_karnaugh
+            || self.inputs.len() < 2
+            || self.inputs.len() > 6
+            || self.outputs.is_empty()
+        {
+            return Vec::new();
+        }
+        let output = self.selected_output.min(self.outputs.len() - 1);
+        let table = self.to_truth_table();
+        let Ok(expr) = table.minimize_result(output) else {
+            return Vec::new();
+        };
+        let mut layout = self.kmap_layout.clone();
+        layout.check_size(self.inputs.len());
+        let Ok(maps) = KarnaughMap::new_multi(&self.inputs, &expr, &layout) else {
+            return Vec::new();
+        };
+        maps.iter()
+            .map(|map| {
+                map.covers()
+                    .iter()
+                    .filter(|cover| cover.cell_count() > 0)
+                    .map(|cover| {
+                        let pos = cover.pos();
+                        KarnaughCover {
+                            cells: cover.cells().to_vec(),
+                            pos: (pos.row, pos.col, pos.width, pos.height),
+                            inset: cover.inset(),
+                            color_index: cover.color_index(),
+                            disconnected: cover.is_disconnected(),
+                            only_edges: cover.only_edges(),
+                            vertical_divided: cover.is_vertical_divided(),
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     fn cycle_selected_cell_action(&mut self, cx: &mut Context<Self>) {
@@ -1669,6 +1960,8 @@ impl Render for TruthView {
         labels.inputs = t(lang, "truth.inputs").to_owned();
         labels.outputs = t(lang, "truth.outputs").to_owned();
         labels.output = t(lang, "truth.outputs").to_owned();
+        labels.fixed = t(lang, "kmap.fixed").to_owned();
+        labels.kmap_hint = t(lang, "kmap.hint").to_owned();
         let props = TruthTableProps {
             id: "truth-view".to_owned(),
             inputs: self.inputs.clone(),
@@ -1681,10 +1974,21 @@ impl Render for TruthView {
             show_karnaugh: self.show_karnaugh,
             labels,
         };
+        let kmap = KarnaughProps {
+            layout: self.kmap_layout_ui(),
+            covers: self.kmap_covers_for(),
+            selected_var: self.selected_kmap_var,
+            drag_var: self.drag_kmap_var,
+        };
         let this_input = cx.entity();
         let this_row = cx.entity();
         let this_cell = cx.entity();
         let this_output = cx.entity();
+        let this_kmap_cell = cx.entity();
+        let this_kmap_var_click = cx.entity();
+        let this_kmap_var_drag = cx.entity();
+        let this_kmap_var_swap = cx.entity();
+        let this_kmap_var_cancel = cx.entity();
         let handlers = TruthTableHandlers {
             on_input: Some(Rc::new(move |event: &InputClicked, _window, cx| {
                 let index = event.index;
@@ -1702,6 +2006,38 @@ impl Render for TruthView {
             on_output: Some(Rc::new(move |event: &OutputSelected, _window, cx| {
                 let index = event.index;
                 this_output.update(cx, |view, cx| view.on_output_selected(index, cx));
+            })),
+            on_kmap_cell: Some(Rc::new(move |event: &KmapCellClicked, _window, cx| {
+                let row = event.row;
+                let output = event.output;
+                this_kmap_cell.update(cx, |view, cx| view.on_kmap_cell_click(row, output, cx));
+            })),
+            on_kmap_var_click: Some(Rc::new(move |event: &KmapVarClicked, _window, cx| {
+                let var = event.var;
+                let invert = event.invert;
+                let double = event.double;
+                this_kmap_var_click.update(cx, |view, cx| {
+                    view.on_kmap_var_click(var, invert, double, cx);
+                });
+            })),
+            on_kmap_var_drag_start: Some(Rc::new(move |event: &KmapVarDragStart, _window, cx| {
+                let var = event.var;
+                let invert = event.invert;
+                this_kmap_var_drag.update(cx, |view, cx| {
+                    view.on_kmap_var_drag_start(var, invert, cx);
+                });
+            })),
+            on_kmap_var_swap: Some(Rc::new(move |event: &KmapVarSwap, _window, cx| {
+                let from_var = event.from_var;
+                let from_invert = event.from_invert;
+                let to_var = event.to_var;
+                let to_invert = event.to_invert;
+                this_kmap_var_swap.update(cx, |view, cx| {
+                    view.on_kmap_var_swap(from_var, from_invert, to_var, to_invert, cx);
+                });
+            })),
+            on_kmap_var_cancel: Some(Rc::new(move |_event: &KmapVarDragCancel, _window, cx| {
+                this_kmap_var_cancel.update(cx, |view, cx| view.on_kmap_var_cancel(cx));
             })),
         };
 
@@ -1729,9 +2065,20 @@ impl Render for TruthView {
             .flex_1()
             .min_h(px(0.))
             .child(probe)
-            .child(div().absolute().top_0().left_0().size_full().child(
-                render_with_handlers_and_scroll(&theme, &props, handlers, &self.scroll),
-            ))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(render_with_kmap(
+                        &theme,
+                        &props,
+                        handlers,
+                        &self.scroll,
+                        &kmap,
+                    )),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
@@ -2381,5 +2728,146 @@ mod tests {
             view.cell_at_scrolled(pos, bounds, metrics, 0.0, -metrics.col_w),
             Some((1, 1))
         );
+    }
+
+    #[test]
+    fn kmap_cell_click_cycles_and_undo() {
+        let mut view = TruthView::new_inner(Language::En);
+        assert_eq!(view.rows[1].outputs[0], BitValue::Zero);
+        assert!(view.kmap_cell_click_inner(1, 0));
+        assert_eq!(view.rows[1].outputs[0], BitValue::One);
+        assert_eq!(view.selected_row, Some(1));
+        assert_eq!(view.selected_cell, Some((1, 0)));
+        assert!(view.can_undo());
+        assert!(view.kmap_cell_click_inner(1, 0));
+        assert_eq!(view.rows[1].outputs[0], BitValue::DontCare);
+        assert!(view.kmap_cell_click_inner(1, 0));
+        assert_eq!(view.rows[1].outputs[0], BitValue::Zero);
+        assert!(!view.kmap_cell_click_inner(99, 0));
+        assert!(!view.kmap_cell_click_inner(0, 99));
+
+        assert!(view.kmap_cell_click_inner(2, 0));
+        assert_eq!(view.rows[2].outputs[0], BitValue::One);
+        assert!(view.undo_inner());
+        assert_eq!(view.rows[2].outputs[0], BitValue::Zero);
+        assert!(view.redo_inner());
+        assert_eq!(view.rows[2].outputs[0], BitValue::One);
+    }
+
+    #[test]
+    fn kmap_var_click_swaps_and_inverts() {
+        let mut view = TruthView::new_inner(Language::En);
+        assert_eq!(view.kmap_layout.order(), &[0, 1]);
+        assert!(view.kmap_var_click_inner(0, false, false));
+        assert_eq!(view.selected_kmap_var(), Some(0));
+        // Clicking another variable swaps them.
+        assert!(view.kmap_var_click_inner(1, false, false));
+        assert_eq!(view.kmap_layout.order(), &[1, 0]);
+        assert_eq!(view.selected_kmap_var(), None);
+        // Double click toggles the variable's inversion.
+        assert!(view.kmap_var_click_inner(0, false, true));
+        assert!(view.kmap_invert_of(0));
+        // Clicking the same selected variable toggles its inversion.
+        assert!(view.kmap_var_click_inner(1, false, false));
+        assert_eq!(view.selected_kmap_var(), Some(1));
+        assert!(view.kmap_var_click_inner(1, false, false));
+        assert!(view.kmap_invert_of(1));
+        assert!(!view.kmap_var_click_inner(9, false, false));
+    }
+
+    #[test]
+    fn kmap_var_drag_swap_matches_java() {
+        let mut view = TruthView::new_inner(Language::En);
+        // Invert var 1 (position 1) so its header reports invert=true.
+        assert!(view.kmap_var_click_inner(1, false, true));
+        assert!(view.kmap_invert_of(1));
+        assert!(view.kmap_var_drag_start_inner(0, false));
+        assert_eq!(view.drag_kmap_var, Some((0, false)));
+        // Drag var 0 (not inverted) onto var 1 (inverted): swap + toggle
+        // destination inversion so both end up non-inverted.
+        assert!(view.kmap_var_swap_inner(0, false, 1, true));
+        assert_eq!(view.kmap_layout.order(), &[1, 0]);
+        assert!(!view.kmap_invert_of(0));
+        assert!(!view.kmap_invert_of(1));
+        assert_eq!(view.drag_kmap_var, None);
+        assert_eq!(view.selected_kmap_var(), None);
+        // The click following the drop is suppressed once.
+        assert!(view.kmap_var_click_inner(1, false, false));
+        assert_eq!(view.selected_kmap_var(), None);
+        assert!(view.kmap_var_click_inner(1, false, false));
+        assert_eq!(view.selected_kmap_var(), Some(1));
+        // Drag cancel clears the drag state.
+        assert!(view.kmap_var_drag_start_inner(0, false));
+        assert!(view.kmap_var_cancel_inner());
+        assert_eq!(view.drag_kmap_var, None);
+        assert!(!view.kmap_var_cancel_inner());
+    }
+
+    #[test]
+    fn kmap_covers_for_two_and_five_variables() {
+        let mut view = TruthView::new_inner(Language::En);
+        // Y = A & B: only row 3 is 1.
+        view.rows[3].outputs[0] = BitValue::One;
+        let covers = view.kmap_covers_for();
+        assert_eq!(covers.len(), 1);
+        assert_eq!(covers[0].len(), 1);
+        let cover = &covers[0][0];
+        assert_eq!(cover.cells, vec![(1, 1)]);
+        assert_eq!(cover.pos, (1, 1, 1, 1));
+        assert_eq!(cover.inset, 0);
+        assert_eq!(cover.color_index, 0);
+        assert!(!cover.disconnected);
+        assert!(!cover.only_edges);
+        assert!(!cover.vertical_divided);
+
+        // Y = A | B: two covers, the second gets inset 1.
+        view.rows[1].outputs[0] = BitValue::One;
+        view.rows[2].outputs[0] = BitValue::One;
+        let covers = view.kmap_covers_for();
+        assert_eq!(covers[0].len(), 2);
+        assert_eq!(covers[0][0].cells, vec![(1, 0), (1, 1)]);
+        assert_eq!(covers[0][1].cells, vec![(0, 1), (1, 1)]);
+        assert_eq!(covers[0][1].inset, 1);
+
+        // Hidden K-map produces no covers.
+        view.show_karnaugh = false;
+        assert!(view.kmap_covers_for().is_empty());
+        view.show_karnaugh = true;
+
+        // 5 variables: two grids; Y = A & B & C & D & E only covers E=1.
+        let mut view5 = TruthView::new_inner(Language::En);
+        for _ in 0..3 {
+            view5.add_input_inner().unwrap();
+        }
+        assert_eq!(view5.inputs.len(), 5);
+        view5.rows[31].outputs[0] = BitValue::One;
+        let covers = view5.kmap_covers_for();
+        assert_eq!(covers.len(), 2);
+        assert!(covers[0].is_empty());
+        assert_eq!(covers[1].len(), 1);
+        assert_eq!(covers[1][0].cells, vec![(2, 2)]);
+    }
+
+    #[test]
+    fn toggle_karnaugh_inner_flips_visibility() {
+        let mut view = TruthView::new_inner(Language::En);
+        assert!(view.show_karnaugh());
+        assert!(!view.toggle_karnaugh_inner());
+        assert!(!view.show_karnaugh());
+        assert!(view.toggle_karnaugh_inner());
+        assert!(view.show_karnaugh());
+    }
+
+    #[test]
+    fn kmap_layout_resets_on_input_change() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.kmap_layout.swap_positions(0, 1);
+        assert_eq!(view.kmap_layout.order(), &[1, 0]);
+        view.add_input_inner().unwrap();
+        assert_eq!(view.kmap_layout.order(), &[0, 1, 2]);
+        assert_eq!(view.selected_kmap_var(), None);
+        view.kmap_layout.swap_positions(0, 2);
+        view.remove_input_inner(2).unwrap();
+        assert_eq!(view.kmap_layout.order(), &[0, 1]);
     }
 }

@@ -9,6 +9,10 @@
 use digital_formats::{CircuitData, DigFile, Library};
 use digital_hdl::model::{ClockIntegratorGeneric, Renaming};
 use digital_hdl::printer::CodePrinter;
+use digital_hdl::toolchain::{
+    compile_and_simulate_verilog, compile_and_simulate_vhdl, find_ghdl, find_iverilog, find_vvp,
+    ghdl_analyze, ghdl_elaborate,
+};
 use digital_hdl::verilog::VerilogCreator;
 use digital_hdl::vhdl::VhdlCreator;
 use digital_hdl::{
@@ -16,7 +20,6 @@ use digital_hdl::{
     generate_vhdl,
 };
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -176,6 +179,54 @@ fn verilog_golden_description_comments() {
         &golden("verilog_description.golden"),
         "naming.v",
     );
+}
+
+// ---------------------------------------------------------------------------
+// Golden parity: generic circuits (Java HDLModel generic resolution)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn vhdl_golden_generics() {
+    let cases = [
+        ("vhdl/generics/mainMem.dig", "vhdl_generic_mem.golden"),
+        (
+            "vhdl/generics/modify/genAnd.dig",
+            "vhdl_generic_genAnd.golden",
+        ),
+        ("vhdl/romPreload/lut.dig", "vhdl_generic_lut.golden"),
+        (
+            "vhdl/barrelShifter/TestLeft8.dig",
+            "vhdl_generic_barrel.golden",
+        ),
+    ];
+    for (rel, g) in cases {
+        let lib = Library::scan(&data_dir().join("vhdl"));
+        let circuit = load(rel);
+        let vhdl = export_vhdl(&circuit, &lib).unwrap();
+        assert_golden(&vhdl, &golden(g), rel);
+    }
+}
+
+#[test]
+fn verilog_golden_generics() {
+    let cases = [
+        ("vhdl/generics/mainMem.dig", "verilog_generic_mem.golden"),
+        (
+            "vhdl/generics/modify/genAnd.dig",
+            "verilog_generic_genAnd.golden",
+        ),
+        ("vhdl/romPreload/lut.dig", "verilog_generic_lut.golden"),
+        (
+            "vhdl/barrelShifter/TestLeft8.dig",
+            "verilog_generic_barrel.golden",
+        ),
+    ];
+    for (rel, g) in cases {
+        let lib = Library::scan(&data_dir().join("vhdl"));
+        let circuit = load(rel);
+        let verilog = export_verilog(&circuit, &lib).unwrap();
+        assert_golden(&verilog, &golden(g), rel);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -374,27 +425,6 @@ fn collect_dig_files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Reference corpus files that currently fail to export because the HDL model
-/// builder does not yet evaluate generic circuits (`isGeneric` / `generic`
-/// code) or ROMs created by generic code. Kept explicit so the test still
-/// guards the remaining corpus and reports any new regression.
-const KNOWN_GENERIC_EXPORT_FAILURES: &[&str] = &[
-    "vhdl/barrelShifter/TestLeft32.dig",
-    "vhdl/barrelShifter/TestLeft8.dig",
-    "vhdl/barrelShifter/TestRight8.dig",
-    "vhdl/barrelShifter/TestRightArith16.dig",
-    "vhdl/barrelShifter/barrelShifter.dig",
-    "vhdl/barrelShifter/shift-inc.dig",
-    "vhdl/generics/mainMem.dig",
-    "vhdl/generics/mainMem2.dig",
-    "vhdl/generics/memNode.dig",
-    "vhdl/generics/memNode2.dig",
-    "vhdl/generics/modify/genAllBitsSet.dig",
-    "vhdl/generics/modify/genAnd.dig",
-    "vhdl/generics/modify/genReg.dig",
-    "vhdl/romPreload/lut.dig",
-];
-
 #[test]
 fn corpus_exports_vhdl_and_verilog() {
     let roots = [
@@ -463,82 +493,25 @@ fn corpus_exports_vhdl_and_verilog() {
         total >= 120,
         "expected the full reference HDL corpus, got {total}"
     );
-    let unexpected: Vec<_> = failures
-        .iter()
-        .filter(|(key, _)| !KNOWN_GENERIC_EXPORT_FAILURES.contains(&key.as_str()))
-        .collect();
     assert!(
-        unexpected.is_empty(),
-        "{} unexpected corpus export failures:\n{}",
-        unexpected.len(),
-        unexpected
+        failures.is_empty(),
+        "{} corpus export failures:\n{}",
+        failures.len(),
+        failures
             .iter()
             .map(|(k, e)| format!("{k}: {e}"))
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert!(
-        exported >= 95,
-        "expected at least 95 of {total} corpus files to export, got {exported}"
+    assert_eq!(
+        exported, total,
+        "expected all {total} corpus files to export, got {exported}"
     );
 }
 
 // ---------------------------------------------------------------------------
 // Optional real compilation / simulation with GHDL and Icarus Verilog
 // ---------------------------------------------------------------------------
-
-fn find_tool(env_key: &str, candidates: &[&str]) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var(env_key) {
-        let p = PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    for name in candidates {
-        let p = PathBuf::from(name);
-        if p.is_file() {
-            return Some(p);
-        }
-        if let Ok(path_var) = std::env::var("PATH") {
-            for dir in std::env::split_paths(&path_var) {
-                let cand = dir.join(name);
-                if cand.is_file() {
-                    return Some(cand);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn ghdl_binary() -> Option<PathBuf> {
-    find_tool(
-        "DIGITAL_RS_GHDL",
-        &[
-            "ghdl.exe",
-            "ghdl",
-            r"C:\Users\zhang\AppData\Local\Microsoft\WinGet\Packages\ghdl.ghdl.ucrt64.mcode_Microsoft.Winget.Source_8wekyb3d8bbwe\bin\ghdl.exe",
-        ],
-    )
-}
-
-fn iverilog_binary() -> Option<PathBuf> {
-    find_tool(
-        "DIGITAL_RS_IVERILOG",
-        &[
-            "iverilog.exe",
-            "iverilog",
-            r"E:\tools\iverilog\bin\iverilog.exe",
-        ],
-    )
-}
-
-fn vvp_binary() -> Option<PathBuf> {
-    find_tool(
-        "DIGITAL_RS_VVP",
-        &["vvp.exe", "vvp", r"E:\tools\iverilog\bin\vvp.exe"],
-    )
-}
 
 fn temp_workdir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("digital_hdl_sim_{name}_{}", std::process::id()));
@@ -547,22 +520,12 @@ fn temp_workdir(name: &str) -> PathBuf {
     dir
 }
 
-fn run_tool(tool: &Path, args: &[&str], cwd: &Path) -> (bool, String) {
-    let out = Command::new(tool)
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .unwrap_or_else(|e| panic!("failed to run {}: {e}", tool.display()));
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    (out.status.success(), text)
-}
-
-/// Representative circuits compiled and elaborated with GHDL when installed.
-/// Set `DIGITAL_RS_GHDL` or put `ghdl` on PATH; skipped otherwise.
+/// Representative v0.31 examples and generic circuits compiled and elaborated
+/// with GHDL when installed. Set `DIGITAL_RS_GHDL` or put `ghdl` on PATH;
+/// skipped otherwise.
 #[test]
 fn ghdl_compiles_representative_designs() {
-    let Some(ghdl) = ghdl_binary() else {
+    let Some(ghdl) = find_ghdl() else {
         eprintln!("skipping: ghdl not installed");
         return;
     };
@@ -576,7 +539,9 @@ fn ghdl_compiles_representative_designs() {
         "combinatorial/Adder8bit.dig",
         "combinatorial/CompRC.dig",
         "combinatorial/mux.dig",
-        "sequential/counter/Counter4Bit.dig",
+        "combinatorial/Multiply8Bit.dig",
+        "combinatorial/FullAdderCLA.dig",
+        "sequential/D.dig",
     ];
     let mut compiled = 0usize;
     for rel in cases {
@@ -587,21 +552,32 @@ fn ghdl_compiles_representative_designs() {
         let circuit = DigFile::read(&path).unwrap().circuit();
         let (vhdl, _model) = generate_vhdl(&circuit, &lib, None).unwrap();
         let dir = temp_workdir(&format!("ghdl_{compiled}"));
-        let design = dir.join("design.vhdl");
-        std::fs::write(&design, &vhdl).unwrap();
-        let (ok, text) = run_tool(
-            &ghdl,
-            &["-a", "--std=02", "--ieee=synopsys", "design.vhdl"],
-            &dir,
-        );
-        assert!(ok, "{rel}: ghdl -a failed:\n{text}\n--- vhdl ---\n{vhdl}");
-        let (ok, text) = run_tool(&ghdl, &["-e", "--std=02", "--ieee=synopsys", "main"], &dir);
-        assert!(ok, "{rel}: ghdl -e failed:\n{text}");
+        std::fs::write(dir.join("design.vhdl"), &vhdl).unwrap();
+        ghdl_analyze(&ghdl, "design.vhdl", &dir)
+            .unwrap_or_else(|e| panic!("{rel}: ghdl -a failed:\n{e}\n--- vhdl ---\n{vhdl}"));
+        ghdl_elaborate(&ghdl, "main", &dir)
+            .unwrap_or_else(|e| panic!("{rel}: ghdl -e failed:\n{e}"));
+        compiled += 1;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let vhdl_lib = Library::scan(&data_dir().join("vhdl"));
+    for rel in [
+        "vhdl/generics/modify/genAnd.dig",
+        "vhdl/generics/mainMem.dig",
+    ] {
+        let circuit = load(rel);
+        let (vhdl, _model) = generate_vhdl(&circuit, &vhdl_lib, None).unwrap();
+        let dir = temp_workdir(&format!("ghdl_gen_{compiled}"));
+        std::fs::write(dir.join("design.vhdl"), &vhdl).unwrap();
+        ghdl_analyze(&ghdl, "design.vhdl", &dir)
+            .unwrap_or_else(|e| panic!("{rel}: ghdl -a failed:\n{e}"));
+        ghdl_elaborate(&ghdl, "main", &dir)
+            .unwrap_or_else(|e| panic!("{rel}: ghdl -e failed:\n{e}"));
         compiled += 1;
         let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(
-        compiled >= 3,
+        compiled >= 5,
         "expected to compile representative circuits, got {compiled}"
     );
 }
@@ -609,7 +585,7 @@ fn ghdl_compiles_representative_designs() {
 /// Compiles and runs the generated VHDL test benches with GHDL.
 #[test]
 fn ghdl_simulates_representative_testbenches() {
-    let Some(ghdl) = ghdl_binary() else {
+    let Some(ghdl) = find_ghdl() else {
         eprintln!("skipping: ghdl not installed");
         return;
     };
@@ -623,7 +599,8 @@ fn ghdl_simulates_representative_testbenches() {
         "combinatorial/Adder8bit.dig",
         "combinatorial/CompRC.dig",
         "combinatorial/mux.dig",
-        "sequential/counter/Counter4Bit.dig",
+        "combinatorial/Multiply8Bit.dig",
+        "sequential/D.dig",
     ];
     let mut simulated = 0usize;
     for rel in cases {
@@ -635,37 +612,27 @@ fn ghdl_simulates_representative_testbenches() {
         let (vhdl, model) = generate_vhdl(&circuit, &lib, None).unwrap();
         let benches =
             digital_hdl::vhdl::generate_vhdl_testbenches(&circuit, &model, "design.vhdl").unwrap();
-        let dir = temp_workdir(&format!("ghdl_tb_{simulated}"));
-        std::fs::write(dir.join("design.vhdl"), &vhdl).unwrap();
-        let (ok, text) = run_tool(
-            &ghdl,
-            &["-a", "--std=02", "--ieee=synopsys", "design.vhdl"],
-            &dir,
-        );
-        assert!(ok, "{rel}: ghdl -a failed:\n{text}");
-        let (ok, text) = run_tool(&ghdl, &["-e", "--std=02", "--ieee=synopsys", "main"], &dir);
-        assert!(ok, "{rel}: ghdl -e failed:\n{text}");
-        for (name, content) in &benches {
-            std::fs::write(dir.join(name), content).unwrap();
-            let (ok, text) = run_tool(&ghdl, &["-a", "--std=02", "--ieee=synopsys", name], &dir);
-            assert!(
-                ok,
-                "{rel}: ghdl -a {name} failed:\n{text}\n--- tb ---\n{content}"
-            );
-            let module = name.trim_end_matches(".vhdl");
-            let (ok, text) = run_tool(&ghdl, &["-e", "--std=02", "--ieee=synopsys", module], &dir);
-            assert!(ok, "{rel}: ghdl -e {module} failed:\n{text}");
-            let (ok, text) = run_tool(&ghdl, &["-r", "--std=02", "--ieee=synopsys", module], &dir);
-            assert!(
-                ok && !text.contains("(assertion error)"),
-                "{rel}: ghdl testbench {module} failed:\n{text}"
-            );
+        if benches.is_empty() {
+            continue;
         }
+        let dir = temp_workdir(&format!("ghdl_tb_{simulated}"));
+        compile_and_simulate_vhdl(&ghdl, &vhdl, "main", &benches, &dir)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
         simulated += 1;
         let _ = std::fs::remove_dir_all(&dir);
     }
+    let vhdl_lib = Library::scan(&data_dir().join("vhdl"));
+    let circuit = load("vhdl/romPreload/lutTest.dig");
+    let (vhdl, model) = generate_vhdl(&circuit, &vhdl_lib, None).unwrap();
+    let benches =
+        digital_hdl::vhdl::generate_vhdl_testbenches(&circuit, &model, "design.vhdl").unwrap();
+    let dir = temp_workdir(&format!("ghdl_tb_gen_{simulated}"));
+    compile_and_simulate_vhdl(&ghdl, &vhdl, "main", &benches, &dir)
+        .unwrap_or_else(|e| panic!("vhdl/romPreload/lutTest.dig: {e}"));
+    simulated += 1;
+    let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        simulated >= 3,
+        simulated >= 4,
         "expected to simulate representative circuits, got {simulated}"
     );
 }
@@ -674,7 +641,7 @@ fn ghdl_simulates_representative_testbenches() {
 /// installed. Set `DIGITAL_RS_IVERILOG`/`DIGITAL_RS_VVP` or put them on PATH.
 #[test]
 fn iverilog_compiles_and_simulates_representative_circuits() {
-    let (Some(iverilog), Some(vvp)) = (iverilog_binary(), vvp_binary()) else {
+    let (Some(iverilog), Some(vvp)) = (find_iverilog(), find_vvp()) else {
         eprintln!("skipping: iverilog/vvp not installed");
         return;
     };
@@ -688,7 +655,8 @@ fn iverilog_compiles_and_simulates_representative_circuits() {
         "combinatorial/Adder8bit.dig",
         "combinatorial/CompRC.dig",
         "combinatorial/mux.dig",
-        "sequential/counter/Counter4Bit.dig",
+        "combinatorial/Multiply8Bit.dig",
+        "sequential/D.dig",
     ];
     let mut compiled = 0usize;
     for rel in cases {
@@ -703,22 +671,12 @@ fn iverilog_compiles_and_simulates_representative_circuits() {
         let benches =
             digital_hdl::verilog::generate_verilog_testbenches(&circuit, &model, &top, "design.v")
                 .unwrap();
-        let dir = temp_workdir(&format!("iverilog_{compiled}"));
-        std::fs::write(dir.join("design.v"), &verilog).unwrap();
-        let mut sources = vec!["design.v".to_string()];
-        for (name, content) in &benches {
-            std::fs::write(dir.join(name), content).unwrap();
-            sources.push(name.clone());
+        if benches.is_empty() {
+            continue;
         }
-        let mut args: Vec<&str> = vec!["-g2012", "-o", "sim.vvp"];
-        args.extend(sources.iter().map(|s| s.as_str()));
-        let (ok, text) = run_tool(&iverilog, &args, &dir);
-        assert!(
-            ok,
-            "{rel}: iverilog failed:\n{text}\n--- verilog ---\n{verilog}"
-        );
-        let (ok, text) = run_tool(&vvp, &["sim.vvp"], &dir);
-        assert!(ok, "{rel}: vvp failed:\n{text}");
+        let dir = temp_workdir(&format!("iverilog_{compiled}"));
+        let text = compile_and_simulate_verilog(&iverilog, &vvp, &verilog, &benches, &dir)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
         assert!(
             !text.contains("FAILED") && !text.contains("ERROR"),
             "{rel}: testbench reported failure:\n{text}"
@@ -726,8 +684,23 @@ fn iverilog_compiles_and_simulates_representative_circuits() {
         compiled += 1;
         let _ = std::fs::remove_dir_all(&dir);
     }
+    let vhdl_lib = Library::scan(&data_dir().join("vhdl"));
+    let circuit = load("vhdl/romPreload/lutTest.dig");
+    let (verilog, model) = generate_verilog(&circuit, &vhdl_lib, None, Some("lutTest")).unwrap();
+    let benches =
+        digital_hdl::verilog::generate_verilog_testbenches(&circuit, &model, "lutTest", "design.v")
+            .unwrap();
+    let dir = temp_workdir(&format!("iverilog_gen_{compiled}"));
+    let text = compile_and_simulate_verilog(&iverilog, &vvp, &verilog, &benches, &dir)
+        .unwrap_or_else(|e| panic!("vhdl/romPreload/lutTest.dig: {e}"));
     assert!(
-        compiled >= 3,
+        !text.contains("FAILED") && !text.contains("ERROR"),
+        "vhdl/romPreload/lutTest.dig: testbench reported failure:\n{text}"
+    );
+    compiled += 1;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        compiled >= 4,
         "expected to compile representative circuits, got {compiled}"
     );
 }

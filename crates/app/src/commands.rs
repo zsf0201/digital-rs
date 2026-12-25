@@ -86,6 +86,7 @@ pub enum CommandId {
     GenericArgs,
     Peripherals,
     Tutorial,
+    Analysis,
     // Theme choices
     ThemeSystem,
     ThemeClearLight,
@@ -148,6 +149,7 @@ impl CommandId {
         CommandId::FsmEditor,
         CommandId::HdlExport,
         CommandId::TruthTable,
+        CommandId::Analysis,
         CommandId::DataEditor,
         CommandId::Attributes,
         CommandId::PluginManager,
@@ -196,7 +198,7 @@ impl CommandId {
             Run | Stop | Step | ResetSim | ClockStep => CommandGroup::Simulation,
             CommandPalette | Settings | Shortcuts | About | SwitchLanguage | FsmEditor
             | HdlExport | TruthTable | DataEditor | Attributes | PluginManager | HelpCenter
-            | CheckUpdate | RemoteControl | Tutorial => CommandGroup::View,
+            | CheckUpdate | RemoteControl | Tutorial | Analysis => CommandGroup::View,
             ThemeSystem | ThemeClearLight | ThemeClearDark | ThemeFrostLight | ThemeFrostDark
             | ThemeInkline | ThemeGraphite | ThemeBlueprint | ThemePhosphor => CommandGroup::Theme,
         }
@@ -273,6 +275,7 @@ impl CommandId {
             GenericArgs => "cmd.generic_args",
             Peripherals => "cmd.peripherals",
             Tutorial => "cmd.tutorial",
+            Analysis => "analysis.title",
             ThemeSystem => "settings.theme_system",
             ThemeClearLight => "theme.clear_light",
             ThemeClearDark => "theme.clear_dark",
@@ -361,6 +364,7 @@ impl CommandId {
             GenericArgs => "generic args parameters circuit",
             Peripherals => "peripherals terminal keyboard vga led matrix telnet midi probe",
             Tutorial => "tutorial guide walkthrough learn",
+            Analysis => "analysis speed test max path dependency cycle timing",
             ThemeSystem => "theme system auto",
             ThemeClearLight => "theme clear light blue glass",
             ThemeClearDark => "theme clear dark blue glass",
@@ -520,6 +524,7 @@ pub const MENUS: &[MenuDef] = &[
             S,
             I(C::FsmEditor),
             I(C::TruthTable),
+            I(C::Analysis),
             I(C::HdlExport),
             I(C::DataEditor),
             I(C::Attributes),

@@ -486,7 +486,7 @@ fn wire_level_colours_selection_and_overlays_map_to_palette() {
     )));
     assert!(sel_dl.iter().any(|c| matches!(
         c,
-        DrawCommand::Rect { fill: Some(f), .. } if *f == palette.handle_fill
+        DrawCommand::Path { fill: Some(f), .. } if *f == palette.handle_fill
     )));
     assert!(sel_dl.iter().any(|c| matches!(
         c,

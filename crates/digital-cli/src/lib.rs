@@ -154,6 +154,203 @@ pub struct Cli {
     lang: Lang,
 }
 
+/// `--diagnostics=json` output mode (SUP-11). Default (None) keeps the
+/// original text output byte for byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiagnosticsFormat {
+    Json,
+}
+
+/// One CLI-level diagnostic serialized by `--diagnostics=json`.
+///
+/// JSON schema matches `digital_hgs::diagnostics_to_json`: an array of
+/// `{severity, code, message, span:{line,column,length}, notes, fixes}` with
+/// 1-based line/column.
+struct CliDiagnostic {
+    severity: &'static str,
+    code: String,
+    message: String,
+    line: u32,
+    column: u32,
+    length: u32,
+    notes: Vec<String>,
+    fixes: Vec<(String, String)>,
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn diagnostics_json(items: &[CliDiagnostic]) -> String {
+    let mut out = String::from("[");
+    for (i, d) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"severity\":");
+        out.push_str(&json_escape(d.severity));
+        out.push_str(",\"code\":");
+        out.push_str(&json_escape(&d.code));
+        out.push_str(",\"message\":");
+        out.push_str(&json_escape(&d.message));
+        out.push_str(",\"span\":{\"line\":");
+        out.push_str(&d.line.to_string());
+        out.push_str(",\"column\":");
+        out.push_str(&d.column.to_string());
+        out.push_str(",\"length\":");
+        out.push_str(&d.length.to_string());
+        out.push_str("},\"notes\":[");
+        for (j, note) in d.notes.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push_str(&json_escape(note));
+        }
+        out.push_str("],\"fixes\":[");
+        for (j, (title, replacement)) in d.fixes.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"title\":");
+            out.push_str(&json_escape(title));
+            out.push_str(",\"replacement\":");
+            out.push_str(&json_escape(replacement));
+            out.push('}');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+    out
+}
+
+/// Extracts `--diagnostics=json` / `--diagnostics json` from the argument
+/// list, leaving the original arguments untouched for the legacy parser.
+fn extract_diagnostics(
+    args: &[String],
+) -> Result<(Vec<String>, Option<DiagnosticsFormat>), String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut mode = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let tok = &args[i];
+        if tok == "--diagnostics" {
+            let Some(value) = args.get(i + 1) else {
+                return Err("Invalid value for --diagnostics: (missing)".to_string());
+            };
+            if value != "json" {
+                return Err(format!("Invalid value for --diagnostics: {value}"));
+            }
+            mode = Some(DiagnosticsFormat::Json);
+            i += 2;
+            continue;
+        }
+        if let Some(value) = tok.strip_prefix("--diagnostics=") {
+            if value != "json" {
+                return Err(format!("Invalid value for --diagnostics: {value}"));
+            }
+            mode = Some(DiagnosticsFormat::Json);
+            i += 1;
+            continue;
+        }
+        out.push(tok.clone());
+        i += 1;
+    }
+    Ok((out, mode))
+}
+
+/// Extracts a 1-based line number from HGS/CLI error text (`(line N)` or
+/// `; line N`).
+fn extract_line_number(msg: &str) -> Option<u32> {
+    if let Some(pos) = msg.rfind("(line ") {
+        let rest = &msg[pos + 6..];
+        if let Some(end) = rest.find(')')
+            && let Ok(n) = rest[..end].trim().parse::<u32>()
+        {
+            return Some(n);
+        }
+    }
+    if let Some(pos) = msg.rfind("; line ") {
+        let rest = &msg[pos + 7..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<u32>() {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn cli_error_diagnostics(e: &CliError) -> Vec<CliDiagnostic> {
+    let (message, notes) = match &e.cause {
+        Some(cause) => (cause.clone(), vec![e.msg.clone()]),
+        None => (e.msg.clone(), Vec::new()),
+    };
+    let line = extract_line_number(&message)
+        .or_else(|| e.cause.as_deref().and_then(extract_line_number))
+        .unwrap_or(1);
+    vec![CliDiagnostic {
+        severity: "error",
+        code: format!("CLI{}", e.code),
+        message,
+        line,
+        column: 1,
+        length: 1,
+        notes,
+        fixes: Vec::new(),
+    }]
+}
+
+fn test_outcome_diagnostics(outcomes: &[TestOutcome], no_test_cases: bool) -> Vec<CliDiagnostic> {
+    if no_test_cases {
+        return vec![CliDiagnostic {
+            severity: "error",
+            code: "CLI-TEST-NO-CASES".to_string(),
+            message: "no test cases given".to_string(),
+            line: 1,
+            column: 1,
+            length: 1,
+            notes: Vec::new(),
+            fixes: Vec::new(),
+        }];
+    }
+    outcomes
+        .iter()
+        .filter(|o| !matches!(o.status, TestStatus::Passed))
+        .map(|o| {
+            let message = o
+                .message
+                .clone()
+                .unwrap_or_else(|| o.text.trim().to_string());
+            let line = extract_line_number(&message).unwrap_or(1);
+            CliDiagnostic {
+                severity: "error",
+                code: format!("CLI-TEST-{}", o.status.as_str().to_ascii_uppercase()),
+                message,
+                line,
+                column: 1,
+                length: 1,
+                notes: vec![format!("test: {}", o.label)],
+                fixes: Vec::new(),
+            }
+        })
+        .collect()
+}
+
 fn arg_description(lang: Lang, cmd: &str, arg: &str) -> String {
     lang.get(&format!("cli_help_{cmd}_{arg}")).to_string()
 }
@@ -349,11 +546,38 @@ pub fn run_cli(args: &[String]) -> (i32, String) {
 /// Like [`run_cli`], with an explicit `DIGITAL_LANG` value (used by tests).
 pub fn run_cli_with_env(args: &[String], env_lang: Option<&str>) -> (i32, String) {
     let mut out = String::new();
-    let (clean_args, ext) = match test_runner::extract_extensions(args) {
+    let (args, diagnostics) = match extract_diagnostics(args) {
+        Ok(v) => v,
+        Err(msg) => {
+            let lang = env_lang.and_then(Lang::from_code).unwrap_or(Lang::En);
+            let cli = Cli::with_lang(lang);
+            out.push_str(&msg);
+            out.push('\n');
+            out.push('\n');
+            cli.print_root_description(&mut out);
+            return (200, out);
+        }
+    };
+    let (clean_args, ext) = match test_runner::extract_extensions(&args) {
         Ok(v) => v,
         Err(_) => {
             let lang = env_lang.and_then(Lang::from_code).unwrap_or(Lang::En);
             let cli = Cli::with_lang(lang);
+            if diagnostics == Some(DiagnosticsFormat::Json) {
+                let diag = CliDiagnostic {
+                    severity: "error",
+                    code: "CLI100".to_string(),
+                    message: lang.get("cli_notEnoughArgumentsGiven").to_string(),
+                    line: 1,
+                    column: 1,
+                    length: 1,
+                    notes: Vec::new(),
+                    fixes: Vec::new(),
+                };
+                out.push_str(&diagnostics_json(&[diag]));
+                out.push('\n');
+                return (100, out);
+            }
             out.push_str(lang.get("cli_notEnoughArgumentsGiven"));
             out.push('\n');
             out.push('\n');
@@ -366,18 +590,24 @@ pub fn run_cli_with_env(args: &[String], env_lang: Option<&str>) -> (i32, String
         None => env_lang.and_then(Lang::from_code).unwrap_or(Lang::En),
     };
     let mut cli = Cli::with_lang(lang);
-    match run_inner(&mut cli, &clean_args, &ext, &mut out) {
+    match run_inner(&mut cli, &clean_args, &ext, &mut out, diagnostics) {
         Ok(code) => (code, out),
         Err(e) => {
-            out.push_str(&e.msg);
-            out.push('\n');
-            if let Some(c) = &e.cause {
-                out.push_str(c);
+            if diagnostics == Some(DiagnosticsFormat::Json) {
+                let diags = cli_error_diagnostics(&e);
+                out.push_str(&diagnostics_json(&diags));
                 out.push('\n');
-            }
-            if !e.hide_help {
+            } else {
+                out.push_str(&e.msg);
                 out.push('\n');
-                cli.print_root_description(&mut out);
+                if let Some(c) = &e.cause {
+                    out.push_str(c);
+                    out.push('\n');
+                }
+                if !e.hide_help {
+                    out.push('\n');
+                    cli.print_root_description(&mut out);
+                }
             }
             (e.code, out)
         }
@@ -389,6 +619,7 @@ fn run_inner(
     args: &[String],
     ext: &Extensions,
     out: &mut String,
+    diagnostics: Option<DiagnosticsFormat>,
 ) -> Result<i32, CliError> {
     let lang = cli.lang;
     if args.is_empty() {
@@ -407,7 +638,7 @@ fn run_inner(
         Command::new("__placeholder", Vec::new()),
     );
     let res = match cmd.name {
-        "test" => run_test_command(&cmd, out, ext, lang),
+        "test" => run_test_command(&cmd, out, ext, lang, diagnostics),
         "svg" => run_svg_command(&cmd, out, lang),
         "stats" => run_stats_command(&cmd, out, lang),
         "run" => run_run_command(&cmd, out, lang),
@@ -667,6 +898,7 @@ fn run_test_command(
     out: &mut String,
     ext: &Extensions,
     lang: Lang,
+    diagnostics: Option<DiagnosticsFormat>,
 ) -> Result<i32, CliError> {
     let circ_path = PathBuf::from(cmd.str_arg("circ"));
     let allow_missing = cmd.bool_arg("allowMissingInputs");
@@ -773,6 +1005,40 @@ fn run_test_command(
     };
     let duration = start.elapsed();
     let tests_file_str = tests_path.as_ref().map(|p| p.to_string_lossy().to_string());
+
+    if diagnostics == Some(DiagnosticsFormat::Json) {
+        // `--diagnostics=json` replaces the human-readable test output with a
+        // JSON diagnostic array (exit code stays the failure count). A
+        // `--report` targeting a file is still written; stdout reports are
+        // superseded by the JSON diagnostics.
+        if let Some(spec) = &report
+            && let ReportDest::File(p) = &spec.dest
+        {
+            let text = match spec.format {
+                ReportFormat::Json => format_json_report(
+                    &circ_path.to_string_lossy(),
+                    tests_file_str.as_deref(),
+                    &outcomes,
+                    duration,
+                    error_count,
+                    no_test_cases,
+                ),
+                ReportFormat::JUnit => format_junit_report(
+                    &circ_path.to_string_lossy(),
+                    &outcomes,
+                    duration,
+                    no_test_cases,
+                ),
+            };
+            std::fs::write(p, text).map_err(|e| {
+                CliError::with_cause(lang.get("cli_errorExecutingTests"), io_cause(p, e))
+            })?;
+        }
+        let diags = test_outcome_diagnostics(&outcomes, no_test_cases);
+        out.push_str(&diagnostics_json(&diags));
+        out.push('\n');
+        return Ok(error_count);
+    }
 
     if let Some(spec) = &report {
         let text = match spec.format {
@@ -1048,5 +1314,130 @@ mod tests {
         ]);
         assert_eq!(code, 200);
         assert!(out.starts_with("An error has occurred during the execution of the tests.\nmaybe.dig (The system cannot find the file specified)\n\n"), "{out}");
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "digital_rs_cli_diag_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn diagnostics_json_missing_file_schema() {
+        let (code, out) = run(&[
+            "test",
+            "-circ",
+            "does_not_exist_diag.dig",
+            "--diagnostics=json",
+        ]);
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(
+            out,
+            "[{\"severity\":\"error\",\"code\":\"CLI200\",\"message\":\"does_not_exist_diag.dig (The system cannot find the file specified)\",\"span\":{\"line\":1,\"column\":1,\"length\":1},\"notes\":[\"An error has occurred during the execution of the tests.\"],\"fixes\":[]}]\n"
+        );
+        // The default output is unchanged without the switch.
+        let (code2, out2) = run(&["test", "-circ", "does_not_exist_diag.dig"]);
+        assert_eq!(code2, 200);
+        assert!(out2.starts_with(
+            "An error has occurred during the execution of the tests.\ndoes_not_exist_diag.dig (The system cannot find the file specified)\n\n"
+        ));
+    }
+
+    #[test]
+    fn diagnostics_json_no_test_cases() {
+        let dir = temp_dir("notests");
+        let path = dir.join("empty.dig");
+        std::fs::write(
+            &path,
+            "<circuit><version>1</version><attributes/><visualElements/><wires/></circuit>",
+        )
+        .unwrap();
+        let p = path.to_string_lossy().to_string();
+        let (code, out) = run(&["test", "-circ", &p, "--diagnostics=json"]);
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(
+            out,
+            "[{\"severity\":\"error\",\"code\":\"CLI-TEST-NO-CASES\",\"message\":\"no test cases given\",\"span\":{\"line\":1,\"column\":1,\"length\":1},\"notes\":[],\"fixes\":[]}]\n"
+        );
+        let (code2, out2) = run(&["test", "-circ", &p]);
+        assert_eq!(code2, 1);
+        assert_eq!(out2, "no test cases given\nTests have failed.\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostics_json_invalid_value() {
+        let (code, out) = run(&["test", "-circ", "x.dig", "--diagnostics=xml"]);
+        assert_eq!(code, 200);
+        assert!(
+            out.starts_with("Invalid value for --diagnostics: xml\n\n"),
+            "{out}"
+        );
+        let (code, out) = run(&["test", "-circ", "x.dig", "--diagnostics"]);
+        assert_eq!(code, 200);
+        assert!(
+            out.starts_with("Invalid value for --diagnostics: (missing)\n\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn diagnostics_json_extracts_hgs_line_from_generic_error() {
+        let dir = temp_dir("hgs");
+        let path = dir.join("bad_generic.dig");
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<circuit>
+  <version>1</version>
+  <attributes>
+    <entry><string>isGeneric</string><bool>true</bool></entry>
+  </attributes>
+  <visualElements>
+    <visualElement>
+      <elementName>Testcase</elementName>
+      <elementAttributes>
+        <entry><string>Label</string><string>BadGeneric</string></entry>
+        <entry><string>generic</string><string>a := 1;
+b := ;</string></entry>
+        <entry><string>Testdata</string><testData><dataString>A Y
+0 0
+</dataString></testData></entry>
+      </elementAttributes>
+      <pos x="0" y="0"/>
+    </visualElement>
+  </visualElements>
+  <wires/>
+</circuit>"#;
+        std::fs::write(&path, xml).unwrap();
+        let p = path.to_string_lossy().to_string();
+        let (code, out) = run(&["test", "-circ", &p, "--diagnostics=json"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.starts_with('['), "{out}");
+        assert!(out.contains("\"code\":\"CLI-TEST-ERROR\""), "{out}");
+        assert!(out.contains("\"line\":2"), "{out}");
+        assert!(out.contains("unexpected Token: SEMICOLON"), "{out}");
+        assert!(out.contains("\"notes\":[\"test: BadGeneric\"]"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_line_number_handles_both_suffixes() {
+        assert_eq!(extract_line_number("foo (line 7)"), Some(7));
+        assert_eq!(
+            extract_line_number("Variable not found: z; line 12"),
+            Some(12)
+        );
+        assert_eq!(extract_line_number("no line here"), None);
+        let err = CliError::with_cause("outer", "bad code (line 9)");
+        let diags = cli_error_diagnostics(&err);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].line, 9);
+        assert_eq!(diags[0].notes, vec!["outer".to_string()]);
     }
 }

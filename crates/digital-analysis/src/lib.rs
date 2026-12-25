@@ -22,6 +22,7 @@ pub mod dependency;
 pub mod error;
 pub mod expression;
 pub mod info;
+pub mod karnaugh;
 pub mod misc;
 pub mod quinemc;
 pub mod stats;
@@ -31,9 +32,11 @@ pub use analyser::{ModelAnalyser, Signal, add_one, analyse_truth_table};
 pub use builder::{
     ATF150xCuplExporter, ATFDevice, BuilderCollector, BuilderCollectorGAL, BuilderInterface,
     BuilderOptions, CircuitBuilder, CleanNameBuilder, CuplBuilder, CuplExporter,
-    DetermineJKStateMachine, FuseMap, FuseMapFiller, Gal16v8JedecExporter, Gal22v10CuplExporter,
+    DEFAULT_FITTER_DIR, DetermineJKStateMachine, FITTER_SUCCESS_MARKER, FitterConfig, FitterError,
+    FitterResult, FuseMap, FuseMapFiller, Gal16v8JedecExporter, Gal22v10CuplExporter,
     Gal22v10JedecExporter, JedecWriter, NameCleaner, PL, PinDirection, PinMap, TT2Exporter,
-    build_circuit_from_truth_table, circuit_to_dig_xml, create_chn, sequential_var_name,
+    build_circuit_from_truth_table, circuit_to_dig_xml, create_chn, default_fitter_dir,
+    fitter_executable_name, jed_file_for, run_fitter, run_fitter_with_dir, sequential_var_name,
 };
 pub use dependency::{CycleDetector, DependencyAnalyser, PathLenAnalyser, SignalGraph};
 pub use error::{
@@ -47,6 +50,10 @@ pub use expression::{
     VariableVisitor,
 };
 pub use info::{Bus, ModelAnalyserInfo};
+pub use karnaugh::{
+    HeaderSegment, KarnaughCell, KarnaughCover, KarnaughError, KarnaughHeader, KarnaughMap,
+    KarnaughPos, MapLayout, VarState,
+};
 pub use misc::{LabelNumbering, SplitPinString};
 pub use quinemc::primeselector::{
     BruteForce, BruteForceGetAll, LargestFirst, PrimeSelector, PrimeSelectorDefault,

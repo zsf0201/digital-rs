@@ -13,6 +13,7 @@ use digital_components::pins::{custom_element_pins, element_pins, subcircuit_por
 use digital_core::attrs::AttrValue;
 use digital_formats::CircuitData;
 use digital_formats::library::Library;
+use digital_rs::analysis_view::{AnalysisKind, AnalysisView, AnalysisViewEvent};
 use digital_rs::attr_view::{AttrView, AttrViewEvent};
 use digital_rs::canvas::{CanvasEvent, CanvasTool, SchematicCanvas};
 use digital_rs::commands::{CommandId, FocusContext, MENUS, MenuEntry, shortcut_command};
@@ -613,6 +614,7 @@ pub struct Shell {
     fsm_view: Option<Entity<FsmView>>,
     hdl_view: Option<Entity<HdlView>>,
     truth_view: Option<Entity<TruthView>>,
+    analysis_view: Option<Entity<AnalysisView>>,
     data_view: Option<Entity<DataView>>,
     data_target: Option<usize>,
     attr_view: Option<Entity<AttrView>>,
@@ -662,10 +664,23 @@ impl Shell {
         Theme::init(cx, initial_theme);
         let theme_fade = ThemeFade::new(initial_theme);
 
-        let doc = initial_path
-            .as_ref()
-            .and_then(|p| SchematicDocument::open(p).ok())
-            .unwrap_or_else(SchematicDocument::new_empty);
+        let initial_special = initial_path.as_ref().filter(|p| {
+            matches!(
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .as_deref(),
+                Some("fsm") | Some("tru")
+            )
+        });
+        let doc = if initial_special.is_some() {
+            SchematicDocument::new_empty()
+        } else {
+            initial_path
+                .as_ref()
+                .and_then(|p| SchematicDocument::open(p).ok())
+                .unwrap_or_else(SchematicDocument::new_empty)
+        };
         let mut cfg = config;
         if let Some(p) = doc.path.clone() {
             cfg.add_recent(&p);
@@ -778,6 +793,7 @@ impl Shell {
             fsm_view: None,
             hdl_view: None,
             truth_view: None,
+            analysis_view: None,
             data_view: None,
             data_target: None,
             attr_view: None,
@@ -797,7 +813,7 @@ impl Shell {
             wave_snapshot_version: 0,
             status_note: None,
             pending_palette_command: None,
-            pending_open_path: None,
+            pending_open_path: initial_special.cloned(),
             palette_needs_focus: false,
             hovered: None,
             menu_bounds: Rc::new(RefCell::new(Vec::new())),
@@ -1017,6 +1033,23 @@ impl Shell {
     }
 
     fn open_document_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        match ext.as_deref() {
+            Some("fsm") => {
+                self.open_fsm_editor_with(Some(path.to_path_buf()), cx);
+                self.focus_canvas(window, cx);
+                return;
+            }
+            Some("tru") => {
+                self.open_truth_table_path(path, cx);
+                self.focus_canvas(window, cx);
+                return;
+            }
+            _ => {}
+        }
         match SchematicDocument::open(path) {
             Ok(doc) => {
                 self.doc = doc;
@@ -1100,6 +1133,7 @@ impl Shell {
             || self.fsm_view.is_some()
             || self.hdl_view.is_some()
             || self.truth_view.is_some()
+            || self.analysis_view.is_some()
             || self.data_view.is_some()
             || self.attr_view.is_some()
             || self.plugin_view.is_some()
@@ -1121,6 +1155,7 @@ impl Shell {
         self.fsm_view = None;
         self.hdl_view = None;
         self.truth_view = None;
+        self.analysis_view = None;
         self.data_view = None;
         self.attr_view = None;
         self.plugin_view = None;
@@ -1234,9 +1269,26 @@ impl Shell {
     }
 
     fn open_fsm_editor(&mut self, cx: &mut Context<Self>) {
+        self.open_fsm_editor_with(None, cx);
+    }
+
+    fn open_fsm_editor_with(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.overlay_seq = self.overlay_seq.wrapping_add(1);
         let lang = self.lang;
-        let view = cx.new(|cx| FsmView::new(lang, cx));
+        let mut load_err: Option<String> = None;
+        let view = cx.new(|cx| match &path {
+            Some(p) => match FsmView::open_path(p, lang, cx) {
+                Ok(v) => v,
+                Err(e) => {
+                    load_err = Some(e);
+                    FsmView::new(lang, cx)
+                }
+            },
+            None => FsmView::new(lang, cx),
+        });
+        if let Some(e) = load_err {
+            self.show_toast(e, ToastTone::Err, cx);
+        }
         let sub = cx.subscribe(
             &view,
             |this: &mut Self, _v, ev: &FsmViewEvent, cx| match ev {
@@ -1327,6 +1379,21 @@ impl Shell {
             Some(tt) => TruthView::from_table(tt, lang, cx),
             None => TruthView::new(lang, cx),
         });
+        self.install_truth_view(view, cx);
+    }
+
+    fn open_truth_table_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let view = cx.new(|cx| TruthView::new(lang, cx));
+        let err = view.update(cx, |v, cx| v.open_path(path, cx).err());
+        if let Some(e) = err {
+            self.show_toast(e, ToastTone::Err, cx);
+        }
+        self.install_truth_view(view, cx);
+    }
+
+    fn install_truth_view(&mut self, view: Entity<TruthView>, cx: &mut Context<Self>) {
         let sub = cx.subscribe(
             &view,
             |this: &mut Self, _v, ev: &TruthViewEvent, cx| match ev {
@@ -1368,6 +1435,36 @@ impl Shell {
         );
         self._subscriptions.push(sub);
         self.truth_view = Some(view);
+        cx.notify();
+    }
+
+    fn open_analysis_view(&mut self, kind: Option<AnalysisKind>, cx: &mut Context<Self>) {
+        self.overlay_seq = self.overlay_seq.wrapping_add(1);
+        let lang = self.lang;
+        let circuit = self.doc.circuit().clone();
+        let library = self.sim_library.clone();
+        let view = cx.new(|cx| AnalysisView::from_circuit(circuit, library, lang, cx));
+        if let Some(kind) = kind {
+            view.update(cx, |v, cx| {
+                v.set_active(kind, cx);
+                v.run(kind, cx);
+            });
+        }
+        let sub = cx.subscribe(
+            &view,
+            |this: &mut Self, _v, ev: &AnalysisViewEvent, cx| match ev {
+                AnalysisViewEvent::Close => {
+                    this.analysis_view = None;
+                    cx.notify();
+                }
+                AnalysisViewEvent::Toast(msg) => {
+                    this.show_toast(msg.clone(), ToastTone::Info, cx);
+                }
+                AnalysisViewEvent::Run(_) => {}
+            },
+        );
+        self._subscriptions.push(sub);
+        self.analysis_view = Some(view);
         cx.notify();
     }
 
@@ -2138,6 +2235,9 @@ impl Shell {
         if let Some(v) = &self.truth_view {
             v.update(cx, |v, cx| v.set_language(lang, cx));
         }
+        if let Some(v) = &self.analysis_view {
+            v.update(cx, |v, cx| v.set_language(lang, cx));
+        }
         if let Some(v) = &self.data_view {
             v.update(cx, |v, cx| v.set_language(lang, cx));
         }
@@ -2632,6 +2732,7 @@ impl Shell {
             C::FsmEditor => self.open_fsm_editor(cx),
             C::HdlExport => self.open_hdl_export(cx),
             C::TruthTable => self.open_truth_table(cx),
+            C::Analysis => self.open_analysis_view(None, cx),
             C::DataEditor => self.open_data_editor(cx),
             C::Attributes => self.open_attributes(cx),
             C::PluginManager => self.open_plugin_manager(cx),
@@ -2957,7 +3058,7 @@ impl Shell {
                 }),
             )
             .child(icon(icon_name, 16.0, s.fg))
-            .child(div().text_size(px(10.0)).child(label));
+            .child(div().text_size(px(theme.sizes.xs)).child(label));
         skin::spring_hover(
             el, key, hovered, s.bg, s.hover_bg, s.bg, s.hover_bg, s.fg, s.hover_fg,
         )
@@ -3279,17 +3380,6 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        |ev: &gpui::MouseDownEvent, window, cx| {
-                            if ev.click_count >= 2 {
-                                window.titlebar_double_click();
-                            } else {
-                                window.start_window_move();
-                            }
-                            cx.stop_propagation();
-                        },
-                    )
                     .child(
                         div()
                             .text_size(px(theme.sizes.sm))
@@ -3862,14 +3952,14 @@ impl Shell {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(theme.sizes.xs - 1.0))
+                    .text_size(px(theme.sizes.xs))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.ink3)
                     .child(label),
             )
             .child(
                 div()
-                    .text_size(px(theme.sizes.xs - 1.0))
+                    .text_size(px(theme.sizes.xs))
                     .text_color(tk.ink3)
                     .child(count.to_string()),
             );
@@ -4375,7 +4465,7 @@ impl Shell {
             .px(px(theme.sizes.sm + 2.0))
             .border_t_1()
             .border_color(tk.line)
-            .text_size(px(11.0))
+            .text_size(px(theme.sizes.xs))
             .text_color(tk.ink2)
             .child(
                 div()
@@ -4551,9 +4641,14 @@ impl Render for Shell {
         if self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false) {
             let now = Instant::now();
             if now.duration_since(self.last_sim_tick) >= Duration::from_millis(SIM_TICK_MS) {
+                let elapsed = now.duration_since(self.last_sim_tick);
                 self.last_sim_tick = now;
                 if let Some(sim) = &mut self.sim {
-                    sim.tick(4);
+                    if sim.has_async_clock() {
+                        sim.tick_async(elapsed);
+                    } else {
+                        sim.tick(4);
+                    }
                 }
                 self.refresh_canvas_levels(cx);
                 if let Some(v) = &self.periph_view {
@@ -4750,6 +4845,19 @@ impl Render for Shell {
             let anim = skin::fade_slide_in(
                 div().child(v.clone()),
                 hover_key(&format!("truth-anim-{seq}")),
+                160,
+                10.0,
+            );
+            let panel = overlay_scrim(&theme, true).child(anim);
+            overlays.push(
+                skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                    .into_any_element(),
+            );
+        }
+        if let Some(v) = &self.analysis_view {
+            let anim = skin::fade_slide_in(
+                div().child(v.clone()),
+                hover_key(&format!("analysis-anim-{seq}")),
                 160,
                 10.0,
             );

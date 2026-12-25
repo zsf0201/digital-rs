@@ -6,7 +6,7 @@
 
 use crate::HdlError;
 use crate::external::external_pins;
-use digital_components::generic::GenericResolver;
+use digital_components::generic::{GenericResolver, ResolvedCircuit};
 use digital_components::pins::{
     ElemPin, PinDir, SplitterPort, custom_element_pins, element_pins, external_ports,
     is_ignored_element, output_bits, parse_splitter_ports, subcircuit_ports,
@@ -14,6 +14,7 @@ use digital_components::pins::{
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::bits::mask;
 use digital_formats::{CircuitData, DigElement, Library};
+use digital_hgs::ObjRef;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -1035,7 +1036,7 @@ fn remove_constant_signals(circuit: &mut HDLCircuit) -> Result<(), HdlError> {
                     let n = &circuit.nodes[nid];
                     n.is_build_in() || n.is_custom() || n.is_splitter_many_to_one()
                 })
-                .unwrap_or(true)
+                .unwrap_or(false)
         });
         if !supported {
             continue;
@@ -1299,9 +1300,30 @@ impl HDLModel {
             circuits: Vec::new(),
             circuit_map: HashMap::new(),
             generic_counter: HashMap::new(),
+            generic_cache: HashMap::new(),
             root: root.clone(),
         };
-        let main = builder.build_circuit(circuit, "main".to_string(), 0, clock_integrator)?;
+        let resolved_top = if circuit.attributes.bool_or("isGeneric", false) {
+            Some(
+                builder
+                    .generic
+                    .resolve_top(circuit, None)
+                    .map_err(|e| HdlError::new(e.message))?,
+            )
+        } else {
+            None
+        };
+        let (top_circuit, top_args): (&CircuitData, &[Option<ObjRef>]) = match &resolved_top {
+            Some(r) => (&r.circuit, &r.elem_args),
+            None => (circuit, &[]),
+        };
+        let main = builder.build_circuit(
+            top_circuit,
+            "main".to_string(),
+            0,
+            clock_integrator,
+            top_args,
+        )?;
         let mut model = HDLModel {
             circuits: builder.circuits,
             main,
@@ -1349,8 +1371,20 @@ struct ModelBuilder<'a> {
     circuits: Vec<HDLCircuit>,
     circuit_map: HashMap<String, CircuitId>,
     generic_counter: HashMap<String, usize>,
+    generic_cache: HashMap<(String, GenericKey), CircuitId>,
     #[allow(dead_code)]
     root: Option<PathBuf>,
+}
+
+/// Cache key for resolved generic circuits (Java `GenericsCache` keyed by
+/// element name and `ResolveGenerics.Args`). Args inherited from a parent
+/// resolution carry per-element host objects, so they never compare equal
+/// across elements; args evaluated from an element's own `generic` code are
+/// identified by that code.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum GenericKey {
+    Parent(ObjRef),
+    Code(String),
 }
 
 struct ChildInfo {
@@ -1358,6 +1392,7 @@ struct ChildInfo {
     #[allow(dead_code)]
     ports: digital_components::pins::Ports,
     generic: bool,
+    elem_args: Vec<Option<ObjRef>>,
 }
 
 impl<'a> ModelBuilder<'a> {
@@ -1367,13 +1402,14 @@ impl<'a> ModelBuilder<'a> {
         element_name: String,
         depth: usize,
         clock_integrator: Option<&mut dyn ClockIntegrator>,
+        elem_args: &[Option<ObjRef>],
     ) -> Result<CircuitId, HdlError> {
         if let Some(&id) = self.circuit_map.get(&element_name) {
             return Ok(id);
         }
         let id = self.circuits.len();
         let mut hc = HDLCircuit::new(element_name.clone(), depth);
-        hc.description = circuit.attributes.string("Description");
+        hc.description = eval_multilingual_content(&circuit.attributes.string("Description"));
         hc.origin = circuit.origin.clone();
         hc.skip_hdl = circuit.attributes.bool_or("skipHDL", false);
         self.circuits.push(hc);
@@ -1382,7 +1418,7 @@ impl<'a> ModelBuilder<'a> {
         // 1. collect pins and child info for every element
         let mut elem_pins: Vec<Vec<ElemPin>> = Vec::with_capacity(circuit.elements.len());
         let mut child_infos: Vec<Option<ChildInfo>> = Vec::with_capacity(circuit.elements.len());
-        for el in &circuit.elements {
+        for (ei, el) in circuit.elements.iter().enumerate() {
             let name = el.element_name.as_str();
             if is_ignored_element(name) || matches!(name, "Break" | "Probe" | "VGA" | "PowerSupply")
             {
@@ -1396,14 +1432,16 @@ impl<'a> ModelBuilder<'a> {
                     .load(name)
                     .map_err(|e| HdlError::new(format!("error loading {name}: {e}")))?;
                 let is_generic = raw.attributes.bool_or("isGeneric", false);
-                let data = if is_generic {
+                let (data, child_args): (CircuitData, Vec<Option<ObjRef>>) = if is_generic {
                     let code = el.attributes.string("generic");
-                    self.generic
-                        .resolve_child(&raw, None, &code)
-                        .map_err(|e| HdlError::new(e.message))?
-                        .circuit
+                    let parent_args = elem_args.get(ei).copied().flatten();
+                    let resolved: ResolvedCircuit = self
+                        .generic
+                        .resolve_child(&raw, parent_args, &code)
+                        .map_err(|e| HdlError::new(e.message))?;
+                    (resolved.circuit, resolved.elem_args)
                 } else {
-                    raw
+                    (raw, Vec::new())
                 };
                 let ports = subcircuit_ports(&data).map_err(|e| HdlError::new(e.message))?;
                 let pins =
@@ -1413,6 +1451,7 @@ impl<'a> ModelBuilder<'a> {
                     data,
                     ports,
                     generic: is_generic,
+                    elem_args: child_args,
                 }));
                 continue;
             }
@@ -1554,7 +1593,9 @@ impl<'a> ModelBuilder<'a> {
                     name: el.attributes.label(),
                     direction: Direction::Out,
                     bits: el.attributes.bits(),
-                    description: nonempty(el.attributes.string("Description")),
+                    description: nonempty(eval_multilingual_content(
+                        &el.attributes.string("Description"),
+                    )),
                     is_clock: name == "Clock",
                     net: pins.first().and_then(|_| pin_net[ei][0]),
                     pin_number: nonempty(el.attributes.string("pinNumber")),
@@ -1576,7 +1617,9 @@ impl<'a> ModelBuilder<'a> {
                     name: el.attributes.label(),
                     direction: Direction::In,
                     bits: el.attributes.bits(),
-                    description: nonempty(el.attributes.string("Description")),
+                    description: nonempty(eval_multilingual_content(
+                        &el.attributes.string("Description"),
+                    )),
                     is_clock: false,
                     net: pins.first().and_then(|_| pin_net[ei][0]),
                     pin_number: nonempty(el.attributes.string("pinNumber")),
@@ -1593,16 +1636,41 @@ impl<'a> ModelBuilder<'a> {
             } else if is_real_element(name) {
                 let child = child_infos[ei].take();
                 let child_id = if let Some(ci) = &child {
-                    let base = clean_name(name);
-                    let child_name = if ci.generic {
-                        let n = self.generic_counter.entry(base.clone()).or_insert(0);
-                        let cname = format!("{base}_gen{}", *n);
-                        *n += 1;
-                        cname
+                    if ci.generic {
+                        let key = match elem_args.get(ei).copied().flatten() {
+                            Some(o) => GenericKey::Parent(o),
+                            None => {
+                                GenericKey::Code(el.attributes.string("generic").trim().to_string())
+                            }
+                        };
+                        let cache_key = (name.to_string(), key);
+                        if let Some(&cid) = self.generic_cache.get(&cache_key) {
+                            Some(cid)
+                        } else {
+                            let base = clean_name(&name[..name.len() - 4]);
+                            let n = self.generic_counter.entry(base.clone()).or_insert(0);
+                            let child_name = format!("{base}_gen{n}.dig");
+                            *n += 1;
+                            let cid = self.build_circuit(
+                                &ci.data,
+                                child_name,
+                                depth + 1,
+                                None,
+                                &ci.elem_args,
+                            )?;
+                            self.generic_cache.insert(cache_key, cid);
+                            Some(cid)
+                        }
                     } else {
-                        base
-                    };
-                    Some(self.build_circuit(&ci.data, child_name, depth + 1, None)?)
+                        let child_name = clean_name(name);
+                        Some(self.build_circuit(
+                            &ci.data,
+                            child_name,
+                            depth + 1,
+                            None,
+                            &ci.elem_args,
+                        )?)
+                    }
                 } else {
                     None
                 };
@@ -1769,7 +1837,8 @@ impl<'a> ModelBuilder<'a> {
         circuit: CircuitId,
     ) -> Result<NodeId, HdlError> {
         let name = el.element_name.as_str();
-        let attrs = el.attributes.clone();
+        let mut attrs = el.attributes.clone();
+        normalize_data_attr(&mut attrs);
         let mut inputs: Vec<PortId> = Vec::new();
         let mut outputs: Vec<PortId> = Vec::new();
         let mut in_outputs: Vec<PortId> = Vec::new();
@@ -1987,6 +2056,50 @@ fn nonempty(s: String) -> Option<String> {
     if s.trim().is_empty() { None } else { Some(s) }
 }
 
+/// Java `Lang.evalMultilingualContent(text)` for the default `en` language:
+/// selects the `{{en ...}}` block, falling back to the text before the first
+/// `{{` block.
+fn eval_multilingual_content(text: &str) -> String {
+    let Some(mut pos) = text.find("{{") else {
+        return text.to_string();
+    };
+    let def = text[..pos].trim().to_string();
+    loop {
+        let bytes = text.as_bytes();
+        let mut p2 = pos + 1;
+        let mut count = 1i32;
+        while count > 0 {
+            if p2 >= bytes.len() {
+                p2 = 1;
+                break;
+            }
+            match bytes[p2] {
+                b'{' => count += 1,
+                b'}' => count -= 1,
+                _ => {}
+            }
+            p2 += 1;
+        }
+        if p2 < 2 {
+            return def;
+        }
+        p2 -= 2;
+        if p2 > pos + 3 {
+            if let Some(lang) = text.get(pos + 2..pos + 4)
+                && lang.eq_ignore_ascii_case("en")
+            {
+                return text[pos + 4..p2].trim().to_string();
+            }
+            match text[p2..].find("{{") {
+                Some(off) => pos = p2 + off,
+                None => return def,
+            }
+        } else {
+            return def;
+        }
+    }
+}
+
 fn parse_int(s: &str) -> Option<i64> {
     let t = s.trim();
     if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
@@ -1994,6 +2107,52 @@ fn parse_int(s: &str) -> Option<i64> {
     } else {
         t.parse::<i64>().ok()
     }
+}
+
+/// Normalizes a `Data` attribute to Java `DataField` semantics: the XML text
+/// is a comma separated list of hex words (`count*word` repeats allowed) and
+/// trailing zero words are trimmed. The normalized text is written as decimal
+/// words so the HDL template evaluator's generic number decoder reads it back
+/// unchanged.
+fn normalize_data_attr(attrs: &mut Attrs) {
+    let Some(value) = attrs.get("Data") else {
+        return;
+    };
+    let text = value.as_text().to_string();
+    if text.trim().is_empty() && !value.children().is_empty() {
+        return;
+    }
+    let mut values: Vec<u64> = Vec::new();
+    for tok in text.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let (count, word) = match t.find('*') {
+            Some(p) => (
+                t[..p].trim().parse::<usize>().unwrap_or(1),
+                t[p + 1..].trim(),
+            ),
+            None => (1, t),
+        };
+        let word = word
+            .strip_prefix("0x")
+            .or_else(|| word.strip_prefix("0X"))
+            .unwrap_or(word);
+        let v = u64::from_str_radix(word, 16).unwrap_or(0);
+        for _ in 0..count {
+            values.push(v);
+        }
+    }
+    while values.last() == Some(&0) {
+        values.pop();
+    }
+    let normalized = values
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    attrs.insert("Data", AttrValue::text(normalized));
 }
 
 fn is_real_element(name: &str) -> bool {

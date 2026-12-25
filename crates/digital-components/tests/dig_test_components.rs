@@ -604,3 +604,213 @@ fn rom_file_locator_recovers_basename_beside_circuit() {
     assert_eq!(model.read_value(model.test_outputs[0].id).value(), 0x22);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn div_unsigned_and_signed_remainder() {
+    let mut c = C::default();
+    let d = c.add("Div", (200, 200), vec![("Bits", "int", "4")]);
+    c.in_at("A", c.p(d, "a"), Some("4"));
+    c.in_at("B", c.p(d, "b"), Some("4"));
+    c.out_at("Q", c.p(d, "q"), Some("4"));
+    c.out_at("R", c.p(d, "r"), Some("4"));
+    c.assert_pass("A B Q R\n7 2 3 1\n15 3 5 0\n7 0 7 0\n9 4 2 1\n");
+
+    let mut c = C::default();
+    let d = c.add(
+        "Div",
+        (200, 200),
+        vec![
+            ("Bits", "int", "4"),
+            ("Signed", "boolean", "true"),
+            ("remainderPositive", "boolean", "true"),
+        ],
+    );
+    c.in_at("A", c.p(d, "a"), Some("4"));
+    c.in_at("B", c.p(d, "b"), Some("4"));
+    c.out_at("Q", c.p(d, "q"), Some("4"));
+    c.out_at("R", c.p(d, "r"), Some("4"));
+    // -7 / 2 = -4 rem 1 (positive remainder); -7 / -2 = 4 rem 1.
+    c.assert_pass("A B Q R\n9 2 12 1\n9 14 4 1\n7 2 3 1\n");
+
+    let mut c = C::default();
+    let d = c.add(
+        "Div",
+        (200, 200),
+        vec![
+            ("Bits", "int", "4"),
+            ("Signed", "boolean", "true"),
+            ("remainderPositive", "boolean", "false"),
+        ],
+    );
+    c.in_at("A", c.p(d, "a"), Some("4"));
+    c.in_at("B", c.p(d, "b"), Some("4"));
+    c.out_at("Q", c.p(d, "q"), Some("4"));
+    c.out_at("R", c.p(d, "r"), Some("4"));
+    // -7 / 2 = -3 rem -1 (two's complement 13 / 15).
+    c.assert_pass("A B Q R\n9 2 13 15\n");
+}
+
+#[test]
+fn barrel_shifter_modes_and_directions() {
+    let mut c = C::default();
+    let b = c.add("BarrelShifter", (200, 200), vec![("Bits", "int", "8")]);
+    c.in_at("X", c.p(b, "in"), Some("8"));
+    c.in_at("S", c.p(b, "shift"), Some("4"));
+    c.out_at("Y", c.p(b, "out"), Some("8"));
+    c.assert_pass("X S Y\n129 1 2\n129 2 4\n255 4 240\n129 8 0\n");
+
+    let mut c = C::default();
+    let b = c.add(
+        "BarrelShifter",
+        (200, 200),
+        vec![("Bits", "int", "8"), ("direction", "string", "right")],
+    );
+    c.in_at("X", c.p(b, "in"), Some("8"));
+    c.in_at("S", c.p(b, "shift"), Some("4"));
+    c.out_at("Y", c.p(b, "out"), Some("8"));
+    c.assert_pass("X S Y\n129 1 64\n129 2 32\n255 4 15\n");
+
+    let mut c = C::default();
+    let b = c.add(
+        "BarrelShifter",
+        (200, 200),
+        vec![
+            ("Bits", "int", "8"),
+            ("barrelShifterMode", "string", "rotate"),
+        ],
+    );
+    c.in_at("X", c.p(b, "in"), Some("8"));
+    c.in_at("S", c.p(b, "shift"), Some("4"));
+    c.out_at("Y", c.p(b, "out"), Some("8"));
+    c.assert_pass("X S Y\n129 1 3\n129 2 6\n129 8 129\n");
+
+    let mut c = C::default();
+    let b = c.add(
+        "BarrelShifter",
+        (200, 200),
+        vec![
+            ("Bits", "int", "8"),
+            ("direction", "string", "right"),
+            ("barrelShifterMode", "string", "arithmetic"),
+        ],
+    );
+    c.in_at("X", c.p(b, "in"), Some("8"));
+    c.in_at("S", c.p(b, "shift"), Some("4"));
+    c.out_at("Y", c.p(b, "out"), Some("8"));
+    c.assert_pass("X S Y\n129 1 192\n129 2 224\n127 1 63\n");
+
+    let mut c = C::default();
+    let b = c.add(
+        "BarrelShifter",
+        (200, 200),
+        vec![
+            ("Bits", "int", "8"),
+            ("direction", "string", "right"),
+            ("barrelSigned", "boolean", "true"),
+        ],
+    );
+    c.in_at("X", c.p(b, "in"), Some("8"));
+    c.in_at("S", c.p(b, "shift"), Some("5"));
+    c.out_at("Y", c.p(b, "out"), Some("8"));
+    // shift = -1 (31 in 5 bits) with direction right -> shift left by 1.
+    c.assert_pass("X S Y\n129 31 2\n");
+}
+
+#[test]
+fn rom_dual_port_reads_and_high_z() {
+    let mut c = C::default();
+    let r = c.add(
+        "ROMDualPort",
+        (200, 200),
+        vec![
+            ("Bits", "int", "8"),
+            ("AddrBits", "int", "2"),
+            ("Data", "data", "1,2,3,4"),
+        ],
+    );
+    c.in_at("A1", c.p(r, "A1"), Some("2"));
+    c.in_at("S1", c.p(r, "s1"), None);
+    c.in_at("A2", c.p(r, "A2"), Some("2"));
+    c.in_at("S2", c.p(r, "s2"), None);
+    c.out_at("D1", c.p(r, "D1"), Some("8"));
+    c.out_at("D2", c.p(r, "D2"), Some("8"));
+    c.assert_pass("A1 S1 A2 S2 D1 D2\n1 1 3 1 2 4\n0 0 2 1 z 3\n2 1 0 0 3 z\n");
+}
+
+#[test]
+fn switch_dt_connects_a_to_c_when_open() {
+    let mut c = C::default();
+    let s = c.add("SwitchDT", (200, 200), vec![]);
+    c.in_at("A", c.p(s, "A1"), None);
+    c.out_at("B", c.p(s, "B1"), None);
+    c.out_at("C", c.p(s, "C1"), None);
+    c.assert_pass("A B C\n1 z 1\n0 z 0\n");
+}
+
+#[test]
+fn button_dip_switch_and_leds() {
+    let mut c = C::default();
+    let b = c.add("Button", (200, 200), vec![]);
+    c.out_at("Y", c.p(b, "out"), None);
+    let i = c.add("In", (200, 300), vec![("Label", "string", "X")]);
+    c.out_at("Z", c.p(i, "out"), None);
+    c.assert_pass("X Y Z\n0 0 0\n1 0 1\n");
+
+    let mut c = C::default();
+    let b = c.add("Button", (200, 200), vec![("activeLow", "boolean", "true")]);
+    c.out_at("Y", c.p(b, "out"), None);
+    let i = c.add("In", (200, 300), vec![("Label", "string", "X")]);
+    c.out_at("Z", c.p(i, "out"), None);
+    c.assert_pass("X Y Z\n0 1 0\n1 1 1\n");
+
+    let mut c = C::default();
+    let d = c.add("DipSwitch", (200, 200), vec![]);
+    c.out_at("Y", c.p(d, "out"), None);
+    let i = c.add("In", (200, 300), vec![("Label", "string", "X")]);
+    c.out_at("Z", c.p(i, "out"), None);
+    c.assert_pass("X Y Z\n0 0 0\n1 0 1\n");
+
+    let mut c = C::default();
+    let d = c.add(
+        "DipSwitch",
+        (200, 200),
+        vec![("dipDefault", "boolean", "true")],
+    );
+    c.out_at("Y", c.p(d, "out"), None);
+    let i = c.add("In", (200, 300), vec![("Label", "string", "X")]);
+    c.out_at("Z", c.p(i, "out"), None);
+    c.assert_pass("X Y Z\n0 1 0\n1 1 1\n");
+
+    let mut c = C::default();
+    let l = c.add(
+        "PolarityAwareLED",
+        (200, 200),
+        vec![("Label", "string", "LED")],
+    );
+    c.in_at("A", c.p(l, "A"), None);
+    c.in_at("C", c.p(l, "C"), None);
+    c.assert_pass("A C LED\n1 0 1\n0 1 0\n");
+
+    let mut c = C::default();
+    let l = c.add("ButtonLED", (200, 200), vec![("Label", "string", "BTN")]);
+    c.in_at("L", c.p(l, "in"), None);
+    c.out_at("Y", c.p(l, "out"), None);
+    c.assert_pass("L Y\n0 0\n1 0\n");
+
+    let mut c = C::default();
+    let l = c.add(
+        "ButtonLED",
+        (200, 200),
+        vec![("activeLow", "boolean", "true")],
+    );
+    c.in_at("L", c.p(l, "in"), None);
+    c.out_at("Y", c.p(l, "out"), None);
+    c.assert_pass("L Y\n0 1\n1 1\n");
+
+    let mut c = C::default();
+    let l = c.add("RGBLED", (200, 200), vec![("Bits", "int", "4")]);
+    c.in_at("R", c.p(l, "R"), Some("4"));
+    c.in_at("G", c.p(l, "G"), Some("4"));
+    c.in_at("B", c.p(l, "B"), Some("4"));
+    let _ = c.model();
+}

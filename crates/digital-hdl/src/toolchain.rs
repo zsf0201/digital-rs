@@ -8,6 +8,7 @@ use digital_formats::{CircuitData, Library};
 use digital_hgs::{Env, EvalError, Host, ObjRef, Value, Vm};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command as ProcessCommand;
 
 #[derive(Clone, Debug, Default)]
 pub struct Command {
@@ -548,6 +549,323 @@ pub fn write_hdl_file(
     }
 }
 
+// ---------------------------------------------------------------------------
+// External HDL toolchain helpers (GHDL / Icarus Verilog)
+// ---------------------------------------------------------------------------
+
+/// GHDL flags used for the generated VHDL (`--std=02 --ieee=synopsys`).
+pub const GHDL_OPTIONS: &[&str] = &["--std=02", "--ieee=synopsys"];
+
+/// Detected external HDL tools.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HdlTools {
+    pub ghdl: Option<PathBuf>,
+    pub iverilog: Option<PathBuf>,
+    pub vvp: Option<PathBuf>,
+}
+
+impl HdlTools {
+    /// Probes environment variables, `PATH` and common install locations.
+    pub fn detect() -> Self {
+        let iverilog = find_iverilog();
+        let vvp = find_vvp_for(iverilog.as_deref());
+        HdlTools {
+            ghdl: find_ghdl(),
+            iverilog,
+            vvp,
+        }
+    }
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+        #[cfg(windows)]
+        if !name.to_ascii_lowercase().ends_with(".exe") {
+            let exe = dir.join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+fn find_tool(env_key: &str, names: &[&str], extra: &[&str]) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(env_key) {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for name in names {
+        let p = Path::new(name);
+        if p.is_absolute() {
+            if p.is_file() {
+                return Some(p.to_path_buf());
+            }
+        } else if let Some(found) = find_in_path(name) {
+            return Some(found);
+        }
+    }
+    for e in extra {
+        let p = Path::new(e);
+        if p.is_file() {
+            return Some(p.to_path_buf());
+        }
+    }
+    None
+}
+
+/// Scans the WinGet package directory for a GHDL installation.
+fn find_winget_ghdl() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let packages = PathBuf::from(local)
+        .join("Microsoft")
+        .join("WinGet")
+        .join("Packages");
+    let entries = std::fs::read_dir(packages).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("ghdl.ghdl") {
+            let bin = entry.path().join("bin");
+            for exe in ["ghdl.exe", "ghdl"] {
+                let cand = bin.join(exe);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Locates GHDL: `DIGITAL_RS_GHDL`, `ghdl` on `PATH`, WinGet packages, or
+/// common install locations.
+pub fn find_ghdl() -> Option<PathBuf> {
+    find_tool(
+        "DIGITAL_RS_GHDL",
+        &["ghdl.exe", "ghdl"],
+        &[
+            r"C:\Program Files\ghdl\bin\ghdl.exe",
+            r"C:\msys64\ucrt64\bin\ghdl.exe",
+            r"C:\msys64\mingw64\bin\ghdl.exe",
+        ],
+    )
+    .or_else(find_winget_ghdl)
+}
+
+/// Locates Icarus Verilog: `DIGITAL_RS_IVERILOG`, `iverilog` on `PATH`, or
+/// common install locations.
+pub fn find_iverilog() -> Option<PathBuf> {
+    find_tool(
+        "DIGITAL_RS_IVERILOG",
+        &["iverilog.exe", "iverilog"],
+        &[
+            r"E:\tools\iverilog\bin\iverilog.exe",
+            r"C:\iverilog\bin\iverilog.exe",
+            r"C:\Program Files\iverilog\bin\iverilog.exe",
+        ],
+    )
+}
+
+/// Locates `vvp`, preferring the sibling of the given `iverilog` executable.
+pub fn find_vvp_for(iverilog: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("DIGITAL_RS_VVP") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(iv) = iverilog
+        && let Some(dir) = iv.parent()
+    {
+        for name in ["vvp.exe", "vvp"] {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    find_tool(
+        "DIGITAL_RS_VVP",
+        &["vvp.exe", "vvp"],
+        &[
+            r"E:\tools\iverilog\bin\vvp.exe",
+            r"C:\iverilog\bin\vvp.exe",
+            r"C:\Program Files\iverilog\bin\vvp.exe",
+        ],
+    )
+}
+
+/// Locates `vvp` using the detected `iverilog` installation.
+pub fn find_vvp() -> Option<PathBuf> {
+    find_vvp_for(find_iverilog().as_deref())
+}
+
+/// Like [`find_ghdl`] but returns a readable error when GHDL is missing.
+pub fn require_ghdl() -> Result<PathBuf, HdlError> {
+    find_ghdl().ok_or_else(|| {
+        HdlError::new("GHDL is not installed! Set DIGITAL_RS_GHDL or add ghdl to PATH.")
+    })
+}
+
+/// Like [`find_iverilog`] but returns a readable error when Icarus Verilog is
+/// missing.
+pub fn require_iverilog() -> Result<PathBuf, HdlError> {
+    find_iverilog().ok_or_else(|| {
+        HdlError::new(
+            "Icarus Verilog is not installed! Set DIGITAL_RS_IVERILOG or add iverilog to PATH.",
+        )
+    })
+}
+
+/// Runs an external tool with `args` in `cwd`, returning the combined
+/// stdout/stderr text. A non-zero exit code is reported as an error that
+/// includes the exit code and the captured output.
+pub fn run_tool(tool: &Path, args: &[&str], cwd: &Path) -> Result<String, HdlError> {
+    let mut cmd = ProcessCommand::new(tool);
+    cmd.args(args);
+    if !cwd.as_os_str().is_empty() {
+        cmd.current_dir(cwd);
+    }
+    let output = cmd.output().map_err(|e| {
+        HdlError::new(format!(
+            "Could not start process {} {}: {e}",
+            tool.display(),
+            args.join(" ")
+        ))
+    })?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() {
+        let code = output
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "?".to_string());
+        return Err(HdlError::new(format!(
+            "{} exited with code {code}:\n{text}",
+            tool.display()
+        )));
+    }
+    Ok(text)
+}
+
+/// Runs GHDL with `args` in `cwd` (wrapper around [`run_tool`]).
+pub fn run_ghdl(ghdl: &Path, args: &[&str], cwd: &Path) -> Result<String, HdlError> {
+    run_tool(ghdl, args, cwd).map_err(|e| HdlError::new(format!("GHDL: {}", e.0)))
+}
+
+/// Runs Icarus Verilog with `args` in `cwd` (wrapper around [`run_tool`]).
+pub fn run_iverilog(iverilog: &Path, args: &[&str], cwd: &Path) -> Result<String, HdlError> {
+    run_tool(iverilog, args, cwd).map_err(|e| HdlError::new(format!("Icarus Verilog: {}", e.0)))
+}
+
+/// Runs `vvp` with `args` in `cwd` (wrapper around [`run_tool`]).
+pub fn run_vvp(vvp: &Path, args: &[&str], cwd: &Path) -> Result<String, HdlError> {
+    run_tool(vvp, args, cwd).map_err(|e| HdlError::new(format!("vvp: {}", e.0)))
+}
+
+/// Analyzes a VHDL file with GHDL (`ghdl -a --std=02 --ieee=synopsys`).
+pub fn ghdl_analyze(ghdl: &Path, file: &str, cwd: &Path) -> Result<String, HdlError> {
+    let mut args = vec!["-a"];
+    args.extend_from_slice(GHDL_OPTIONS);
+    args.push(file);
+    run_ghdl(ghdl, &args, cwd)
+}
+
+/// Elaborates a VHDL top entity with GHDL (`ghdl -e`).
+pub fn ghdl_elaborate(ghdl: &Path, top: &str, cwd: &Path) -> Result<String, HdlError> {
+    let mut args = vec!["-e"];
+    args.extend_from_slice(GHDL_OPTIONS);
+    args.push(top);
+    run_ghdl(ghdl, &args, cwd)
+}
+
+/// Runs a VHDL simulation with GHDL (`ghdl -r`).
+pub fn ghdl_simulate(ghdl: &Path, top: &str, cwd: &Path) -> Result<String, HdlError> {
+    let mut args = vec!["-r"];
+    args.extend_from_slice(GHDL_OPTIONS);
+    args.push(top);
+    run_ghdl(ghdl, &args, cwd)
+}
+
+/// Compiles Verilog sources with Icarus Verilog (`iverilog -g2012 -o out`).
+pub fn iverilog_compile(
+    iverilog: &Path,
+    sources: &[&str],
+    out: &str,
+    cwd: &Path,
+) -> Result<String, HdlError> {
+    let mut args = vec!["-g2012", "-o", out];
+    args.extend_from_slice(sources);
+    run_iverilog(iverilog, &args, cwd)
+}
+
+/// Runs a compiled Verilog simulation with `vvp`.
+pub fn vvp_simulate(vvp: &Path, vvp_file: &str, cwd: &Path) -> Result<String, HdlError> {
+    run_vvp(vvp, &[vvp_file], cwd)
+}
+
+/// Writes `vhdl` as `design.vhdl`, analyzes and elaborates `top`, then
+/// compiles and runs every test bench with GHDL. Returns each test bench's
+/// output; an assertion error is reported as an error.
+pub fn compile_and_simulate_vhdl(
+    ghdl: &Path,
+    vhdl: &str,
+    top: &str,
+    testbenches: &[(String, String)],
+    cwd: &Path,
+) -> Result<Vec<(String, String)>, HdlError> {
+    std::fs::write(cwd.join("design.vhdl"), vhdl)
+        .map_err(|e| HdlError::new(format!("could not write design.vhdl: {e}")))?;
+    ghdl_analyze(ghdl, "design.vhdl", cwd)?;
+    ghdl_elaborate(ghdl, top, cwd)?;
+    let mut results = Vec::new();
+    for (name, content) in testbenches {
+        std::fs::write(cwd.join(name), content)
+            .map_err(|e| HdlError::new(format!("could not write {name}: {e}")))?;
+        ghdl_analyze(ghdl, name, cwd)?;
+        let module = name.strip_suffix(".vhdl").unwrap_or(name);
+        ghdl_elaborate(ghdl, module, cwd)?;
+        let out = ghdl_simulate(ghdl, module, cwd)?;
+        if out.contains("(assertion error)") {
+            return Err(HdlError::new(format!(
+                "GHDL testbench {module} reported an assertion error:\n{out}"
+            )));
+        }
+        results.push((module.to_string(), out));
+    }
+    Ok(results)
+}
+
+/// Writes `verilog` as `design.v`, compiles it together with `testbenches`
+/// using Icarus Verilog and runs the simulation with `vvp`.
+pub fn compile_and_simulate_verilog(
+    iverilog: &Path,
+    vvp: &Path,
+    verilog: &str,
+    testbenches: &[(String, String)],
+    cwd: &Path,
+) -> Result<String, HdlError> {
+    std::fs::write(cwd.join("design.v"), verilog)
+        .map_err(|e| HdlError::new(format!("could not write design.v: {e}")))?;
+    let mut sources = vec!["design.v".to_string()];
+    for (name, content) in testbenches {
+        std::fs::write(cwd.join(name), content)
+            .map_err(|e| HdlError::new(format!("could not write {name}: {e}")))?;
+        sources.push(name.clone());
+    }
+    let source_refs: Vec<&str> = sources.iter().map(|s| s.as_str()).collect();
+    iverilog_compile(iverilog, &source_refs, "sim.vvp", cwd)?;
+    vvp_simulate(vvp, "sim.vvp", cwd)
+}
+
 /// Helper for tests: parse attributes from a simple key/value list.
 pub fn attrs_from_pairs(pairs: &[(&str, &str)]) -> Attrs {
     let mut a = Attrs::new();
@@ -555,4 +873,60 @@ pub fn attrs_from_pairs(pairs: &[(&str, &str)]) -> Attrs {
         a.insert(*k, digital_core::attrs::AttrValue::text(*v));
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_tool_reports_missing_program() {
+        let err = run_tool(
+            Path::new("digital_rs_no_such_tool_xyz"),
+            &[],
+            Path::new("."),
+        )
+        .unwrap_err();
+        assert!(
+            err.0.contains("Could not start process"),
+            "error: {}",
+            err.0
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn run_tool_returns_output_and_reports_exit_code() {
+        let cmd = std::env::var_os("COMSPEC")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("cmd.exe"));
+        let out = run_tool(&cmd, &["/C", "echo hello"], Path::new(".")).unwrap();
+        assert!(out.contains("hello"), "output: {out}");
+        let err = run_tool(&cmd, &["/C", "exit 3"], Path::new(".")).unwrap_err();
+        assert!(err.0.contains("exited with code 3"), "error: {}", err.0);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn run_tool_returns_output_and_reports_exit_code() {
+        let out = run_tool(Path::new("sh"), &["-c", "echo hello"], Path::new(".")).unwrap();
+        assert!(out.contains("hello"), "output: {out}");
+        let err = run_tool(Path::new("sh"), &["-c", "exit 3"], Path::new(".")).unwrap_err();
+        assert!(err.0.contains("exited with code 3"), "error: {}", err.0);
+    }
+
+    #[test]
+    fn detected_tools_are_consistent() {
+        let tools = HdlTools::detect();
+        if let Some(iv) = &tools.iverilog {
+            assert!(
+                tools.vvp.is_some(),
+                "iverilog at {} but vvp not found",
+                iv.display()
+            );
+        }
+        if let Some(g) = &tools.ghdl {
+            assert!(g.is_file(), "ghdl path is not a file: {}", g.display());
+        }
+    }
 }

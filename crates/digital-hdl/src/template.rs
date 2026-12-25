@@ -244,6 +244,10 @@ fn parse_hex_file(text: &str, data_bits: u32) -> Vec<i64> {
             }
         }
     }
+    // Java `FunctionLoadHex` calls `DataField.trim()`: drop trailing zeros.
+    while out.last() == Some(&0) {
+        out.pop();
+    }
     out
 }
 

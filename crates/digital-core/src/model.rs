@@ -41,6 +41,16 @@ pub struct ClockRef {
     pub run_real_time: bool,
 }
 
+/// Async sequential clock metadata (Java `AsyncSeq` / `Model.asyncInfos`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsyncInfo {
+    /// Clock frequency in Hz; `0` when `run_real_time` is false (Java
+    /// `AsyncSeq.getFrequency()`).
+    pub frequency: u32,
+    /// Whether the `runRealTime` attribute was set.
+    pub run_real_time: bool,
+}
+
 /// How a named signal can be set by a test initializer (`init X=value;`),
 /// mirroring the optional `Signal.Setter` of the Java implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -515,6 +525,10 @@ pub struct Model {
     pub outputs: Vec<SignalRef>,
     pub test_outputs: Vec<SignalRef>,
     pub clocks: Vec<ClockRef>,
+    /// Async sequential clock info (`AsyncSeq` element), if present.
+    pub async_info: Option<AsyncInfo>,
+    /// Java `Model.asyncMode`: set when an `AsyncSeq` element is present.
+    pub async_mode: bool,
     /// All named signals in registration order (Java `Model.signals`).
     pub registered_signals: Vec<SignalRegistration>,
     /// Java `Statistics` node contributions recorded while building.
@@ -560,6 +574,8 @@ impl Model {
             outputs: Vec::new(),
             test_outputs: Vec::new(),
             clocks: Vec::new(),
+            async_info: None,
+            async_mode: false,
             registered_signals: Vec::new(),
             stats_entries: Vec::new(),
             resets: Vec::new(),
@@ -800,6 +816,40 @@ impl Model {
                 run_real_time,
             });
         }
+    }
+
+    /// Java `Model.setAsyncInfos(AsyncSeq)`: records the async sequential
+    /// clock element's configuration.
+    pub fn set_async_infos(&mut self, info: AsyncInfo) {
+        self.async_info = Some(info);
+    }
+
+    /// Java `Model.getAsyncInfos()`.
+    pub fn async_infos(&self) -> Option<&AsyncInfo> {
+        self.async_info.as_ref()
+    }
+
+    /// Java `Model.setAsyncMode()`: the circuit is not expected to reach a
+    /// stable state after the reset gates are released.
+    pub fn set_async_mode(&mut self) -> &mut Self {
+        self.async_mode = true;
+        self
+    }
+
+    /// Whether async mode was enabled (Java `Model.asyncMode`).
+    pub fn is_async_mode(&self) -> bool {
+        self.async_mode
+    }
+
+    /// True when an `AsyncSeq` element requests a real-time async clock
+    /// (`frequency > 0`), i.e. Java `Main` starts `AsyncSequentialClock`.
+    pub fn has_async_clock(&self) -> bool {
+        self.async_info.is_some_and(|i| i.frequency > 0)
+    }
+
+    /// The async clock frequency in Hz (`0` when absent or not real time).
+    pub fn async_frequency(&self) -> u32 {
+        self.async_info.map(|i| i.frequency).unwrap_or(0)
     }
 
     /// Java `Model.getSignalSetter(name)` + `Signal.Setter.set(value, highZ)`.
@@ -1078,7 +1128,11 @@ impl Model {
                     let value = u64::from(reset.invert_out);
                     let _ = self.drive(reset.id, value, 0);
                 }
-                self.do_step_internal(false);
+                if self.async_mode {
+                    self.do_micro_step(false);
+                } else {
+                    self.do_step_internal(false);
+                }
             }
             self.state = ModelState::Running;
         }
@@ -1574,6 +1628,97 @@ mod tests {
         m.init_noise(false);
         assert!(m.error().is_some());
         assert_eq!(m.error().unwrap().message, "Logic seems to oscillate.");
+    }
+
+    #[test]
+    fn async_info_queries() {
+        let mut m = Model::new();
+        assert!(m.async_infos().is_none());
+        assert!(!m.has_async_clock());
+        assert_eq!(m.async_frequency(), 0);
+        assert!(!m.is_async_mode());
+        m.set_async_infos(AsyncInfo {
+            frequency: 0,
+            run_real_time: false,
+        });
+        assert_eq!(
+            m.async_infos(),
+            Some(&AsyncInfo {
+                frequency: 0,
+                run_real_time: false
+            })
+        );
+        assert!(!m.has_async_clock());
+        m.set_async_infos(AsyncInfo {
+            frequency: 1000,
+            run_real_time: true,
+        });
+        assert_eq!(m.async_frequency(), 1000);
+        assert!(m.has_async_clock());
+        assert!(m.async_infos().unwrap().run_real_time);
+        m.set_async_mode();
+        assert!(m.is_async_mode());
+    }
+
+    struct GatedOscillator {
+        reset: SignalId,
+        a: SignalId,
+        cached_reset: u64,
+        cached_a: u64,
+    }
+    impl Node for GatedOscillator {
+        fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+            self.cached_reset = signals[self.reset].get_value();
+            self.cached_a = signals[self.a].get_value();
+            Ok(())
+        }
+        fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+            let v = if self.cached_reset != 0 {
+                1 - self.cached_a
+            } else {
+                0
+            };
+            ctx.set(signals, self.a, v)
+        }
+    }
+
+    fn gated_oscillator_model(async_mode: bool) -> Model {
+        let mut m = Model::new();
+        let r = m.new_signal("r", 1);
+        let a = m.new_signal("a", 1);
+        m.add_node(
+            &[r, a],
+            Box::new(GatedOscillator {
+                reset: r,
+                a,
+                cached_reset: 0,
+                cached_a: 0,
+            }),
+        );
+        m.add_reset(r, true);
+        m.oscillation_detection_counter = 50;
+        if async_mode {
+            m.set_async_mode();
+        }
+        m.init_noise(false);
+        m
+    }
+
+    #[test]
+    fn async_mode_releases_reset_with_one_micro_step() {
+        let m = gated_oscillator_model(true);
+        assert!(m.error().is_none(), "{:?}", m.error());
+        assert_eq!(m.signals[1].get_value(), 1);
+        assert_eq!(m.step_counter, 2);
+    }
+
+    #[test]
+    fn sync_mode_releases_reset_with_full_step() {
+        let m = gated_oscillator_model(false);
+        assert_eq!(
+            m.error().map(|e| e.message.as_str()),
+            Some("Logic seems to oscillate.")
+        );
     }
 
     #[test]

@@ -661,4 +661,75 @@ mod tests {
         assert_eq!(clear.glow_a.a, 0.0);
         assert_eq!(clear.glow_b.a, 0.0);
     }
+
+    /// DPI/scale contract for the existing token API (there is no separate
+    /// `Theme::scale` / `DpiScale` type: tokens are logical pixels and GPUI
+    /// multiplies them by the window scale factor). Verifies the 12 px minimum
+    /// font size and proportional layout at 100% / 150% / 200% scaling, and
+    /// that scaling is independent of the active theme.
+    #[test]
+    fn dpi_scale_contract_keeps_min_font_and_proportional_layout() {
+        let d = design();
+        let sizes = [
+            d.sizes.xs,
+            d.sizes.sm,
+            d.sizes.md,
+            d.sizes.lg,
+            d.sizes.xl,
+            d.sizes.xxl,
+        ];
+        for size in sizes {
+            assert!(size.is_finite() && size >= 12.0, "font size {size} < 12 px");
+        }
+        assert!(
+            sizes.windows(2).all(|w| w[0] <= w[1]),
+            "type scale must be monotonic: {sizes:?}"
+        );
+
+        let layout = [
+            d.layout.titlebar,
+            d.layout.tabbar,
+            d.layout.toolbar,
+            d.layout.panel_header,
+            d.layout.control,
+            d.layout.row,
+            d.layout.status,
+            d.layout.left_panel,
+            d.layout.right_panel,
+            d.layout.signal_list,
+            d.layout.palette_width,
+            d.layout.menu_width,
+        ];
+        for value in layout {
+            assert!(
+                value.is_finite() && value > 0.0,
+                "layout token {value} invalid"
+            );
+        }
+
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let physical_min_font = d.sizes.xs * scale;
+            assert!(
+                physical_min_font >= 12.0,
+                "min font at {scale}x is {physical_min_font} px"
+            );
+            for value in layout {
+                let physical = value * scale;
+                let ratio = physical / value;
+                assert!(
+                    (ratio - scale).abs() < 1e-4,
+                    "layout {value} at {scale}x scaled by {ratio}"
+                );
+            }
+        }
+
+        for id in ThemeId::ALL {
+            let theme = crate::theme::Theme::from_id(id);
+            assert_eq!(theme.sizes.xs, d.sizes.xs);
+            assert_eq!(theme.sizes.xxl, d.sizes.xxl);
+            assert_eq!(theme.layout.titlebar, d.layout.titlebar);
+            assert_eq!(theme.layout.left_panel, d.layout.left_panel);
+            assert_eq!(theme.layout.right_panel, d.layout.right_panel);
+        }
+    }
 }

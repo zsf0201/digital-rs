@@ -574,7 +574,7 @@ fn apply_stored_roms(elements: &mut [FlatElement], circuit: &CircuitData) -> Cor
     }
     for fe in elements.iter_mut() {
         let name = fe.el.element_name.as_str();
-        if !matches!(name, "ROM" | "EEPROM" | "EEPROMDualPort") {
+        if !matches!(name, "ROM" | "ROMDualPort" | "EEPROM" | "EEPROMDualPort") {
             continue;
         }
         let label = fe.el.attributes.label();
@@ -952,7 +952,7 @@ fn build_into_with_probes(
                 model.add_stats(StatsEntry::countable(name, bits, 0, 0))
             }
             "TransGate" => model.add_stats(StatsEntry::plain("TransGate")),
-            "Relay" | "RelayDT" => model.add_stats(StatsEntry::countable(
+            "Relay" | "RelayDT" | "SwitchDT" => model.add_stats(StatsEntry::countable(
                 name,
                 bits,
                 a.int_or("poles", 1).max(0) as u32,
@@ -1096,6 +1096,33 @@ fn build_into_with_probes(
                         });
                         p += 3;
                     }
+                }
+            }
+            "SwitchDT" => {
+                let poles = a.int_or("poles", 1).max(1) as usize;
+                if terms.len() != poles * 3 {
+                    return Err(CoreError::new("SwitchDT has an invalid pin count"));
+                }
+                for &t in &terms {
+                    check_term_bits(t, bits)?;
+                }
+                // Java `PlainSwitchDT`: initially open (closed = false), so
+                // A-B is open and A-C is closed for every pole.
+                for p in 0..poles {
+                    switch_specs.push(SwitchSpec {
+                        kind: SwitchKind::Static { closed: false },
+                        controls: Vec::new(),
+                        left: terms[3 * p],
+                        right: terms[3 * p + 1],
+                        unidirectional: false,
+                    });
+                    switch_specs.push(SwitchSpec {
+                        kind: SwitchKind::Static { closed: true },
+                        controls: Vec::new(),
+                        left: terms[3 * p],
+                        right: terms[3 * p + 2],
+                        unidirectional: false,
+                    });
                 }
             }
             "Fuse" => {

@@ -148,6 +148,30 @@ fn push_quad(out: &mut Vec<Vec2>, p0: Vec2, p1: Vec2, p2: Vec2, steps: usize, sk
     }
 }
 
+/// Outline of a rounded rectangle (clockwise from the top-right arc), used for
+/// the Apple-style rounded component bodies and selection handles.
+pub(crate) fn rounded_rect_points(rect: Rect, radius: f32) -> Vec<Vec2> {
+    let r = radius.clamp(0.0, rect.w.min(rect.h) * 0.5);
+    if r <= 0.01 {
+        return rect.corners().to_vec();
+    }
+    let steps = 6;
+    let mut pts = Vec::with_capacity(4 * (steps + 1));
+    let corners = [
+        (Vec2::new(rect.right() - r, rect.y + r), -std::f32::consts::FRAC_PI_2),
+        (Vec2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Vec2::new(rect.x + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2),
+        (Vec2::new(rect.x + r, rect.y + r), std::f32::consts::PI),
+    ];
+    for (c, start) in corners {
+        for i in 0..=steps {
+            let a = start + std::f32::consts::FRAC_PI_2 * (i as f32 / steps as f32);
+            pts.push(Vec2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+        }
+    }
+    pts
+}
+
 /// Outline of a gate in local coordinates.
 #[derive(Clone, Debug)]
 pub(crate) struct GateOutline {
@@ -187,12 +211,12 @@ pub(crate) fn gate_outline_local(shape: ElementShape, body: Rect) -> GateOutline
 
     match shape {
         ElementShape::And | ElementShape::NAnd => {
-            let rx = (w * 0.5).min(h * 0.45).max(2.0).min(w * 0.5);
+            let rx = (w * 0.5).min(h * 0.5).max(2.0).min(w * 0.5);
             let ry = h * 0.5;
-            let mut pts = Vec::with_capacity(16);
+            let mut pts = Vec::with_capacity(32);
             pts.push(Vec2::new(l, t));
             pts.push(Vec2::new(r - rx, t));
-            let steps = 20;
+            let steps = 28;
             for i in 1..=steps {
                 let a =
                     -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / steps as f32);
@@ -212,7 +236,7 @@ pub(crate) fn gate_outline_local(shape: ElementShape, body: Rect) -> GateOutline
             let xor = matches!(shape, ElementShape::Xor | ElementShape::XNOr);
             let x0 = if xor { l + w * 0.12 } else { l };
             let wm = (r - x0).max(1.0);
-            let mut pts = Vec::with_capacity(40);
+            let mut pts = Vec::with_capacity(64);
             pts.push(Vec2::new(x0, t));
             // Top curve: (x0, t) -> tip (r, cy).
             push_quad(
@@ -220,22 +244,22 @@ pub(crate) fn gate_outline_local(shape: ElementShape, body: Rect) -> GateOutline
                 Vec2::new(x0, t),
                 Vec2::new(x0 + 0.55 * wm, t),
                 Vec2::new(r, cy),
-                10,
+                16,
                 true,
             );
             // Bottom curve reversed: tip -> (x0, b).
             let bp0 = Vec2::new(x0, b);
             let bp1 = Vec2::new(x0 + 0.55 * wm, b);
             let tip = Vec2::new(r, cy);
-            for i in 1..=10 {
-                let tt = 1.0 - i as f32 / 10.0;
+            for i in 1..=16 {
+                let tt = 1.0 - i as f32 / 16.0;
                 pts.push(quad_bezier(bp0, bp1, tip, tt));
             }
             // Back curve: (x0, b) -> (x0, t).
             let back_c = if xor { 0.20 * w } else { 0.35 * w };
             let back_p1 = Vec2::new(x0 + back_c, cy);
-            for i in 1..10 {
-                let tt = i as f32 / 10.0;
+            for i in 1..16 {
+                let tt = i as f32 / 16.0;
                 pts.push(quad_bezier(Vec2::new(x0, b), back_p1, Vec2::new(x0, t), tt));
             }
             let extra = if xor {
@@ -245,7 +269,7 @@ pub(crate) fn gate_outline_local(shape: ElementShape, body: Rect) -> GateOutline
                     Vec2::new(l, t),
                     Vec2::new(l + 0.24 * w, cy),
                     Vec2::new(l, b),
-                    10,
+                    16,
                     false,
                 );
                 Some(arc)

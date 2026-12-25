@@ -113,6 +113,7 @@ pub struct SchematicCanvas {
     drag: Option<DragState>,
     press_on_in: Option<usize>,
     pending_fit: bool,
+    pending_reset: bool,
     locked: bool,
     lang: Language,
     highlighted_elements: Vec<usize>,
@@ -157,6 +158,7 @@ impl SchematicCanvas {
             drag: None,
             press_on_in: None,
             pending_fit: false,
+            pending_reset: false,
             locked: false,
             lang: Language::default(),
             highlighted_elements: Vec::new(),
@@ -230,6 +232,7 @@ impl SchematicCanvas {
     }
 
     pub fn fit(&mut self, cx: &mut Context<Self>) {
+        self.pending_reset = false;
         if self.camera.viewport_w <= 0.0 || self.camera.viewport_h <= 0.0 {
             self.pending_fit = true;
         } else {
@@ -238,8 +241,15 @@ impl SchematicCanvas {
         cx.notify();
     }
 
+    /// Sets 100% zoom while keeping the circuit centered in the viewport.
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) {
-        self.camera.zoom = 1.0;
+        if self.camera.viewport_w <= 0.0 || self.camera.viewport_h <= 0.0 {
+            self.pending_fit = false;
+            self.pending_reset = true;
+        } else {
+            self.camera.zoom = 1.0;
+            self.camera.center = self.scene.bbox.center();
+        }
         cx.notify();
     }
 
@@ -730,12 +740,16 @@ impl Render for SchematicCanvas {
                     width: w,
                     height: h,
                 };
-                let (dl, cam, font_ui, pending_fit, highlights) = {
+                let (dl, cam, font_ui, pending_fit, pending_reset, highlights) = {
                     let this = entity.read(cx);
                     let mut cam = this.camera;
                     cam.set_viewport(w, h);
                     let pending_fit = this.pending_fit;
-                    if pending_fit {
+                    let pending_reset = this.pending_reset;
+                    if pending_reset {
+                        cam.zoom = 1.0;
+                        cam.center = this.scene.bbox.center();
+                    } else if pending_fit {
                         cam.fit(this.scene.bbox, 40.0);
                     }
                     let grid_style = if this.grid_lines {
@@ -764,11 +778,19 @@ impl Render for SchematicCanvas {
                         &this.highlighted_elements,
                         this.highlight_current,
                     );
-                    (dl, cam, this.font_ui.clone(), pending_fit, highlights)
+                    (
+                        dl,
+                        cam,
+                        this.font_ui.clone(),
+                        pending_fit,
+                        pending_reset,
+                        highlights,
+                    )
                 };
-                if pending_fit {
+                if pending_fit || pending_reset {
                     entity.update(cx, |this, cx| {
                         this.pending_fit = false;
+                        this.pending_reset = false;
                         this.camera = cam;
                         cx.notify();
                     });

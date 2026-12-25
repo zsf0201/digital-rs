@@ -8,7 +8,11 @@ pub mod gal;
 pub mod jedec;
 pub mod pinmap;
 
-pub use atf::{ATFDevice, PL, TT2Exporter, create_chn};
+pub use atf::{
+    ATFDevice, DEFAULT_FITTER_DIR, FITTER_SUCCESS_MARKER, FitterConfig, FitterError, FitterResult,
+    PL, TT2Exporter, create_chn, default_fitter_dir, fitter_executable_name, jed_file_for,
+    run_fitter, run_fitter_with_dir,
+};
 pub use circuit::{
     BuilderOptions, CircuitBuilder, DetermineJKStateMachine, build_circuit_from_truth_table,
     circuit_to_dig_xml, sequential_var_name,

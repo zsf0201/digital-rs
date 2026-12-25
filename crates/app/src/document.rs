@@ -47,6 +47,23 @@ pub struct ClipboardFragment {
     pub wires: Vec<DigWire>,
 }
 
+impl ClipboardFragment {
+    /// Parses a clipboard fragment from a `.dig` XML document (all elements
+    /// plus their internal wires).
+    pub fn from_xml(xml: &str) -> Result<Self, String> {
+        let doc = SchematicDocument::from_xml(xml)?;
+        let indices: Vec<usize> = (0..doc.circuit().elements.len()).collect();
+        Ok(doc.copy_selection(&indices))
+    }
+
+    /// Serializes the fragment as a standalone `.dig` XML document.
+    pub fn to_xml(&self) -> String {
+        let mut doc = SchematicDocument::new_empty();
+        doc.paste(self, (0, 0));
+        doc.to_xml()
+    }
+}
+
 struct Snapshot {
     root: XmlElement,
     dirty: bool,
@@ -535,15 +552,23 @@ impl SchematicDocument {
     }
 
     /// Copies the selected elements plus wires whose both endpoints (`p1` and
-    /// `p2`) coincide with positions of selected elements (internal wires).
+    /// `p2`) coincide with positions of selected elements or with one of their
+    /// pin coordinates (internal wires).
     pub fn copy_selection(&self, element_indices: &[usize]) -> ClipboardFragment {
         let unique = self
             .checked_unique_element_indices(element_indices)
             .unwrap_or_default();
-        let positions: Vec<(i64, i64)> = unique
+        let mut positions: Vec<(i64, i64)> = unique
             .iter()
             .map(|&i| self.circuit.elements[i].pos)
             .collect();
+        for &i in &unique {
+            if let Ok(pins) = digital_components::pins::element_pins(&self.circuit.elements[i]) {
+                for p in pins {
+                    positions.push(p.pos);
+                }
+            }
+        }
         let elements: Vec<DigElement> = unique
             .iter()
             .map(|&i| self.circuit.elements[i].clone())
@@ -1124,6 +1149,26 @@ mod tests {
         assert!(doc.undo());
         assert_eq!(doc.to_xml(), orig);
         assert!(!doc.dirty);
+    }
+
+    #[test]
+    fn copy_selection_includes_pin_connected_wires() {
+        let Some(p) = external_sample_path() else {
+            eprintln!("skipping external corpus: not found");
+            return;
+        };
+        let doc = SchematicDocument::open(&p).unwrap();
+        let all: Vec<usize> = (0..doc.circuit().elements.len()).collect();
+        let frag = doc.copy_selection(&all);
+        assert_eq!(frag.elements.len(), doc.circuit().elements.len());
+        assert!(
+            !frag.wires.is_empty(),
+            "wires connected to element pins must be copied"
+        );
+        let xml = frag.to_xml();
+        let back = ClipboardFragment::from_xml(&xml).unwrap();
+        assert_eq!(back.elements.len(), frag.elements.len());
+        assert_eq!(back.wires.len(), frag.wires.len());
     }
 
     #[test]

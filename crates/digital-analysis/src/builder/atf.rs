@@ -7,6 +7,11 @@ use super::pinmap::PinMap;
 use crate::error::{BuilderError, FuseMapError, PinMapError};
 use crate::expression::Expression;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn err(e: impl ToString) -> BuilderError {
     BuilderError::new(e.to_string())
@@ -601,4 +606,334 @@ fn add_var_to_prod_input(
         )),
         _ => Err(BuilderError::new("invalid expression")),
     }
+}
+
+// ---------------------------------------------------------------------------
+// External ATF15xx fitter invocation (Java `StartATF150xFitter` / `OSExecute`)
+// ---------------------------------------------------------------------------
+
+/// Default fitter directory (Java `Keys.SETTINGS_ATF1502_FITTER`).
+pub const DEFAULT_FITTER_DIR: &str = "c:/Wincupl/WinCupl/Fitters";
+
+/// Marker printed by the ATMEL fitters on success (Java `ATFDialog`).
+pub const FITTER_SUCCESS_MARKER: &str = "Design fits successfully";
+
+/// The fitter executable name for a device (`fit1502.exe`, `fit1504.exe`,
+/// `fit1508.exe`).
+pub fn fitter_executable_name(device: ATFDevice) -> String {
+    format!("fit{}.exe", device.device_number())
+}
+
+/// The default fitter directory.
+pub fn default_fitter_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_FITTER_DIR)
+}
+
+/// Java `SaveAsHelper.checkSuffix(file, "jed")`: replaces a known extension
+/// with `.jed` and appends `.jed` otherwise.
+pub fn jed_file_for(tt2_file: &Path) -> PathBuf {
+    const KNOWN: &[&str] = &[
+        "dig", "fsm", "hex", "tru", "svg", "vhdl", "v", "csv", "gif", "png", "tt2", "cupl", "jed",
+        "zip",
+    ];
+    let mut name = tt2_file
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    if let Some(p) = name.rfind('.') {
+        let suf = name[p + 1..].to_ascii_lowercase();
+        if KNOWN.contains(&suf.as_str()) {
+            name.truncate(p);
+        }
+        while name.ends_with('.') {
+            name.pop();
+        }
+    }
+    let new_name = format!("{name}.jed");
+    match tt2_file.parent() {
+        Some(parent) => parent.join(new_name),
+        None => PathBuf::from(new_name),
+    }
+}
+
+/// Error returned by the external fitter invocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FitterError(pub String);
+
+impl FitterError {
+    pub fn new(message: impl Into<String>) -> Self {
+        FitterError(message.into())
+    }
+}
+
+impl fmt::Display for FitterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FitterError {}
+
+/// Result of a successful fitter run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FitterResult {
+    /// Combined stdout/stderr of the fitter (Java `OSExecute.startAndWait`).
+    pub output: String,
+    pub exit_code: Option<i32>,
+    /// The JEDEC file the fitter is expected to create.
+    pub jed_file: PathBuf,
+    /// True when the output contains `Design fits successfully`.
+    pub fits_successfully: bool,
+}
+
+/// Configuration for invoking an ATF15xx fitter (Java `StartATF150xFitter`
+/// and `OSExecute`).
+#[derive(Clone, Debug)]
+pub struct FitterConfig {
+    /// Explicit fitter executable; overrides `fitter_dir/fit{device}.exe`.
+    pub executable: Option<PathBuf>,
+    /// Directory containing the fitter executables.
+    pub fitter_dir: Option<PathBuf>,
+    /// Timeout in seconds; `0` means no timeout (Java `setTimeOutSec(0)`).
+    pub timeout_secs: u64,
+    /// Extra environment variables (e.g. `FITTERDIR`).
+    pub env: Vec<(String, String)>,
+    /// Working directory; defaults to the TT2 file's parent directory.
+    pub working_dir: Option<PathBuf>,
+    /// Ignore non-zero exit codes (Java `OSExecute.ignoreReturnCode`).
+    pub ignore_return_code: bool,
+    /// Command prefix placed before the executable (e.g. `wine` on Linux).
+    pub program_prefix: Vec<String>,
+    /// Extra arguments placed after the executable and before the TT2 name.
+    pub args_prefix: Vec<String>,
+}
+
+impl Default for FitterConfig {
+    fn default() -> Self {
+        FitterConfig {
+            executable: None,
+            fitter_dir: None,
+            timeout_secs: 30,
+            env: Vec::new(),
+            working_dir: None,
+            ignore_return_code: false,
+            program_prefix: Vec::new(),
+            args_prefix: Vec::new(),
+        }
+    }
+}
+
+impl FitterConfig {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_executable(mut self, executable: impl Into<PathBuf>) -> Self {
+        self.executable = Some(executable.into());
+        self
+    }
+
+    pub fn with_fitter_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.fitter_dir = Some(dir.into());
+        self
+    }
+
+    pub fn with_timeout_secs(mut self, secs: u64) -> Self {
+        self.timeout_secs = secs;
+        self
+    }
+
+    pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    pub fn with_working_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.working_dir = Some(dir.into());
+        self
+    }
+
+    pub fn with_ignore_return_code(mut self, ignore: bool) -> Self {
+        self.ignore_return_code = ignore;
+        self
+    }
+
+    pub fn with_program_prefix(mut self, prefix: Vec<String>) -> Self {
+        self.program_prefix = prefix;
+        self
+    }
+
+    pub fn with_args_prefix(mut self, prefix: Vec<String>) -> Self {
+        self.args_prefix = prefix;
+        self
+    }
+
+    /// Resolves the fitter executable for `device`.
+    pub fn executable_for(&self, device: ATFDevice) -> Result<PathBuf, FitterError> {
+        if let Some(exe) = &self.executable {
+            return Ok(exe.clone());
+        }
+        let dir = self.fitter_dir.clone().unwrap_or_else(default_fitter_dir);
+        Ok(dir.join(fitter_executable_name(device)))
+    }
+}
+
+fn command_display(
+    program_prefix: &[String],
+    executable: &Path,
+    args_prefix: &[String],
+    tt2_name: &str,
+) -> String {
+    let mut parts: Vec<String> = program_prefix.to_vec();
+    parts.push(executable.display().to_string());
+    parts.extend(args_prefix.iter().cloned());
+    parts.push(tt2_name.to_string());
+    format!("[{}]", parts.join(", "))
+}
+
+fn join_reader(handle: std::thread::JoinHandle<Vec<u8>>) -> String {
+    let buf = handle.join().unwrap_or_default();
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Runs the ATF15xx fitter on `tt2_file` (Java `StartATF150xFitter.execute`).
+///
+/// The fitter is started in the TT2 file's directory (unless overridden),
+/// receives the TT2 file name as its only positional argument and the
+/// `FITTERDIR` environment variable pointing at the executable's directory.
+/// Non-zero exit codes and timeouts are reported as readable errors.
+pub fn run_fitter(
+    device: ATFDevice,
+    tt2_file: &Path,
+    config: &FitterConfig,
+) -> Result<FitterResult, FitterError> {
+    let tt2_name = tt2_file
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| FitterError::new("The TT2 file has no file name!"))?
+        .to_string();
+    if tt2_name.contains(' ') {
+        return Err(FitterError::new(
+            "No white space is allowed in the name of the TT2 file!",
+        ));
+    }
+    let executable = config.executable_for(device)?;
+    let mut cmd;
+    if let Some((first, rest)) = config.program_prefix.split_first() {
+        cmd = Command::new(first);
+        cmd.args(rest);
+        cmd.arg(&executable);
+    } else {
+        cmd = Command::new(&executable);
+    }
+    cmd.args(&config.args_prefix);
+    cmd.arg(&tt2_name);
+    if let Some(dir) = executable.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        cmd.env("FITTERDIR", dir);
+    }
+    for (k, v) in &config.env {
+        cmd.env(k, v);
+    }
+    let cwd = config
+        .working_dir
+        .clone()
+        .or_else(|| tt2_file.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    cmd.current_dir(&cwd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| {
+        FitterError::new(format!(
+            "Error starting the external fitter! {}: {e}",
+            executable.display()
+        ))
+    })?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let out_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let timeout = if config.timeout_secs == 0 {
+        None
+    } else {
+        Some(Duration::from_secs(config.timeout_secs))
+    };
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if let Some(t) = timeout
+                    && start.elapsed() >= t
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let out = join_reader(out_thread);
+                    let err = join_reader(err_thread);
+                    let text = format!("{out}{err}");
+                    let cmd_text = command_display(
+                        &config.program_prefix,
+                        &executable,
+                        &config.args_prefix,
+                        &tt2_name,
+                    );
+                    return Err(FitterError::new(format!(
+                        "The process \"{cmd_text}\" does not return!\n{text}"
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = join_reader(out_thread);
+                let _ = join_reader(err_thread);
+                return Err(FitterError::new(format!(
+                    "Error starting the external fitter! {e}"
+                )));
+            }
+        }
+    };
+    let out = join_reader(out_thread);
+    let err = join_reader(err_thread);
+    let output = format!("{out}{err}");
+    let exit_code = status.code();
+    if !status.success() && !config.ignore_return_code {
+        let code = exit_code
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "?".to_string());
+        return Err(FitterError::new(format!(
+            "The process returns the non zero value {code}: \n{output}"
+        )));
+    }
+    Ok(FitterResult {
+        fits_successfully: output.contains(FITTER_SUCCESS_MARKER),
+        output,
+        exit_code,
+        jed_file: jed_file_for(tt2_file),
+    })
+}
+
+/// Convenience wrapper: runs the fitter for `device` from `fitter_dir`.
+pub fn run_fitter_with_dir(
+    device: ATFDevice,
+    tt2_file: &Path,
+    fitter_dir: &Path,
+) -> Result<FitterResult, FitterError> {
+    run_fitter(
+        device,
+        tt2_file,
+        &FitterConfig::new().with_fitter_dir(fitter_dir),
+    )
 }

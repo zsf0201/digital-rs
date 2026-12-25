@@ -4,7 +4,9 @@
 //! canvas and inspector can drive top-level `In` elements, step continuous
 //! simulation, and read wire/pin logic levels without touching builder internals.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::time::Duration;
 
 use digital_components::peripherals::{PeripheralInstance, collect_peripherals};
 use digital_components::pins::{custom_element_pins, element_pins, subcircuit_ports};
@@ -124,12 +126,16 @@ pub struct Simulation {
     recording: bool,
     sample_time: u64,
     peripherals: Vec<PeripheralInstance>,
+    async_interval_us: Option<u64>,
+    async_accum_us: u64,
 }
 
 /// Maximum number of samples kept by the interactive waveform recorder.
 pub const MAX_RECORD_SAMPLES: usize = 4096;
 /// Maximum number of top-level signals recorded for the waveform view.
 pub const MAX_RECORD_SIGNALS: usize = 64;
+/// Maximum async-clock micro steps executed per [`Simulation::tick_async`] call.
+pub const MAX_ASYNC_CATCHUP: usize = 64;
 
 impl fmt::Debug for Simulation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -142,6 +148,38 @@ impl fmt::Debug for Simulation {
     }
 }
 
+/// Java `Main.createAndStartModel`: an `AsyncSeq` element switches the model
+/// into async mode before `init()`; a real-time async clock is rejected when
+/// regular `Clock` elements are present.
+fn prepare_async_mode(model: &mut Model) -> Result<(), String> {
+    if model.async_infos().is_some() {
+        if model.has_async_clock() && !model.clocks.is_empty() {
+            return Err("Clock elements can not be used in asynchronous mode.".to_string());
+        }
+        model.set_async_mode();
+    }
+    Ok(())
+}
+
+/// Java `AsyncSequentialClock`: `max(100, 1_000_000 / max(1, frequency))` µs.
+fn async_clock_interval_us(model: &Model) -> Option<u64> {
+    if !model.has_async_clock() {
+        return None;
+    }
+    let frequency = u64::from(model.async_frequency().max(1));
+    Some((1_000_000 / frequency).max(100))
+}
+
+/// Settles the model: a full `do_step()` normally, or a single
+/// `do_micro_step(false)` in async mode (which never reaches a stable state).
+fn settle_model(model: &mut Model) {
+    if model.is_async_mode() {
+        model.do_micro_step(false);
+    } else {
+        model.do_step();
+    }
+}
+
 fn build_model(
     circuit: &CircuitData,
     library: &Library,
@@ -150,19 +188,28 @@ fn build_model(
         create_model_with_library_and_probes(circuit, library).map_err(|e| e.message)
     });
     let (mut model, probes) = built?;
+    prepare_async_mode(&mut model)?;
     model.init();
     let init_error = model.error().map(|e| e.message.clone());
     model.clear_init_error_notification();
     Ok((model, probes, init_error, peripherals))
 }
 
-fn pin_names_for_element(el: &DigElement, library: &Library) -> Vec<String> {
-    if (el.element_name.ends_with(".dig") || library.resolve(&el.element_name).is_some())
-        && let Ok(child) = library.load(&el.element_name)
-        && let Ok(ports) = subcircuit_ports(&child)
-        && let Ok(pins) = custom_element_pins(el, &child, &ports)
-    {
-        return pins.into_iter().map(|p| p.name).collect();
+fn pin_names_for_element(
+    el: &DigElement,
+    library: &Library,
+    cache: &mut HashMap<String, Option<CircuitData>>,
+) -> Vec<String> {
+    if el.element_name.ends_with(".dig") || library.resolve(&el.element_name).is_some() {
+        let child = cache
+            .entry(el.element_name.clone())
+            .or_insert_with(|| library.load(&el.element_name).ok());
+        if let Some(child) = child
+            && let Ok(ports) = subcircuit_ports(child)
+            && let Ok(pins) = custom_element_pins(el, child, &ports)
+        {
+            return pins.into_iter().map(|p| p.name).collect();
+        }
     }
     element_pins(el)
         .map(|ps| ps.into_iter().map(|p| p.name).collect())
@@ -170,10 +217,14 @@ fn pin_names_for_element(el: &DigElement, library: &Library) -> Vec<String> {
 }
 
 fn compute_pin_names(circuit: &CircuitData, library: &Library) -> Vec<Vec<String>> {
+    // Cache loaded subcircuits by element name: Conway.dig instantiates
+    // `cellLUT.dig` 1,200 times, and re-reading it per instance dominated
+    // `Simulation::new` (see round5_nfr_report.md §3.1).
+    let mut cache: HashMap<String, Option<CircuitData>> = HashMap::new();
     circuit
         .elements
         .iter()
-        .map(|el| pin_names_for_element(el, library))
+        .map(|el| pin_names_for_element(el, library, &mut cache))
         .collect()
 }
 
@@ -263,6 +314,7 @@ impl Simulation {
     /// notifications like `testing_executor`) and prepares input/pin caches.
     pub fn new(circuit: &CircuitData, library: &Library) -> Result<Self, String> {
         let (model, probes, init_error, peripherals) = build_model(circuit, library)?;
+        let async_interval_us = async_clock_interval_us(&model);
         let mut sim = Self {
             inputs: collect_inputs(circuit, &probes, &model),
             pin_names: compute_pin_names(circuit, library),
@@ -279,6 +331,8 @@ impl Simulation {
             recording: true,
             sample_time: 0,
             peripherals,
+            async_interval_us,
+            async_accum_us: 0,
         };
         let (ids, specs) = collect_record_specs(circuit, &sim.probes, &sim.model, &sim.pin_names);
         sim.record_ids = ids;
@@ -304,6 +358,7 @@ impl Simulation {
                 .map_err(|e| e.message)
         });
         let (mut model, probes) = built?;
+        prepare_async_mode(&mut model)?;
         model.init();
         let init_error = model.error().map(|e| e.message.clone());
         model.clear_init_error_notification();
@@ -316,9 +371,11 @@ impl Simulation {
             }
         }
         if model.is_running() {
-            model.do_step();
+            settle_model(&mut model);
         }
 
+        self.async_interval_us = async_clock_interval_us(&model);
+        self.async_accum_us = 0;
         self.model = model;
         self.probes = probes;
         self.peripherals = peripherals;
@@ -357,10 +414,11 @@ impl Simulation {
         self.running
     }
 
-    /// Performs one explicit `model.do_step()` and increments `steps()`.
-    /// Returns `true` if a model error occurred.
+    /// Performs one explicit step and increments `steps()`: `model.do_step()`
+    /// normally, or one `do_micro_step(false)` in async mode. Returns `true`
+    /// if a model error occurred.
     pub fn step(&mut self) -> bool {
-        self.model.do_step();
+        settle_model(&mut self.model);
         self.steps += 1;
         self.refresh_input_cache();
         self.record_sample();
@@ -371,6 +429,9 @@ impl Simulation {
     /// of steps actually executed. Stops automatically when `running` was false,
     /// the model errors, or the underlying model closes (`!is_running()`).
     pub fn tick(&mut self, max_steps: usize) -> usize {
+        if self.model.is_async_mode() {
+            return self.tick_micro(max_steps);
+        }
         let mut executed = 0;
         while executed < max_steps {
             if !self.running {
@@ -394,11 +455,92 @@ impl Simulation {
         executed
     }
 
+    /// Runs up to `max_steps` single `do_micro_step(false)` calls while
+    /// `running` is set (Java micro-step mode). Returns the number of micro
+    /// steps actually executed.
+    pub fn tick_micro(&mut self, max_steps: usize) -> usize {
+        let mut executed = 0;
+        while executed < max_steps {
+            if !self.running {
+                break;
+            }
+            if self.model.is_error_occurred() || !self.model.is_running() {
+                self.running = false;
+                break;
+            }
+            self.model.do_micro_step(false);
+            self.steps += 1;
+            executed += 1;
+        }
+        if self.model.is_error_occurred() || !self.model.is_running() {
+            self.running = false;
+        }
+        self.refresh_input_cache();
+        if executed > 0 {
+            self.record_sample();
+        }
+        executed
+    }
+
+    /// Advances the `AsyncSeq` real-time clock by `elapsed` (Java
+    /// `AsyncSequentialClock`): every [`Simulation::async_interval_us`] performs
+    /// one `do_micro_step(false)`. Catch-up is capped at [`MAX_ASYNC_CATCHUP`]
+    /// micro steps per call so a stalled frame cannot spiral. Returns the
+    /// number of micro steps executed.
+    pub fn tick_async(&mut self, elapsed: Duration) -> usize {
+        let Some(interval) = self.async_interval_us else {
+            return 0;
+        };
+        if !self.running {
+            return 0;
+        }
+        if self.model.is_error_occurred() || !self.model.is_running() {
+            self.running = false;
+            return 0;
+        }
+        let elapsed_us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        self.async_accum_us = self.async_accum_us.saturating_add(elapsed_us);
+        let mut executed = 0;
+        while self.async_accum_us >= interval && executed < MAX_ASYNC_CATCHUP {
+            self.async_accum_us -= interval;
+            self.model.do_micro_step(false);
+            self.steps += 1;
+            executed += 1;
+            if self.model.is_error_occurred() || !self.model.is_running() {
+                self.running = false;
+                break;
+            }
+        }
+        if self.async_accum_us >= interval {
+            self.async_accum_us %= interval;
+        }
+        self.refresh_input_cache();
+        if executed > 0 {
+            self.record_sample();
+        }
+        executed
+    }
+
+    /// Whether the model is in async mode (Java `Model.asyncMode`).
+    pub fn is_async_mode(&self) -> bool {
+        self.model.is_async_mode()
+    }
+
+    /// Whether an `AsyncSeq` real-time clock drives the model.
+    pub fn has_async_clock(&self) -> bool {
+        self.async_interval_us.is_some()
+    }
+
+    /// Async clock interval in microseconds (`None` without a real-time clock).
+    pub fn async_interval_us(&self) -> Option<u64> {
+        self.async_interval_us
+    }
+
     /// Settles pending internal micro-steps with one `do_step()` without
     /// advancing the explicit `steps()` counter. Returns whether a model error
     /// is present.
     pub fn advance(&mut self) -> bool {
-        self.model.do_step();
+        settle_model(&mut self.model);
         self.refresh_input_cache();
         self.record_sample();
         self.model.is_error_occurred()
@@ -419,7 +561,7 @@ impl Simulation {
             .drive(sig, value, high_z)
             .map_err(|e| e.message)?;
         if self.model.is_running() {
-            self.model.do_step();
+            settle_model(&mut self.model);
         }
         self.refresh_input_cache();
         self.record_sample();
@@ -1101,5 +1243,76 @@ mod tests {
             assert_eq!(snaps.len(), sim.probes().element_pins[ei].len());
             assert!(snaps.iter().all(|p| !p.name.is_empty()));
         }
+    }
+
+    fn async_circuit(run_real_time: bool, frequency: u32, with_clock: bool) -> CircuitData {
+        let mut xml = String::from("<circuit><version>1</version><attributes/><visualElements>");
+        xml.push_str(&format!(
+            "<visualElement><elementName>AsyncSeq</elementName><elementAttributes><entry><string>runRealTime</string><boolean>{run_real_time}</boolean></entry><entry><string>Frequency</string><int>{frequency}</int></entry></elementAttributes><pos x=\"0\" y=\"0\"/></visualElement>"
+        ));
+        if with_clock {
+            xml.push_str("<visualElement><elementName>Clock</elementName><elementAttributes/><pos x=\"0\" y=\"100\"/></visualElement>");
+        }
+        xml.push_str("</visualElements><wires></wires></circuit>");
+        DigFile::parse(&xml, None).unwrap().circuit()
+    }
+
+    #[test]
+    fn async_seq_enables_async_mode_and_clock_interval() {
+        let circuit = async_circuit(true, 1000, false);
+        let mut sim = Simulation::new(&circuit, &Library::empty()).unwrap();
+        assert!(sim.is_async_mode());
+        assert!(sim.has_async_clock());
+        assert_eq!(sim.async_interval_us(), Some(1000));
+
+        // 1000 Hz -> 1000 us per micro step; 5 ms elapsed = 5 micro steps.
+        assert_eq!(sim.tick_async(Duration::from_millis(5)), 0);
+        sim.run();
+        assert_eq!(sim.tick_async(Duration::from_millis(5)), 5);
+        assert_eq!(sim.steps(), 5);
+        assert_eq!(sim.tick_async(Duration::from_micros(500)), 0);
+        assert_eq!(sim.tick_async(Duration::from_micros(500)), 1);
+        assert_eq!(sim.steps(), 6);
+
+        // Catch-up is capped per call.
+        assert_eq!(sim.tick_async(Duration::from_secs(1)), MAX_ASYNC_CATCHUP);
+        assert_eq!(sim.steps(), 6 + MAX_ASYNC_CATCHUP as u64);
+
+        // Reset keeps async mode and clears the accumulator.
+        sim.reset().unwrap();
+        assert!(sim.is_async_mode());
+        assert!(sim.has_async_clock());
+        assert_eq!(sim.async_interval_us(), Some(1000));
+        sim.run();
+        assert_eq!(sim.tick_async(Duration::from_millis(2)), 2);
+    }
+
+    #[test]
+    fn async_seq_interval_clamps_to_100us() {
+        let circuit = async_circuit(true, 20_000, false);
+        let sim = Simulation::new(&circuit, &Library::empty()).unwrap();
+        assert_eq!(sim.async_interval_us(), Some(100));
+    }
+
+    #[test]
+    fn async_seq_without_real_time_runs_micro_steps() {
+        let circuit = async_circuit(false, 10, false);
+        let mut sim = Simulation::new(&circuit, &Library::empty()).unwrap();
+        assert!(sim.is_async_mode());
+        assert!(!sim.has_async_clock());
+        assert_eq!(sim.async_interval_us(), None);
+        assert_eq!(sim.tick_async(Duration::from_millis(10)), 0);
+        sim.run();
+        assert_eq!(sim.tick(3), 3);
+        assert_eq!(sim.steps(), 3);
+        assert!(!sim.step());
+        assert_eq!(sim.steps(), 4);
+    }
+
+    #[test]
+    fn async_clock_rejects_clock_elements() {
+        let circuit = async_circuit(true, 1000, true);
+        let err = Simulation::new(&circuit, &Library::empty()).unwrap_err();
+        assert_eq!(err, "Clock elements can not be used in asynchronous mode.");
     }
 }

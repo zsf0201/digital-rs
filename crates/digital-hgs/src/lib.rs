@@ -108,6 +108,165 @@ impl fmt::Display for EvalError {
 
 impl std::error::Error for EvalError {}
 
+/// Severity of a structured diagnostic (SUP-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+    Hint,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+            Severity::Hint => "hint",
+        }
+    }
+}
+
+/// Source span of a diagnostic. `line` and `column` are **1-based**; `length`
+/// is measured in Unicode scalar values on the same line and is at least 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub line: u32,
+    pub column: u32,
+    pub length: u32,
+}
+
+impl Span {
+    pub const fn new(line: u32, column: u32, length: u32) -> Self {
+        Self {
+            line,
+            column,
+            length: if length == 0 { 1 } else { length },
+        }
+    }
+
+    pub const fn point(line: u32, column: u32) -> Self {
+        Self::new(line, column, 1)
+    }
+}
+
+/// Suggested quick fix attached to a diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub title: String,
+    pub replacement: String,
+}
+
+/// Structured parser diagnostic (SUP-11).
+///
+/// JSON schema (`diagnostics_to_json`): an array of objects with fields
+/// `severity` (`"error"`/`"warning"`/`"info"`/`"hint"`), `code` (e.g.
+/// `"HGS001"`), `message`, `span` (`{"line":1,"column":1,"length":1}`,
+/// 1-based), `notes` (string array) and `fixes` (array of
+/// `{"title":...,"replacement":...}`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub code: String,
+    pub message: String,
+    pub span: Span,
+    pub notes: Vec<String>,
+    pub fixes: Vec<Fix>,
+}
+
+impl Diagnostic {
+    pub fn error(code: impl Into<String>, message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Error,
+            code: code.into(),
+            message: message.into(),
+            span,
+            notes: Vec::new(),
+            fixes: Vec::new(),
+        }
+    }
+}
+
+fn push_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Serializes diagnostics as a compact JSON array (schema documented on
+/// [`Diagnostic`]). Line/column are 1-based.
+pub fn diagnostics_to_json(diagnostics: &[Diagnostic]) -> String {
+    let mut out = String::from("[");
+    for (i, d) in diagnostics.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"severity\":");
+        push_json_string(&mut out, d.severity.as_str());
+        out.push_str(",\"code\":");
+        push_json_string(&mut out, &d.code);
+        out.push_str(",\"message\":");
+        push_json_string(&mut out, &d.message);
+        out.push_str(",\"span\":{\"line\":");
+        out.push_str(&d.span.line.to_string());
+        out.push_str(",\"column\":");
+        out.push_str(&d.span.column.to_string());
+        out.push_str(",\"length\":");
+        out.push_str(&d.span.length.to_string());
+        out.push_str("},\"notes\":[");
+        for (j, note) in d.notes.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            push_json_string(&mut out, note);
+        }
+        out.push_str("],\"fixes\":[");
+        for (j, fix) in d.fixes.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"title\":");
+            push_json_string(&mut out, &fix.title);
+            out.push_str(",\"replacement\":");
+            push_json_string(&mut out, &fix.replacement);
+            out.push('}');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+    out
+}
+
+/// Parses `src` as an HGS program and returns every syntax diagnostic found
+/// by error recovery (empty when the program is valid).
+///
+/// Unlike [`Vm::run`] / the internal single-error parser, this never stops at
+/// the first error: statements are recovered at `;`, `}` or the start of the
+/// next line so a single pass reports multiple independent syntax errors.
+pub fn parse_program_diagnostics(src: &str) -> Vec<Diagnostic> {
+    parser::parse_program_diagnostics(src)
+}
+
+/// Template variant of [`parse_program_diagnostics`] (`<? ... ?>` blocks).
+pub fn parse_template_diagnostics(src: &str) -> Vec<Diagnostic> {
+    parser::parse_template_diagnostics(src)
+}
+
 /// Root scope of one `generic` code evaluation. After [`Vm::run`] returns,
 /// `vars` holds the root-scope variables (including `export`ed ones).
 #[derive(Clone, Debug, Default)]

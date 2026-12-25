@@ -79,15 +79,22 @@ pub enum TextInputEvent {
 
 impl EventEmitter<TextInputEvent> for TextInput {}
 
+/// True when a text event may be emitted: an active IME composition (a
+/// `marked_range`) suppresses `Changed`/`Submitted` until the text is
+/// committed or cancelled.
+fn emits_text_event(marked_range: Option<&Range<usize>>) -> bool {
+    marked_range.is_none()
+}
+
 impl TextInput {
     fn emit_changed(&self, cx: &mut Context<Self>) {
-        if self.marked_range.is_none() {
+        if emits_text_event(self.marked_range.as_ref()) {
             cx.emit(TextInputEvent::Changed(self.content.to_string()));
         }
     }
 
     fn submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked_range.is_none() {
+        if emits_text_event(self.marked_range.as_ref()) {
             cx.emit(TextInputEvent::Submitted(self.content.to_string()));
         }
     }
@@ -797,5 +804,158 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{CommandId, FocusContext, shortcut_command};
+
+    /// IME composition guard: while a composition is active (`marked_range` is
+    /// `Some`), `Changed`/`Submitted` must be suppressed so intermediate
+    /// pinyin text never leaks into document state or triggers Enter actions.
+    #[test]
+    fn ime_composition_suppresses_changed_and_submitted_events() {
+        assert!(emits_text_event(None), "committed text must emit events");
+        assert!(
+            !emits_text_event(Some(&(0..2))),
+            "active composition must suppress Changed/Submitted"
+        );
+        assert!(
+            !emits_text_event(Some(&(0..0))),
+            "any marked range (even empty) is treated as composing"
+        );
+        // Mirrors `TextInput::is_composing` (`marked_range.is_some()`): the
+        // guard and the public predicate agree on the same state.
+        let composing: Option<Range<usize>> = Some(3..6);
+        assert_eq!(composing.is_some(), !emits_text_event(composing.as_ref()));
+        let committed: Option<Range<usize>> = None;
+        assert_eq!(committed.is_some(), !emits_text_event(committed.as_ref()));
+    }
+
+    /// Single-key canvas shortcuts must not fire while a text input is focused
+    /// (the shell maps a focused `TextInput` to `FocusContext::TextInput` in
+    /// `app.rs::on_key_down`). This is the shortcut half of the IME guard:
+    /// during composition the focused control is a `TextInput`, so no
+    /// single-letter/digit/Delete/Space/F-key shortcut may be produced.
+    #[test]
+    fn single_key_shortcuts_do_not_fire_while_text_input_focused() {
+        let canvas_single_keys = [
+            ("r", CommandId::Rotate),
+            ("f", CommandId::FlipWire),
+            ("s", CommandId::SplitWire),
+            ("d", CommandId::WireModeDiag),
+            ("t", CommandId::PlaceTunnel),
+            ("q", CommandId::PipetteCopy),
+            ("p", CommandId::ProgramElement),
+            ("c", CommandId::ClockStep),
+            ("v", CommandId::Step),
+            ("delete", CommandId::Delete),
+            ("backspace", CommandId::Delete),
+        ];
+        for (key, expected) in canvas_single_keys {
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::Canvas),
+                Some(expected),
+                "canvas shortcut {key} should exist"
+            );
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::TextInput),
+                None,
+                "single-key shortcut {key} must be blocked in a text input"
+            );
+        }
+
+        // Space toggles simulation only on the canvas (app.rs checks the focus
+        // context before calling `toggle_sim_run`); digits are favorite slots
+        // handled only on the canvas; Escape is never a shortcut.
+        for key in [
+            "space", "escape", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        ] {
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::Canvas),
+                None,
+                "{key} is not a pure shortcut_command mapping"
+            );
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::TextInput),
+                None,
+                "{key} must not fire in a text input"
+            );
+        }
+
+        // Function keys F4..F11 are blocked while typing; F1 (fit) stays global.
+        for (key, expected) in [
+            ("f4", CommandId::DemoMode),
+            ("f5", CommandId::ToggleLeftPanel),
+            ("f6", CommandId::DataEditor),
+            ("f7", CommandId::Run),
+            ("f8", CommandId::RunTests),
+            ("f9", CommandId::TruthTable),
+            ("f11", CommandId::TestRunner),
+        ] {
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::Canvas),
+                Some(expected),
+                "{key} should map on the canvas"
+            );
+            assert_eq!(
+                shortcut_command(key, false, false, false, FocusContext::TextInput),
+                None,
+                "{key} must be blocked in a text input"
+            );
+        }
+        assert_eq!(
+            shortcut_command("f1", false, false, false, FocusContext::TextInput),
+            Some(CommandId::Fit)
+        );
+    }
+
+    /// Global Ctrl chords keep working while typing, but text-editing chords
+    /// and the command palette stay with the text field / are suppressed.
+    #[test]
+    fn ctrl_chords_while_text_input_focused() {
+        for (key, shift, expected) in [
+            ("s", false, CommandId::Save),
+            ("s", true, CommandId::SaveAs),
+            ("n", false, CommandId::New),
+            ("o", false, CommandId::Open),
+            ("w", false, CommandId::Close),
+            (",", false, CommandId::Settings),
+            ("=", false, CommandId::ZoomIn),
+            ("+", false, CommandId::ZoomIn),
+            ("-", false, CommandId::ZoomOut),
+        ] {
+            assert_eq!(
+                shortcut_command(key, true, shift, false, FocusContext::TextInput),
+                Some(expected),
+                "ctrl+{key} should stay global in a text input"
+            );
+        }
+        for key in ["a", "c", "x", "v", "z", "y", "k", "f", "d", "q"] {
+            assert_eq!(
+                shortcut_command(key, true, false, false, FocusContext::TextInput),
+                None,
+                "ctrl+{key} must not trigger a shell command in a text input"
+            );
+        }
+        // The same chords are available on the canvas.
+        for (key, expected) in [
+            ("a", CommandId::SelectAll),
+            ("c", CommandId::Copy),
+            ("x", CommandId::Cut),
+            ("v", CommandId::Paste),
+            ("d", CommandId::Duplicate),
+            ("f", CommandId::Find),
+            ("q", CommandId::PipetteReplace),
+            ("k", CommandId::CommandPalette),
+        ] {
+            assert_eq!(
+                shortcut_command(key, true, false, false, FocusContext::Canvas),
+                Some(expected),
+                "ctrl+{key} should map on the canvas"
+            );
+        }
     }
 }
