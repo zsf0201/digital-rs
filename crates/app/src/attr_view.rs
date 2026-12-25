@@ -13,8 +13,8 @@ use digital_ui::views::attribute_dialog::{
 };
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    Context, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, ParentElement, Render, Window,
-    div, prelude::*,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Render, Window, div, prelude::*,
 };
 
 /// Events emitted by [`AttrView`].
@@ -44,6 +44,12 @@ pub struct AttrView {
 
 impl EventEmitter<AttrViewEvent> for AttrView {}
 
+impl Focusable for AttrView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl AttrView {
     pub fn new(
         title: String,
@@ -71,6 +77,16 @@ impl AttrView {
 
     pub fn fields(&self) -> &[AttributeField] {
         &self.fields
+    }
+
+    /// Currently focused field index.
+    pub fn focused(&self) -> Option<usize> {
+        self.focused
+    }
+
+    /// Currently selected field index.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     /// Formats every field as `(key, value)` for writing back to the element.
@@ -112,6 +128,21 @@ impl AttrView {
 
     fn validate_for_apply(&self) -> Result<Vec<(String, String)>, (usize, String)> {
         validate_for_apply(&self.fields, &self.labels())
+    }
+
+    fn focus_field_inner(&mut self, index: Option<usize>) -> bool {
+        focus_field(
+            &self.fields,
+            &mut self.focused,
+            &mut self.selected,
+            &mut self.edit_buffer,
+            index,
+        )
+    }
+
+    fn step_focus(&mut self, forward: bool) -> bool {
+        let next = next_focusable(&self.fields, self.focused, forward);
+        self.focus_field_inner(next)
     }
 
     fn apply_change(&mut self, index: usize, value: AttributeValue) -> bool {
@@ -183,10 +214,26 @@ impl AttrView {
             self.handle_dialog_action(DialogActionKind::Ok, cx);
             return;
         }
+        if key == "tab" {
+            let forward = !ks.modifiers.shift;
+            self.step_focus(forward);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if ctrl || alt {
             return;
         }
         let Some(index) = self.focused else {
+            let moved = match key {
+                "down" => self.step_focus(true),
+                "up" => self.step_focus(false),
+                _ => false,
+            };
+            if moved {
+                cx.stop_propagation();
+                cx.notify();
+            }
             return;
         };
         let Some(field) = self.fields.get_mut(index) else {
@@ -194,6 +241,11 @@ impl AttrView {
         };
         let key_char = ks.key_char.as_deref();
         if edit_field_key(field, &mut self.edit_buffer, key, key_char) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if (key == "down" || key == "up") && self.step_focus(key == "down") {
             cx.stop_propagation();
             cx.notify();
         }
@@ -232,14 +284,7 @@ impl Render for AttrView {
             on_field_focused: Some(Rc::new(move |ev: &FieldFocused, window, cx| {
                 let index = ev.index;
                 this_focused.update(cx, |view, cx| {
-                    view.focused = Some(index);
-                    view.selected = Some(index);
-                    view.edit_buffer =
-                        view.fields.get(index).and_then(|field| match &field.value {
-                            AttributeValue::Integer(value) => Some(value.to_string()),
-                            AttributeValue::BitWidth(value) => Some(value.to_string()),
-                            _ => None,
-                        });
+                    view.focus_field_inner(Some(index));
                     window.focus(&view.focus_handle, cx);
                     cx.notify();
                 });
@@ -309,6 +354,12 @@ impl Render for AttrView {
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
+            )
             .child(attribute_dialog::render_with_handlers(
                 &theme, &props, handlers,
             ))
@@ -425,6 +476,62 @@ fn apply_field_change(field: &mut AttributeField, value: AttributeValue) -> bool
         }
         _ => false,
     }
+}
+
+fn focus_field(
+    fields: &[AttributeField],
+    focused: &mut Option<usize>,
+    selected: &mut Option<usize>,
+    edit_buffer: &mut Option<String>,
+    index: Option<usize>,
+) -> bool {
+    let len = fields.len();
+    let next = index.filter(|index| *index < len);
+    if *focused == next && *selected == next {
+        return false;
+    }
+    *focused = next;
+    *selected = next;
+    *edit_buffer = next
+        .and_then(|index| fields.get(index))
+        .and_then(|field| match &field.value {
+            AttributeValue::Integer(value) => Some(value.to_string()),
+            AttributeValue::BitWidth(value) => Some(value.to_string()),
+            _ => None,
+        });
+    true
+}
+
+fn next_focusable(fields: &[AttributeField], from: Option<usize>, forward: bool) -> Option<usize> {
+    let len = fields.len();
+    if len == 0 {
+        return None;
+    }
+    let start = match from {
+        Some(index) if index < len => index,
+        _ => {
+            if forward {
+                len - 1
+            } else {
+                0
+            }
+        }
+    };
+    for step in 1..=len {
+        let index = if forward {
+            (start + step) % len
+        } else {
+            (start + len - (step % len)) % len
+        };
+        if !fields[index].read_only {
+            return Some(index);
+        }
+    }
+    Some(if forward {
+        (start + 1) % len
+    } else {
+        (start + len - 1) % len
+    })
 }
 
 fn text_value_mut(value: &mut AttributeValue) -> Option<&mut String> {
@@ -952,5 +1059,110 @@ mod tests {
             vec!["hex".to_owned(), "txt".to_owned()]
         );
         assert!(file_filter_extensions("").is_empty());
+    }
+
+    #[test]
+    fn focus_navigation_skips_read_only_and_wraps() {
+        let fields = vec![
+            text_field("label", "U1"),
+            AttributeField::new(
+                "ro",
+                "RO",
+                AttributeKind::Boolean,
+                AttributeValue::Boolean(true),
+            )
+            .read_only(),
+            AttributeField::new(
+                "count",
+                "Count",
+                AttributeKind::Integer {
+                    min: Some(0),
+                    max: Some(10),
+                    step: 1,
+                },
+                AttributeValue::Integer(7),
+            ),
+            AttributeField::new(
+                "bits",
+                "Bits",
+                AttributeKind::BitWidth { min: 1, max: 8 },
+                AttributeValue::BitWidth(4),
+            ),
+        ];
+        assert_eq!(next_focusable(&fields, None, true), Some(0));
+        assert_eq!(next_focusable(&fields, None, false), Some(3));
+        assert_eq!(next_focusable(&fields, Some(0), true), Some(2));
+        assert_eq!(next_focusable(&fields, Some(2), true), Some(3));
+        assert_eq!(next_focusable(&fields, Some(3), true), Some(0));
+        assert_eq!(next_focusable(&fields, Some(0), false), Some(3));
+        assert_eq!(next_focusable(&fields, Some(2), false), Some(0));
+
+        let mut focused = None;
+        let mut selected = None;
+        let mut buffer = None;
+        let step = |forward: bool,
+                    focused: &mut Option<usize>,
+                    selected: &mut Option<usize>,
+                    buffer: &mut Option<String>| {
+            let next = next_focusable(&fields, *focused, forward);
+            focus_field(&fields, focused, selected, buffer, next)
+        };
+        assert!(step(true, &mut focused, &mut selected, &mut buffer));
+        assert_eq!(focused, Some(0));
+        assert_eq!(selected, Some(0));
+        assert_eq!(buffer, None);
+        assert!(step(true, &mut focused, &mut selected, &mut buffer));
+        assert_eq!(focused, Some(2));
+        assert_eq!(buffer.as_deref(), Some("7"));
+        assert!(step(true, &mut focused, &mut selected, &mut buffer));
+        assert_eq!(focused, Some(3));
+        assert_eq!(buffer.as_deref(), Some("4"));
+        assert!(step(true, &mut focused, &mut selected, &mut buffer));
+        assert_eq!(focused, Some(0));
+        assert_eq!(buffer, None);
+        assert!(step(false, &mut focused, &mut selected, &mut buffer));
+        assert_eq!(focused, Some(3));
+        assert_eq!(buffer.as_deref(), Some("4"));
+    }
+
+    #[test]
+    fn focus_field_clamps_and_clears_buffer() {
+        let fields = vec![text_field("label", "U1")];
+        let mut focused = None;
+        let mut selected = None;
+        let mut buffer = Some("stale".to_owned());
+        assert!(focus_field(
+            &fields,
+            &mut focused,
+            &mut selected,
+            &mut buffer,
+            Some(0)
+        ));
+        assert_eq!(focused, Some(0));
+        assert_eq!(buffer, None);
+        assert!(!focus_field(
+            &fields,
+            &mut focused,
+            &mut selected,
+            &mut buffer,
+            Some(0)
+        ));
+        assert!(focus_field(
+            &fields,
+            &mut focused,
+            &mut selected,
+            &mut buffer,
+            Some(9)
+        ));
+        assert_eq!(focused, None);
+        assert_eq!(selected, None);
+        assert!(focus_field(
+            &fields,
+            &mut focused,
+            &mut selected,
+            &mut buffer,
+            Some(0)
+        ));
+        assert_eq!(focused, Some(0));
     }
 }

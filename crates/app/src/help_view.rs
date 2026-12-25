@@ -14,11 +14,12 @@ use digital_ui::views::help::{
 use digital_ui::widgets::{self, space};
 use digital_ui::{Language, Theme, format_placeholders, t};
 use gpui::{
-    ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, ParentElement, Render, Window, div, prelude::*, px,
+    ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyDownEvent, ParentElement, Render, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::skin;
+use crate::text_input::{TextInput, TextInputEvent};
 
 /// Overlay height in `layout.row` units.
 const HELP_OVERLAY_ROWS: f32 = 24.0;
@@ -41,6 +42,8 @@ pub struct HelpView {
     category: Option<String>,
     recent: Vec<String>,
     search_focused: bool,
+    search_input: Entity<TextInput>,
+    _search_sub: Subscription,
     focus_handle: FocusHandle,
 }
 
@@ -50,6 +53,23 @@ impl HelpView {
     pub fn new(lang: Language, cx: &mut Context<Self>) -> Self {
         let entries = map_entries(lang);
         let selected = if entries.is_empty() { None } else { Some(0) };
+        let placeholder = t(lang, "help.search");
+        let search_input = cx.new(|cx| TextInput::new(placeholder, cx));
+        let search_sub = cx.subscribe(
+            &search_input,
+            |this: &mut Self, _input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed(query) => {
+                    this.query = query.clone();
+                    this.sync_selection();
+                    cx.notify();
+                }
+                TextInputEvent::Submitted(_) => {
+                    this.select_first_hit();
+                    this.search_focused = false;
+                    cx.notify();
+                }
+            },
+        );
         Self {
             lang,
             entries,
@@ -58,6 +78,8 @@ impl HelpView {
             category: None,
             recent: Vec::new(),
             search_focused: false,
+            search_input,
+            _search_sub: search_sub,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -76,11 +98,17 @@ impl HelpView {
             .and_then(|id| entry_by_id(&self.entries, &id))
             .or_else(|| (!self.entries.is_empty()).then_some(0));
         self.category = None;
+        let placeholder = t(lang, "help.search");
+        self.search_input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         cx.notify();
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.query = query;
+        let text = self.query.clone();
+        self.search_input
+            .update(cx, |input, cx| input.set_value(&text, cx));
         self.sync_selection();
         cx.notify();
     }
@@ -94,6 +122,8 @@ impl HelpView {
         let entry_id = self.entries[index].id.clone();
         self.selected = Some(index);
         self.query.clear();
+        self.search_input
+            .update(cx, |input, cx| input.set_value("", cx));
         self.category = None;
         push_recent(&mut self.recent, &entry_id, MAX_RECENT);
         cx.notify();
@@ -105,6 +135,13 @@ impl HelpView {
             self.selected = None;
         } else if !hits.iter().any(|hit| Some(hit.index) == self.selected) {
             self.selected = Some(hits[0].index);
+        }
+    }
+
+    fn select_first_hit(&mut self) {
+        let hits = visible_hits(&self.entries, &self.query, self.category.as_deref());
+        if let Some(index) = first_hit_index(&hits) {
+            self.selected = Some(index);
         }
     }
 
@@ -125,15 +162,15 @@ impl HelpView {
         push_recent(&mut self.recent, &id, MAX_RECENT);
     }
 
-    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
-        let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        let alt = ks.modifiers.alt;
         if key == "escape" {
             cx.stop_propagation();
-            if self.search_focused && !self.query.is_empty() {
+            if !self.query.is_empty() {
                 self.query.clear();
+                self.search_input
+                    .update(cx, |input, cx| input.set_content("", window, cx));
                 self.sync_selection();
                 cx.notify();
             } else {
@@ -147,35 +184,11 @@ impl HelpView {
             cx.notify();
             return;
         }
-        if !self.search_focused || ctrl || alt {
-            return;
-        }
-        match key {
-            "backspace" => {
-                self.query.pop();
-                self.sync_selection();
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "enter" | "return" => {
-                let hits = visible_hits(&self.entries, &self.query, self.category.as_deref());
-                if let Some(hit) = hits.first() {
-                    self.selected = Some(hit.index);
-                }
-                self.search_focused = false;
-                cx.stop_propagation();
-                cx.notify();
-            }
-            _ => {
-                if let Some(ch) = ks.key_char.as_deref().and_then(|text| text.chars().next())
-                    && !ch.is_control()
-                {
-                    self.query.push(ch);
-                    self.sync_selection();
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }
+        if (key == "enter" || key == "return") && (self.search_focused || !self.query.is_empty()) {
+            cx.stop_propagation();
+            self.select_first_hit();
+            self.search_focused = false;
+            cx.notify();
         }
     }
 
@@ -264,13 +277,16 @@ impl Render for HelpView {
             on_search_focus: Some(Rc::new(move |_: &SearchFocused, window, cx| {
                 this_search.update(cx, |view, cx| {
                     view.search_focused = true;
-                    window.focus(&view.focus_handle, cx);
+                    let handle = view.search_input.read(cx).focus_handle(cx);
+                    window.focus(&handle, cx);
                     cx.notify();
                 });
             })),
-            on_search_clear: Some(Rc::new(move |_: &SearchCleared, _window, cx| {
+            on_search_clear: Some(Rc::new(move |_: &SearchCleared, window, cx| {
                 this_clear.update(cx, |view, cx| {
                     view.query.clear();
+                    view.search_input
+                        .update(cx, |input, cx| input.set_content("", window, cx));
                     view.search_focused = true;
                     view.sync_selection();
                     cx.notify();
@@ -305,7 +321,12 @@ impl Render for HelpView {
                 div()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(help_view::render_with_handlers(&theme, &props, handlers)),
+                    .child(help_view::render_with_search(
+                        &theme,
+                        &props,
+                        handlers,
+                        Some(self.search_input.clone().into_any_element()),
+                    )),
             )
     }
 }
@@ -395,6 +416,10 @@ fn visible_hits(entries: &[ViewHelpEntry], query: &str, category: Option<&str>) 
         });
     }
     hits
+}
+
+fn first_hit_index(hits: &[HelpHit]) -> Option<usize> {
+    hits.first().map(|hit| hit.index)
 }
 
 fn push_recent(recent: &mut Vec<String>, id: &str, max: usize) {
@@ -549,5 +574,18 @@ mod tests {
             .find(|entry| entry.id.starts_with("error:"))
             .expect("error entry");
         assert_eq!(error.category, t(Language::En, "view.error"));
+    }
+
+    #[test]
+    fn first_hit_index_handles_empty_and_scored_hits() {
+        assert_eq!(first_hit_index(&[]), None);
+        let entries = map_entries(Language::En);
+        let hits = visible_hits(&entries, "adder", None);
+        assert_eq!(first_hit_index(&hits), hits.first().map(|hit| hit.index));
+        assert!(first_hit_index(&hits).is_some());
+        assert_eq!(
+            first_hit_index(&visible_hits(&entries, "zzzzzz", None)),
+            None
+        );
     }
 }

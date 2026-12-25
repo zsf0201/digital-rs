@@ -11,13 +11,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use digital_ui::views::data_editor::{
     CellClicked, DataEditorHandlers, DataEditorLabels, DataEditorProps, EditBuffer, HexError,
-    NavDirection, WordSize, WordSizeChanged, apply_hex, navigate, render_with_handlers,
-    selection_range, word_count,
+    NavDirection, WordSize, WordSizeChanged, apply_hex, cell_text, format_hex, navigate, parse_hex,
+    render_with_handlers, selection_range, word_count,
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, SegmentSelected, space};
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     MouseDownEvent, Render, Window, div, prelude::*, px,
 };
 
@@ -33,6 +33,10 @@ const BYTES_PER_ROW: usize = 16;
 const BASE_ADDRESS: u64 = 0;
 /// Number of bytes per line in exported hex text.
 const HEX_BYTES_PER_LINE: usize = 16;
+/// Maximum number of undo snapshots kept for the byte buffer.
+const UNDO_LIMIT: usize = 64;
+/// Background alpha of the inline error bar.
+const ERROR_BAR_ALPHA: f32 = 0.08;
 
 /// Events emitted by [`DataView`].
 pub enum DataViewEvent {
@@ -52,6 +56,9 @@ pub struct DataView {
     selection: Option<(usize, usize)>,
     anchor: Option<usize>,
     editing: Option<EditBuffer>,
+    undo_stack: Vec<Vec<u8>>,
+    redo_stack: Vec<Vec<u8>>,
+    error: Option<String>,
     focus_handle: Option<FocusHandle>,
 }
 
@@ -100,12 +107,35 @@ impl DataView {
         self.selected
     }
 
+    /// Current selection range (inclusive word indices), if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        self.selection
+    }
+
+    /// Last inline error message, if any.
+    pub fn error_message(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Whether an undo snapshot is available.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// Whether a redo snapshot is available.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
     /// Replaces the byte buffer and resets transient selection/editing state.
     pub fn set_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         self.bytes = bytes;
         self.editing = None;
         self.selection = None;
         self.anchor = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.error = None;
         self.clamp_selection();
         cx.notify();
     }
@@ -133,6 +163,9 @@ impl DataView {
             selection: None,
             anchor: None,
             editing: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            error: None,
             focus_handle: None,
         }
     }
@@ -164,6 +197,7 @@ impl DataView {
         self.selected = Some(index);
         self.selection = None;
         self.anchor = None;
+        self.error = None;
         if double_click && self.editable {
             self.editing = Some(EditBuffer::new(index));
             true
@@ -171,6 +205,143 @@ impl DataView {
             self.editing = None;
             false
         }
+    }
+
+    fn push_undo(&mut self) {
+        self.undo_stack.push(self.bytes.clone());
+        if self.undo_stack.len() > UNDO_LIMIT {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    fn undo_inner(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.bytes, previous);
+        self.redo_stack.push(current);
+        self.editing = None;
+        self.error = None;
+        self.clamp_selection();
+        true
+    }
+
+    fn redo_inner(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.bytes, next);
+        self.undo_stack.push(current);
+        self.editing = None;
+        self.error = None;
+        self.clamp_selection();
+        true
+    }
+
+    fn selected_range(&self) -> Option<(usize, usize)> {
+        let total = word_count(self.bytes.len(), self.word_size);
+        if total == 0 {
+            return None;
+        }
+        if let Some((start, end)) = self.selection {
+            return Some(selection_range(start.min(total - 1), end.min(total - 1)));
+        }
+        self.selected
+            .map(|index| (index.min(total - 1), index.min(total - 1)))
+    }
+
+    fn selection_hex(&self) -> Option<String> {
+        let (start, end) = self.selected_range()?;
+        let mut out = String::new();
+        for index in start..=end {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&cell_text(&self.bytes, index, self.word_size));
+        }
+        Some(out)
+    }
+
+    fn copy_text(&self) -> Option<String> {
+        if let Some(buffer) = &self.editing {
+            return (!buffer.text.is_empty()).then(|| buffer.text.clone());
+        }
+        self.selection_hex()
+    }
+
+    fn select_all_inner(&mut self) -> bool {
+        let total = word_count(self.bytes.len(), self.word_size);
+        if total == 0 {
+            return false;
+        }
+        self.selected = Some(0);
+        self.anchor = Some(0);
+        self.selection = Some((0, total - 1));
+        self.editing = None;
+        self.error = None;
+        true
+    }
+
+    fn clear_selection_inner(&mut self) -> bool {
+        if !self.editable {
+            return false;
+        }
+        let Some((start, end)) = self.selected_range() else {
+            return false;
+        };
+        self.push_undo();
+        let width = self.word_size.bytes();
+        for index in start..=end {
+            let byte_start = index.saturating_mul(width);
+            if byte_start >= self.bytes.len() {
+                break;
+            }
+            let byte_end = (byte_start + width).min(self.bytes.len());
+            self.bytes[byte_start..byte_end].fill(0);
+        }
+        self.editing = None;
+        self.error = None;
+        true
+    }
+
+    fn paste_text_inner(&mut self, text: &str) -> Result<usize, String> {
+        let words = parse_paste_words(text, self.word_size)?;
+        let total = word_count(self.bytes.len(), self.word_size);
+        let start = self.selected.unwrap_or(0).min(total.saturating_sub(1));
+        self.push_undo();
+        for (offset, value) in words.iter().enumerate() {
+            let hex = format_hex(*value, self.word_size);
+            apply_hex(&mut self.bytes, start + offset, self.word_size, &hex)
+                .map_err(hex_error_message)?;
+        }
+        let end = start + words.len() - 1;
+        self.selected = Some(start);
+        self.anchor = Some(start);
+        self.selection = Some((start, end));
+        self.editing = None;
+        self.error = None;
+        Ok(words.len())
+    }
+
+    fn start_edit_with_digit(&mut self, ch: char) -> bool {
+        if !self.editable {
+            return false;
+        }
+        let Some(index) = self.selected else {
+            return false;
+        };
+        let total = word_count(self.bytes.len(), self.word_size);
+        if index >= total {
+            return false;
+        }
+        let mut buffer = EditBuffer::new(index);
+        if !buffer.push_hex(ch, self.word_size) {
+            return false;
+        }
+        self.editing = Some(buffer);
+        self.error = None;
+        true
     }
 
     fn on_cell_click(
@@ -198,6 +369,7 @@ impl DataView {
         self.editing = None;
         self.selection = None;
         self.anchor = None;
+        self.error = None;
         self.clamp_selection();
     }
 
@@ -216,10 +388,9 @@ impl DataView {
         match self.commit_edit_inner() {
             Ok(_) => true,
             Err(err) => {
-                cx.emit(DataViewEvent::Toast(format!(
-                    "{}: {err}",
-                    t(self.lang, "data.error")
-                )));
+                let message = format!("{}: {err}", t(self.lang, "data.error"));
+                self.error = Some(message.clone());
+                cx.emit(DataViewEvent::Toast(message));
                 false
             }
         }
@@ -230,15 +401,17 @@ impl DataView {
             return Ok(false);
         };
         if buffer.text.trim().is_empty() {
+            self.error = None;
             return Ok(false);
         }
-        match apply_hex(
-            &mut self.bytes,
-            buffer.word_index,
-            self.word_size,
-            &buffer.text,
-        ) {
-            Ok(()) => Ok(true),
+        let mut next = self.bytes.clone();
+        match apply_hex(&mut next, buffer.word_index, self.word_size, &buffer.text) {
+            Ok(()) => {
+                self.push_undo();
+                self.bytes = next;
+                self.error = None;
+                Ok(true)
+            }
             Err(err) => {
                 let message = hex_error_message(err);
                 self.editing = Some(buffer);
@@ -256,6 +429,7 @@ impl DataView {
         if total == 0 {
             return false;
         }
+        self.error = None;
         let Some(current) = self.selected else {
             let index = match direction {
                 NavDirection::End => total - 1,
@@ -280,11 +454,124 @@ impl DataView {
         true
     }
 
+    fn copy_action(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self.copy_text() else {
+            return false;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        cx.emit(DataViewEvent::Toast(
+            t(self.lang, "toast.copied").to_string(),
+        ));
+        true
+    }
+
+    fn cut_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.editable {
+            cx.emit(DataViewEvent::Toast(
+                t(self.lang, "data.readonly").to_string(),
+            ));
+            return false;
+        }
+        let Some(text) = self.copy_text() else {
+            return false;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        if !self.clear_selection_inner() {
+            return false;
+        }
+        cx.emit(DataViewEvent::Toast(t(self.lang, "toast.cut").to_string()));
+        cx.notify();
+        true
+    }
+
+    fn paste_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.editable {
+            cx.emit(DataViewEvent::Toast(
+                t(self.lang, "data.readonly").to_string(),
+            ));
+            return false;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            cx.emit(DataViewEvent::Toast(
+                t(self.lang, "toast.clipboard_empty").to_string(),
+            ));
+            return false;
+        };
+        if self.editing.is_some() {
+            let digits: Vec<char> = text.chars().filter(|ch| ch.is_ascii_hexdigit()).collect();
+            if let Some(buffer) = self.editing.as_mut() {
+                for ch in digits {
+                    if !buffer.push_hex(ch, self.word_size) {
+                        break;
+                    }
+                }
+            }
+            self.error = None;
+            cx.emit(DataViewEvent::Toast(
+                t(self.lang, "toast.pasted").to_string(),
+            ));
+            cx.notify();
+            return true;
+        }
+        match self.paste_text_inner(&text) {
+            Ok(_) => {
+                cx.emit(DataViewEvent::Toast(
+                    t(self.lang, "toast.pasted").to_string(),
+                ));
+                cx.notify();
+                true
+            }
+            Err(err) => {
+                let message = format!("{}: {err}", t(self.lang, "data.error"));
+                self.error = Some(message.clone());
+                cx.emit(DataViewEvent::Toast(message));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn undo_action(&mut self, cx: &mut Context<Self>) {
+        if self.undo_inner() {
+            cx.emit(DataViewEvent::Toast(t(self.lang, "toast.undo").to_string()));
+            cx.notify();
+        }
+    }
+
+    fn redo_action(&mut self, cx: &mut Context<Self>) {
+        if self.redo_inner() {
+            cx.emit(DataViewEvent::Toast(t(self.lang, "toast.redo").to_string()));
+            cx.notify();
+        }
+    }
+
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let modifiers = ev.keystroke.modifiers;
         let ctrl = modifiers.control || modifiers.platform;
+        let alt = modifiers.alt;
         if self.editing.is_some() {
+            if ctrl {
+                match key {
+                    "c" => {
+                        self.copy_action(cx);
+                        cx.stop_propagation();
+                    }
+                    "x" => {
+                        self.cut_action(cx);
+                        cx.stop_propagation();
+                    }
+                    "v" => {
+                        self.paste_action(cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if alt {
+                return;
+            }
             match key {
                 "escape" => {
                     self.cancel_edit_inner();
@@ -296,6 +583,26 @@ impl DataView {
                     cx.stop_propagation();
                     cx.notify();
                 }
+                "tab" => {
+                    if self.commit_pending(cx) {
+                        self.navigate_inner(NavDirection::Right, false);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                "left" | "right" | "up" | "down" => {
+                    if self.commit_pending(cx) {
+                        let direction = match key {
+                            "left" => NavDirection::Left,
+                            "right" => NavDirection::Right,
+                            "up" => NavDirection::Up,
+                            _ => NavDirection::Down,
+                        };
+                        self.navigate_inner(direction, false);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }
                 "backspace" => {
                     if let Some(buffer) = self.editing.as_mut() {
                         buffer.backspace();
@@ -304,12 +611,11 @@ impl DataView {
                     cx.notify();
                 }
                 _ => {
-                    if !ctrl
-                        && let Some(ch) = ev
-                            .keystroke
-                            .key_char
-                            .as_deref()
-                            .and_then(|s| s.chars().next())
+                    if let Some(ch) = ev
+                        .keystroke
+                        .key_char
+                        .as_deref()
+                        .and_then(|s| s.chars().next())
                         && ch.is_ascii_hexdigit()
                     {
                         if let Some(buffer) = self.editing.as_mut() {
@@ -320,6 +626,51 @@ impl DataView {
                     }
                 }
             }
+            return;
+        }
+        if ctrl {
+            match key {
+                "a" => {
+                    if self.select_all_inner() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+                "c" => {
+                    if self.copy_action(cx) {
+                        cx.stop_propagation();
+                    }
+                }
+                "x" => {
+                    if self.cut_action(cx) {
+                        cx.stop_propagation();
+                    }
+                }
+                "v" => {
+                    self.paste_action(cx);
+                    cx.stop_propagation();
+                }
+                "z" => {
+                    if modifiers.shift {
+                        self.redo_action(cx);
+                    } else {
+                        self.undo_action(cx);
+                    }
+                    cx.stop_propagation();
+                }
+                "y" => {
+                    self.redo_action(cx);
+                    cx.stop_propagation();
+                }
+                "enter" | "return" => {
+                    self.apply_action(cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if alt {
             return;
         }
         let direction = match key {
@@ -346,6 +697,7 @@ impl DataView {
                     && let Some(index) = self.selected
                 {
                     self.editing = Some(EditBuffer::new(index));
+                    self.error = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -354,7 +706,28 @@ impl DataView {
                 cx.stop_propagation();
                 cx.emit(DataViewEvent::Close);
             }
-            _ => {}
+            "delete" | "backspace" => {
+                if self.clear_selection_inner() {
+                    cx.emit(DataViewEvent::Toast(
+                        t(self.lang, "toast.deleted").to_string(),
+                    ));
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+            _ => {
+                if let Some(ch) = ev
+                    .keystroke
+                    .key_char
+                    .as_deref()
+                    .and_then(|s| s.chars().next())
+                    && ch.is_ascii_hexdigit()
+                    && self.start_edit_with_digit(ch)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -376,20 +749,24 @@ impl DataView {
             .and_then(|text| parse_hex_text(&text));
         match parsed {
             Ok(bytes) => {
+                self.push_undo();
                 self.bytes = bytes;
                 self.selected = None;
                 self.selection = None;
                 self.anchor = None;
                 self.editing = None;
+                self.error = None;
                 cx.emit(DataViewEvent::Toast(
                     t(self.lang, "data.imported").to_string(),
                 ));
                 cx.notify();
             }
-            Err(err) => cx.emit(DataViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "data.error")
-            ))),
+            Err(err) => {
+                let message = format!("{}: {err}", t(self.lang, "data.error"));
+                self.error = Some(message.clone());
+                cx.emit(DataViewEvent::Toast(message));
+                cx.notify();
+            }
         }
     }
 
@@ -406,13 +783,19 @@ impl DataView {
         };
         let text = format_hex_text(&self.bytes);
         match atomic_write(&path, &text) {
-            Ok(()) => cx.emit(DataViewEvent::Toast(
-                t(self.lang, "data.exported").to_string(),
-            )),
-            Err(err) => cx.emit(DataViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "data.error")
-            ))),
+            Ok(()) => {
+                self.error = None;
+                cx.emit(DataViewEvent::Toast(
+                    t(self.lang, "data.exported").to_string(),
+                ));
+                cx.notify();
+            }
+            Err(err) => {
+                let message = format!("{}: {err}", t(self.lang, "data.error"));
+                self.error = Some(message.clone());
+                cx.emit(DataViewEvent::Toast(message));
+                cx.notify();
+            }
         }
     }
 
@@ -426,6 +809,7 @@ impl DataView {
         if !self.commit_pending(cx) {
             return;
         }
+        self.error = None;
         cx.emit(DataViewEvent::Apply(self.bytes.clone()));
         cx.emit(DataViewEvent::Toast(
             t(self.lang, "data.applied").to_string(),
@@ -444,6 +828,56 @@ fn hex_error_message(err: HexError) -> String {
         HexError::InvalidChar(ch) => format!("invalid hex digit '{ch}'"),
         HexError::TooLong => "value too long".to_string(),
     }
+}
+
+/// Parses clipboard text into words for the current word size. Accepts
+/// whitespace/comma/semicolon separated hex words, optional `0x` prefixes and
+/// contiguous hex strings that are a multiple of the word width.
+fn parse_paste_words(text: &str, word_size: WordSize) -> Result<Vec<u32>, String> {
+    let digits = word_size.hex_digits();
+    let mut words = Vec::new();
+    for raw in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let body = strip_hex_prefix(token);
+        if body.is_empty() {
+            return Err(hex_error_message(HexError::Empty));
+        }
+        if body.len() <= digits {
+            let value = parse_hex(body, word_size).map_err(hex_error_message)?;
+            words.push(value);
+        } else if body.len().is_multiple_of(digits) {
+            for chunk in body.as_bytes().chunks(digits) {
+                let chunk = std::str::from_utf8(chunk)
+                    .map_err(|_| hex_error_message(HexError::InvalidChar('?')))?;
+                let value = parse_hex(chunk, word_size).map_err(hex_error_message)?;
+                words.push(value);
+            }
+        } else {
+            return Err(hex_error_message(HexError::TooLong));
+        }
+    }
+    if words.is_empty() {
+        return Err(hex_error_message(HexError::Empty));
+    }
+    Ok(words)
+}
+
+fn error_bar(theme: &Theme, message: &str) -> Div {
+    let tokens = &theme.tokens;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S2))
+        .px(px(space::S3))
+        .py(px(space::S1))
+        .bg(widgets::with_alpha(tokens.err, ERROR_BAR_ALPHA))
+        .border_b_1()
+        .border_color(tokens.line)
+        .child(widgets::field_error(theme, message.to_owned()))
 }
 
 fn strip_hex_prefix(token: &str) -> &str {
@@ -619,6 +1053,36 @@ impl Render for DataView {
         } else {
             ControlState::disabled()
         };
+        let undo_state = if self.can_undo() {
+            ControlState::new()
+        } else {
+            ControlState::disabled()
+        };
+        let redo_state = if self.can_redo() {
+            ControlState::new()
+        } else {
+            ControlState::disabled()
+        };
+        let undo = widgets::button(
+            &theme,
+            "data-undo",
+            t(lang, "menu.undo"),
+            ButtonVariant::Ghost,
+            ButtonSize::Sm,
+            undo_state,
+            None,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.undo_action(cx)));
+        let redo = widgets::button(
+            &theme,
+            "data-redo",
+            t(lang, "menu.redo"),
+            ButtonVariant::Ghost,
+            ButtonSize::Sm,
+            redo_state,
+            None,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.redo_action(cx)));
         let import = widgets::button(
             &theme,
             "data-import",
@@ -677,6 +1141,8 @@ impl Render for DataView {
                     .child(t(lang, "data.word_size")),
             )
             .child(size_control)
+            .child(undo)
+            .child(redo)
             .child(import)
             .child(export)
             .child(apply)
@@ -735,7 +1201,8 @@ impl Render for DataView {
         if let Some(handle) = &self.focus_handle {
             root = root.track_focus(handle);
         }
-        root.on_key_down(cx.listener(Self::on_key_down))
+        let mut root = root
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -745,16 +1212,19 @@ impl Render for DataView {
                 }),
             )
             .child(header)
-            .child(toolbar)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .p(px(space::S3))
-                    .child(grid),
-            )
+            .child(toolbar);
+        if let Some(error) = &self.error {
+            root = root.child(error_bar(&theme, error));
+        }
+        root.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .p(px(space::S3))
+                .child(grid),
+        )
     }
 }
 
@@ -1014,5 +1484,176 @@ mod tests {
         assert!(!hex_error_message(HexError::Empty).is_empty());
         assert!(!hex_error_message(HexError::TooLong).is_empty());
         assert!(hex_error_message(HexError::InvalidChar('Z')).contains('Z'));
+    }
+
+    #[test]
+    fn undo_redo_restores_buffer_snapshots() {
+        let mut view = DataView::new_inner(
+            "ROM".to_string(),
+            vec![0x00, 0x11, 0x22, 0x33],
+            WordSize::Bits8,
+            true,
+            Language::En,
+        );
+        assert!(!view.can_undo());
+        assert!(!view.undo_inner());
+        assert!(view.on_cell_inner(1, true));
+        view.editing
+            .as_mut()
+            .unwrap()
+            .push_hex('A', WordSize::Bits8);
+        view.editing
+            .as_mut()
+            .unwrap()
+            .push_hex('B', WordSize::Bits8);
+        assert!(view.commit_edit_inner().unwrap());
+        assert_eq!(view.bytes(), &[0x00, 0xAB, 0x22, 0x33]);
+        assert!(view.can_undo());
+        assert!(!view.can_redo());
+
+        assert!(view.undo_inner());
+        assert_eq!(view.bytes(), &[0x00, 0x11, 0x22, 0x33]);
+        assert!(view.can_redo());
+        assert!(view.redo_inner());
+        assert_eq!(view.bytes(), &[0x00, 0xAB, 0x22, 0x33]);
+        assert!(!view.can_redo());
+
+        // A new edit clears the redo stack.
+        assert!(view.undo_inner());
+        assert!(view.on_cell_inner(0, true));
+        view.editing
+            .as_mut()
+            .unwrap()
+            .push_hex('F', WordSize::Bits8);
+        view.editing
+            .as_mut()
+            .unwrap()
+            .push_hex('F', WordSize::Bits8);
+        assert!(view.commit_edit_inner().unwrap());
+        assert!(!view.can_redo());
+        assert_eq!(view.bytes()[0], 0xFF);
+    }
+
+    #[test]
+    fn paste_parses_words_and_contiguous_hex() {
+        assert_eq!(
+            parse_paste_words("00 11 22", WordSize::Bits8).unwrap(),
+            vec![0x00, 0x11, 0x22]
+        );
+        assert_eq!(
+            parse_paste_words("0x12, 0x34; 56", WordSize::Bits8).unwrap(),
+            vec![0x12, 0x34, 0x56]
+        );
+        assert_eq!(
+            parse_paste_words("00112233", WordSize::Bits16).unwrap(),
+            vec![0x0011, 0x2233]
+        );
+        assert_eq!(
+            parse_paste_words("00112233", WordSize::Bits8).unwrap(),
+            vec![0x00, 0x11, 0x22, 0x33]
+        );
+        assert!(parse_paste_words("", WordSize::Bits8).is_err());
+        assert!(parse_paste_words("GG", WordSize::Bits8).is_err());
+        assert!(parse_paste_words("123", WordSize::Bits8).is_err());
+        assert!(parse_paste_words("001122", WordSize::Bits16).is_err());
+
+        let mut view = DataView::new_inner(
+            "RAM".to_string(),
+            vec![0; 8],
+            WordSize::Bits16,
+            true,
+            Language::En,
+        );
+        view.selected = Some(1);
+        assert_eq!(view.paste_text_inner("ABCD 1234").unwrap(), 2);
+        assert_eq!(view.bytes(), &[0, 0, 0xAB, 0xCD, 0x12, 0x34, 0, 0]);
+        assert_eq!(view.selected(), Some(1));
+        assert_eq!(view.selection(), Some((1, 2)));
+        assert!(view.can_undo());
+        assert!(view.undo_inner());
+        assert_eq!(view.bytes(), &[0; 8]);
+    }
+
+    #[test]
+    fn selection_copy_clear_and_select_all() {
+        let mut view = DataView::new_inner(
+            "ROM".to_string(),
+            vec![0x00, 0x11, 0x22, 0x33],
+            WordSize::Bits8,
+            true,
+            Language::En,
+        );
+        assert_eq!(view.copy_text(), None);
+        assert!(view.select_all_inner());
+        assert_eq!(view.selection(), Some((0, 3)));
+        assert_eq!(view.copy_text().as_deref(), Some("00 11 22 33"));
+        assert!(view.clear_selection_inner());
+        assert_eq!(view.bytes(), &[0, 0, 0, 0]);
+        assert!(view.undo_inner());
+        assert_eq!(view.bytes(), &[0x00, 0x11, 0x22, 0x33]);
+
+        view.selected = Some(1);
+        view.selection = Some((1, 2));
+        assert_eq!(view.copy_text().as_deref(), Some("11 22"));
+        assert!(view.clear_selection_inner());
+        assert_eq!(view.bytes(), &[0x00, 0x00, 0x00, 0x33]);
+
+        let mut readonly = DataView::new_inner(
+            "ROM".to_string(),
+            vec![0xAA],
+            WordSize::Bits8,
+            false,
+            Language::En,
+        );
+        readonly.selected = Some(0);
+        assert!(!readonly.clear_selection_inner());
+        assert!(!readonly.start_edit_with_digit('1'));
+        assert_eq!(readonly.bytes(), &[0xAA]);
+    }
+
+    #[test]
+    fn invalid_edit_buffer_is_rejected_without_mutation() {
+        let mut view = DataView::new_inner(
+            "ROM".to_string(),
+            vec![0x12, 0x34],
+            WordSize::Bits8,
+            true,
+            Language::En,
+        );
+        view.editing = Some(EditBuffer {
+            word_index: 0,
+            text: "XYZ".to_owned(),
+        });
+        assert!(view.commit_edit_inner().is_err());
+        assert!(view.editing.is_some());
+        assert_eq!(view.bytes(), &[0x12, 0x34]);
+        assert!(!view.can_undo());
+        view.editing = Some(EditBuffer {
+            word_index: 0,
+            text: "123".to_owned(),
+        });
+        assert!(view.commit_edit_inner().is_err());
+        assert_eq!(view.bytes(), &[0x12, 0x34]);
+        assert!(!view.can_undo());
+    }
+
+    #[test]
+    fn typing_hex_digit_starts_editing() {
+        let mut view = DataView::new_inner(
+            "ROM".to_string(),
+            vec![0x00, 0x11],
+            WordSize::Bits8,
+            true,
+            Language::En,
+        );
+        assert!(!view.start_edit_with_digit('A'));
+        view.selected = Some(1);
+        assert!(view.start_edit_with_digit('a'));
+        let buffer = view.editing.as_ref().unwrap();
+        assert_eq!(buffer.word_index, 1);
+        assert_eq!(buffer.text, "A");
+        assert!(view.commit_edit_inner().unwrap());
+        assert_eq!(view.bytes(), &[0x00, 0x0A]);
+        assert_eq!(view.copy_text().as_deref(), Some("0A"));
     }
 }

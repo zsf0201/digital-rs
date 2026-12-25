@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, CursorStyle, Div, FontWeight, InteractiveElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Rgba, Styled, Window, canvas, div, point, px, size,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Rgba, ScrollDelta, ScrollEvent, Styled,
+    Window, canvas, div, point, px, size,
 };
 
 use super::Handler;
@@ -36,6 +37,17 @@ const SELF_LOOP_START_DEG: f32 = -55.0;
 const SELF_LOOP_END_DEG: f32 = -125.0;
 /// Alpha of the outer highlight ring around the current state.
 const CURRENT_RING_ALPHA: f32 = 0.35;
+/// Alpha of the outer highlight ring around the running state.
+const RUNNING_RING_ALPHA: f32 = 0.6;
+/// Hit radius around a transition label / control point as a fraction of the
+/// state radius.
+const TRANSITION_HIT_RATIO: f32 = 0.45;
+/// Number of segments used when sampling a transition curve for hit testing.
+const CURVE_SAMPLES: usize = 16;
+/// Wheel zoom sensitivity (exponential factor per pixel of scroll delta).
+const WHEEL_ZOOM_RATE: f32 = 0.0018;
+/// Pixel equivalent of one line of scroll delta.
+const LINE_SCROLL_PIXELS: f32 = 40.0;
 
 /// A state node in the FSM graph.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +137,13 @@ pub struct FsmProps {
     pub current_state: Option<usize>,
     pub labels: FsmLabels,
     pub show_grid: bool,
+    /// Explicit world-to-screen transform. `None` auto-fits the graph to the
+    /// viewport (the historical behaviour).
+    pub transform: Option<FsmTransform>,
+    /// State highlighted as the simulation's active state (v0.31 FSM-04).
+    pub running_state: Option<usize>,
+    /// Transition highlighted as selected in the editor.
+    pub selected_transition: Option<usize>,
 }
 
 impl Default for FsmProps {
@@ -136,6 +155,9 @@ impl Default for FsmProps {
             current_state: None,
             labels: FsmLabels::default(),
             show_grid: true,
+            transform: None,
+            running_state: None,
+            selected_transition: None,
         }
     }
 }
@@ -146,10 +168,67 @@ pub struct StateClicked {
     pub index: usize,
 }
 
+/// Phase of a pointer drag gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+}
+
+/// Emitted while a state is dragged (mouse down / move / up).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateDragged {
+    pub index: usize,
+    pub phase: DragPhase,
+    /// Cursor position in world coordinates.
+    pub world_x: f32,
+    pub world_y: f32,
+    /// World-space delta since the previous event.
+    pub delta_x: f32,
+    pub delta_y: f32,
+}
+
+/// Emitted while a transition control point is dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransitionDragged {
+    pub index: usize,
+    pub phase: DragPhase,
+    /// Cursor position in world coordinates.
+    pub world_x: f32,
+    pub world_y: f32,
+    /// World-space delta since the previous event.
+    pub delta_x: f32,
+    pub delta_y: f32,
+}
+
+/// Emitted while the canvas is panned by dragging empty space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasPanned {
+    pub phase: DragPhase,
+    /// Screen-space delta since the previous event.
+    pub delta_x: f32,
+    pub delta_y: f32,
+}
+
+/// Emitted when the mouse wheel requests a zoom around a screen anchor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomRequested {
+    /// Scale multiplier (`> 1` zooms in, `< 1` zooms out).
+    pub factor: f32,
+    /// Anchor point in canvas-local screen coordinates.
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+}
+
 /// Optional callbacks for the FSM view.
 #[derive(Clone, Default)]
 pub struct FsmHandlers {
     pub on_state: Option<Handler<StateClicked>>,
+    pub on_state_drag: Option<Handler<StateDragged>>,
+    pub on_transition_drag: Option<Handler<TransitionDragged>>,
+    pub on_pan: Option<Handler<CanvasPanned>>,
+    pub on_zoom: Option<Handler<ZoomRequested>>,
 }
 
 /// World-to-screen transform used to fit the graph into the viewport.
@@ -184,6 +263,42 @@ impl FsmTransform {
             (x - self.offset_x) / self.scale,
             (y - self.offset_y) / self.scale,
         )
+    }
+
+    /// Scales by `factor` around the screen-space anchor `(anchor_x, anchor_y)`,
+    /// clamping the resulting scale to `[min_scale, max_scale]`.
+    pub fn zoom_at(
+        &self,
+        factor: f32,
+        anchor_x: f32,
+        anchor_y: f32,
+        min_scale: f32,
+        max_scale: f32,
+    ) -> Self {
+        if !factor.is_finite() || factor <= 0.0 {
+            return *self;
+        }
+        let current = if self.scale.abs() < f32::EPSILON {
+            1.0
+        } else {
+            self.scale
+        };
+        let new_scale = (current * factor).clamp(min_scale, max_scale);
+        let ratio = new_scale / current;
+        Self {
+            scale: new_scale,
+            offset_x: anchor_x - (anchor_x - self.offset_x) * ratio,
+            offset_y: anchor_y - (anchor_y - self.offset_y) * ratio,
+        }
+    }
+
+    /// Translates the view by a screen-space delta.
+    pub fn pan(&self, delta_x: f32, delta_y: f32) -> Self {
+        Self {
+            scale: self.scale,
+            offset_x: self.offset_x + delta_x,
+            offset_y: self.offset_y + delta_y,
+        }
     }
 }
 
@@ -291,7 +406,10 @@ pub fn transition_geometry(
             from.0 + radius * end_angle.cos(),
             from.1 + radius * end_angle.sin(),
         );
-        let ctrl = (from.0, from.1 - radius * SELF_LOOP_HEIGHT_RATIO);
+        let ctrl = match control {
+            Some(ctrl) if (ctrl.0 - from.0).hypot(ctrl.1 - from.1) > radius * 0.5 => ctrl,
+            _ => (from.0, from.1 - radius * SELF_LOOP_HEIGHT_RATIO),
+        };
         let label = quadratic_point(start, ctrl, end, 0.5);
         let dir = normalize(end.0 - ctrl.0, end.1 - ctrl.1);
         let base = (end.0 - dir.0 * arrow_len, end.1 - dir.1 * arrow_len);
@@ -394,6 +512,59 @@ pub fn hit_state(states: &[FsmState], x: f32, y: f32, radius: f32) -> Option<usi
     best.map(|(index, _)| index)
 }
 
+fn distance_sq(x: f32, y: f32, px: f32, py: f32) -> f32 {
+    let dx = x - px;
+    let dy = y - py;
+    dx * dx + dy * dy
+}
+
+/// Returns the transition whose curve, label or control point is nearest to
+/// `(x, y)` within a hit radius proportional to `radius`.
+pub fn hit_transition(
+    states: &[FsmState],
+    transitions: &[FsmTransition],
+    radius: f32,
+    x: f32,
+    y: f32,
+) -> Option<usize> {
+    let threshold = radius * TRANSITION_HIT_RATIO;
+    let threshold_sq = threshold * threshold;
+    let mut best: Option<(usize, f32)> = None;
+    for (index, transition) in transitions.iter().enumerate() {
+        let Some(from) = states.get(transition.from) else {
+            continue;
+        };
+        let Some(to) = states.get(transition.to) else {
+            continue;
+        };
+        let reverse = has_reverse(transitions, transition.from, transition.to);
+        let geometry = transition_geometry(
+            (from.x, from.y),
+            (to.x, to.y),
+            radius,
+            transition.control,
+            transition.from,
+            transition.to,
+            reverse,
+        );
+        let mut distance = distance_sq(x, y, geometry.label.0, geometry.label.1);
+        if let Some(control) = transition.control {
+            distance = distance.min(distance_sq(x, y, control.0, control.1));
+        }
+        for step in 0..=CURVE_SAMPLES {
+            let t = step as f32 / CURVE_SAMPLES as f32;
+            let point = quadratic_point(geometry.start, geometry.control, geometry.end, t);
+            distance = distance.min(distance_sq(x, y, point.0, point.1));
+        }
+        if distance <= threshold_sq
+            && best.is_none_or(|(_, best_distance)| distance < best_distance)
+        {
+            best = Some((index, distance));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
 /// Splits an output assignment string into characters for per-bit colouring.
 pub fn output_bits(outputs: &str) -> Vec<char> {
     outputs.chars().collect()
@@ -465,7 +636,7 @@ fn render_header(theme: &Theme, props: &FsmProps) -> Div {
     );
 
     let mut right = div().flex().flex_row().items_center().gap(px(space::S2));
-    if let Some(current) = props.current_state
+    if let Some(current) = props.running_state.or(props.current_state)
         && let Some(state) = props.states.get(current)
     {
         let mut pill = div()
@@ -533,8 +704,36 @@ struct FsmPaintData {
     states: Vec<FsmState>,
     transitions: Vec<FsmTransition>,
     current_state: Option<usize>,
+    running_state: Option<usize>,
+    selected_transition: Option<usize>,
+    transform: Option<FsmTransform>,
     show_grid: bool,
     radius: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DragTarget {
+    State(usize),
+    Transition(usize),
+    Pan,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DragState {
+    target: DragTarget,
+    last_x: f32,
+    last_y: f32,
+}
+
+fn resolve_transform(
+    transform: Option<FsmTransform>,
+    states: &[FsmState],
+    width: f32,
+    height: f32,
+    padding: f32,
+    radius: f32,
+) -> FsmTransform {
+    transform.unwrap_or_else(|| fit_transform(states, width, height, padding, radius))
 }
 
 fn render_canvas(theme: &Theme, props: &FsmProps, handlers: FsmHandlers) -> Div {
@@ -546,6 +745,9 @@ fn render_canvas(theme: &Theme, props: &FsmProps, handlers: FsmHandlers) -> Div 
         states: props.states.clone(),
         transitions: props.transitions.clone(),
         current_state: props.current_state,
+        running_state: props.running_state,
+        selected_transition: props.selected_transition,
+        transform: props.transform,
         show_grid: props.show_grid,
         radius: state_radius(theme),
     };
@@ -575,26 +777,355 @@ fn render_canvas(theme: &Theme, props: &FsmProps, handlers: FsmHandlers) -> Div 
                 .left_0()
                 .size_full(),
         );
-    if let Some(callback) = handlers.on_state {
-        let states = props.states.clone();
-        let radius = state_radius(theme);
-        let padding = theme.layout.row;
-        area = area.cursor(CursorStyle::PointingHand).on_mouse_down(
+    let has_pointer = handlers.on_state.is_some()
+        || handlers.on_state_drag.is_some()
+        || handlers.on_transition_drag.is_some()
+        || handlers.on_pan.is_some();
+    if !has_pointer && handlers.on_zoom.is_none() {
+        return area;
+    }
+    if handlers.on_state.is_some() {
+        area = area.cursor(CursorStyle::PointingHand);
+    }
+    let states = props.states.clone();
+    let transitions = props.transitions.clone();
+    let radius = state_radius(theme);
+    let padding = theme.layout.row;
+    let transform = props.transform;
+    let drag: Rc<RefCell<Option<DragState>>> = Rc::new(RefCell::new(None));
+
+    if has_pointer {
+        let on_state = handlers.on_state.clone();
+        let on_state_drag = handlers.on_state_drag.clone();
+        let on_transition_drag = handlers.on_transition_drag.clone();
+        let on_pan = handlers.on_pan.clone();
+        let states_down = states.clone();
+        let transitions_down = transitions.clone();
+        let metrics_down = metrics.clone();
+        let drag_down = drag.clone();
+        area = area.on_mouse_down(
             MouseButton::Left,
             move |event: &MouseDownEvent, window, cx| {
-                let m = *metrics.borrow();
+                let m = *metrics_down.borrow();
                 if m.width <= 0.0 || m.height <= 0.0 {
                     return;
                 }
-                let transform = fit_transform(&states, m.width, m.height, padding, radius);
+                let t =
+                    resolve_transform(transform, &states_down, m.width, m.height, padding, radius);
                 let local_x = event.position.x.as_f32() - m.origin_x;
                 let local_y = event.position.y.as_f32() - m.origin_y;
-                let (world_x, world_y) = transform.screen_to_world(local_x, local_y);
-                if let Some(index) = hit_state(&states, world_x, world_y, radius) {
-                    callback(&StateClicked { index }, window, cx);
+                let (world_x, world_y) = t.screen_to_world(local_x, local_y);
+                if let Some(index) = hit_state(&states_down, world_x, world_y, radius) {
+                    if let Some(callback) = &on_state {
+                        callback(&StateClicked { index }, window, cx);
+                    }
+                    if let Some(callback) = &on_state_drag {
+                        *drag_down.borrow_mut() = Some(DragState {
+                            target: DragTarget::State(index),
+                            last_x: world_x,
+                            last_y: world_y,
+                        });
+                        callback(
+                            &StateDragged {
+                                index,
+                                phase: DragPhase::Start,
+                                world_x,
+                                world_y,
+                                delta_x: 0.0,
+                                delta_y: 0.0,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
+                if let Some(index) =
+                    hit_transition(&states_down, &transitions_down, radius, world_x, world_y)
+                {
+                    if let Some(callback) = &on_transition_drag {
+                        *drag_down.borrow_mut() = Some(DragState {
+                            target: DragTarget::Transition(index),
+                            last_x: world_x,
+                            last_y: world_y,
+                        });
+                        callback(
+                            &TransitionDragged {
+                                index,
+                                phase: DragPhase::Start,
+                                world_x,
+                                world_y,
+                                delta_x: 0.0,
+                                delta_y: 0.0,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
+                if let Some(callback) = &on_pan {
+                    *drag_down.borrow_mut() = Some(DragState {
+                        target: DragTarget::Pan,
+                        last_x: local_x,
+                        last_y: local_y,
+                    });
+                    callback(
+                        &CanvasPanned {
+                            phase: DragPhase::Start,
+                            delta_x: 0.0,
+                            delta_y: 0.0,
+                        },
+                        window,
+                        cx,
+                    );
                 }
             },
         );
+
+        if let Some(callback) = handlers.on_pan.clone() {
+            let metrics_middle = metrics.clone();
+            let drag_middle = drag.clone();
+            area = area.on_mouse_down(
+                MouseButton::Middle,
+                move |event: &MouseDownEvent, window, cx| {
+                    let m = *metrics_middle.borrow();
+                    let local_x = event.position.x.as_f32() - m.origin_x;
+                    let local_y = event.position.y.as_f32() - m.origin_y;
+                    *drag_middle.borrow_mut() = Some(DragState {
+                        target: DragTarget::Pan,
+                        last_x: local_x,
+                        last_y: local_y,
+                    });
+                    callback(
+                        &CanvasPanned {
+                            phase: DragPhase::Start,
+                            delta_x: 0.0,
+                            delta_y: 0.0,
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            );
+        }
+
+        let on_state_drag = handlers.on_state_drag.clone();
+        let on_transition_drag = handlers.on_transition_drag.clone();
+        let on_pan = handlers.on_pan.clone();
+        let states_move = states.clone();
+        let metrics_move = metrics.clone();
+        let drag_move = drag.clone();
+        area = area.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+            let Some(state) = *drag_move.borrow() else {
+                return;
+            };
+            let m = *metrics_move.borrow();
+            if m.width <= 0.0 || m.height <= 0.0 {
+                return;
+            }
+            let local_x = event.position.x.as_f32() - m.origin_x;
+            let local_y = event.position.y.as_f32() - m.origin_y;
+            match state.target {
+                DragTarget::State(index) => {
+                    let Some(callback) = &on_state_drag else {
+                        return;
+                    };
+                    let t = resolve_transform(
+                        transform,
+                        &states_move,
+                        m.width,
+                        m.height,
+                        padding,
+                        radius,
+                    );
+                    let (world_x, world_y) = t.screen_to_world(local_x, local_y);
+                    *drag_move.borrow_mut() = Some(DragState {
+                        target: state.target,
+                        last_x: world_x,
+                        last_y: world_y,
+                    });
+                    callback(
+                        &StateDragged {
+                            index,
+                            phase: DragPhase::Move,
+                            world_x,
+                            world_y,
+                            delta_x: world_x - state.last_x,
+                            delta_y: world_y - state.last_y,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                DragTarget::Transition(index) => {
+                    let Some(callback) = &on_transition_drag else {
+                        return;
+                    };
+                    let t = resolve_transform(
+                        transform,
+                        &states_move,
+                        m.width,
+                        m.height,
+                        padding,
+                        radius,
+                    );
+                    let (world_x, world_y) = t.screen_to_world(local_x, local_y);
+                    *drag_move.borrow_mut() = Some(DragState {
+                        target: state.target,
+                        last_x: world_x,
+                        last_y: world_y,
+                    });
+                    callback(
+                        &TransitionDragged {
+                            index,
+                            phase: DragPhase::Move,
+                            world_x,
+                            world_y,
+                            delta_x: world_x - state.last_x,
+                            delta_y: world_y - state.last_y,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                DragTarget::Pan => {
+                    let Some(callback) = &on_pan else {
+                        return;
+                    };
+                    *drag_move.borrow_mut() = Some(DragState {
+                        target: state.target,
+                        last_x: local_x,
+                        last_y: local_y,
+                    });
+                    callback(
+                        &CanvasPanned {
+                            phase: DragPhase::Move,
+                            delta_x: local_x - state.last_x,
+                            delta_y: local_y - state.last_y,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }
+        });
+
+        let on_state_drag = handlers.on_state_drag.clone();
+        let on_transition_drag = handlers.on_transition_drag.clone();
+        let on_pan = handlers.on_pan.clone();
+        let states_up = states.clone();
+        let metrics_up = metrics.clone();
+        let drag_up = drag.clone();
+        let finish = Rc::new(
+            move |event: &MouseUpEvent, window: &mut Window, cx: &mut App| {
+                let Some(state) = drag_up.borrow_mut().take() else {
+                    return;
+                };
+                let m = *metrics_up.borrow();
+                let local_x = event.position.x.as_f32() - m.origin_x;
+                let local_y = event.position.y.as_f32() - m.origin_y;
+                match state.target {
+                    DragTarget::State(index) => {
+                        let Some(callback) = &on_state_drag else {
+                            return;
+                        };
+                        let t = resolve_transform(
+                            transform, &states_up, m.width, m.height, padding, radius,
+                        );
+                        let (world_x, world_y) = t.screen_to_world(local_x, local_y);
+                        callback(
+                            &StateDragged {
+                                index,
+                                phase: DragPhase::End,
+                                world_x,
+                                world_y,
+                                delta_x: world_x - state.last_x,
+                                delta_y: world_y - state.last_y,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    DragTarget::Transition(index) => {
+                        let Some(callback) = &on_transition_drag else {
+                            return;
+                        };
+                        let t = resolve_transform(
+                            transform, &states_up, m.width, m.height, padding, radius,
+                        );
+                        let (world_x, world_y) = t.screen_to_world(local_x, local_y);
+                        callback(
+                            &TransitionDragged {
+                                index,
+                                phase: DragPhase::End,
+                                world_x,
+                                world_y,
+                                delta_x: world_x - state.last_x,
+                                delta_y: world_y - state.last_y,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    DragTarget::Pan => {
+                        if let Some(callback) = &on_pan {
+                            callback(
+                                &CanvasPanned {
+                                    phase: DragPhase::End,
+                                    delta_x: 0.0,
+                                    delta_y: 0.0,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                }
+            },
+        );
+        let finish_up = finish.clone();
+        area = area.on_mouse_up(MouseButton::Left, move |event, window, cx| {
+            finish_up(event, window, cx);
+        });
+        let finish_out = finish.clone();
+        area = area.on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
+            finish_out(event, window, cx);
+        });
+        let finish_middle = finish;
+        area = area.on_mouse_up(MouseButton::Middle, move |event, window, cx| {
+            finish_middle(event, window, cx);
+        });
+    }
+
+    if let Some(callback) = handlers.on_zoom.clone() {
+        let metrics_scroll = metrics.clone();
+        area = area.on_scroll(move |event: &ScrollEvent, window, cx| {
+            let m = *metrics_scroll.borrow();
+            if m.width <= 0.0 || m.height <= 0.0 {
+                return;
+            }
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Pixels(p) => (p.x.as_f32(), p.y.as_f32()),
+                ScrollDelta::Lines(p) => (p.x * LINE_SCROLL_PIXELS, p.y * LINE_SCROLL_PIXELS),
+            };
+            let delta = if dy.abs() > f32::EPSILON { dy } else { dx };
+            if delta.abs() <= f32::EPSILON {
+                return;
+            }
+            let factor = (delta * WHEEL_ZOOM_RATE).exp();
+            let anchor_x = event.position.x.as_f32() - m.origin_x;
+            let anchor_y = event.position.y.as_f32() - m.origin_y;
+            callback(
+                &ZoomRequested {
+                    factor,
+                    anchor_x,
+                    anchor_y,
+                },
+                window,
+                cx,
+            );
+        });
     }
     area
 }
@@ -630,7 +1161,14 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
     }
 
     let padding = theme.layout.row;
-    let transform = fit_transform(&data.states, width, height, padding, data.radius);
+    let transform = resolve_transform(
+        data.transform,
+        &data.states,
+        width,
+        height,
+        padding,
+        data.radius,
+    );
     let to_screen = |x: f32, y: f32| -> (f32, f32) {
         let (sx, sy) = transform.world_to_screen(x, y);
         (origin.x.as_f32() + sx, origin.y.as_f32() + sy)
@@ -638,7 +1176,7 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
     let screen_radius = (data.radius * transform.scale).max(1.0);
 
     // Transitions first so state circles sit on top.
-    for transition in &data.transitions {
+    for (index, transition) in data.transitions.iter().enumerate() {
         let Some(from) = data.states.get(transition.from) else {
             continue;
         };
@@ -655,11 +1193,18 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
             transition.to,
             reverse,
         );
-        let active = data.current_state == Some(transition.from);
-        let color = if active {
+        let selected = data.selected_transition == Some(index);
+        let active = data.current_state == Some(transition.from)
+            || data.running_state == Some(transition.from);
+        let color = if selected || active {
             tokens.accent
         } else {
             tokens.line_strong
+        };
+        let stroke = if selected {
+            STROKE_STATE_CURRENT
+        } else {
+            STROKE_EDGE
         };
         let start = to_screen(geometry.start.0, geometry.start.1);
         let ctrl = to_screen(geometry.control.0, geometry.control.1);
@@ -670,7 +1215,7 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
             point(px(ctrl.0), px(ctrl.1)),
             point(px(end.0), px(end.1)),
             color,
-            STROKE_EDGE,
+            stroke,
         );
         let a = to_screen(geometry.arrow[0].0, geometry.arrow[0].1);
         let b = to_screen(geometry.arrow[1].0, geometry.arrow[1].1);
@@ -727,17 +1272,20 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
     // States.
     for (index, state) in data.states.iter().enumerate() {
         let center = to_screen(state.x, state.y);
-        let is_current = data.current_state == Some(index);
+        let is_running = data.running_state == Some(index);
+        let is_current = data.current_state == Some(index) || is_running;
         if is_current {
+            let ring_alpha = if is_running {
+                RUNNING_RING_ALPHA
+            } else {
+                CURRENT_RING_ALPHA
+            };
             paint::circle(
                 window,
                 point(px(center.0), px(center.1)),
                 screen_radius + space::S1,
                 None,
-                Some((
-                    STROKE_HAIRLINE,
-                    with_alpha(tokens.accent, CURRENT_RING_ALPHA),
-                )),
+                Some((STROKE_HAIRLINE, with_alpha(tokens.accent, ring_alpha))),
             );
         }
         if state.is_initial {
@@ -1027,5 +1575,103 @@ mod tests {
         assert_eq!(zh.empty, t(Language::Zh, "palette.empty"));
         let en = FsmLabels::from_lang(Language::En);
         assert_eq!(en.empty, t(Language::En, "palette.empty"));
+    }
+
+    #[test]
+    fn transform_zoom_keeps_anchor_fixed_and_clamps() {
+        let base = FsmTransform {
+            scale: 1.0,
+            offset_x: 10.0,
+            offset_y: -5.0,
+        };
+        let anchor = (120.0, 80.0);
+        let before = base.screen_to_world(anchor.0, anchor.1);
+        let zoomed = base.zoom_at(2.0, anchor.0, anchor.1, 0.25, 4.0);
+        assert_eq!(zoomed.scale, 2.0);
+        let after = zoomed.screen_to_world(anchor.0, anchor.1);
+        assert!((before.0 - after.0).abs() < 1e-4);
+        assert!((before.1 - after.1).abs() < 1e-4);
+        let clamped = base.zoom_at(100.0, anchor.0, anchor.1, 0.25, 4.0);
+        assert_eq!(clamped.scale, 4.0);
+        let clamped_out = base.zoom_at(0.001, anchor.0, anchor.1, 0.25, 4.0);
+        assert_eq!(clamped_out.scale, 0.25);
+        assert_eq!(base.zoom_at(f32::NAN, 0.0, 0.0, 0.25, 4.0), base);
+        let panned = base.pan(15.0, -7.0);
+        assert_eq!(panned.scale, base.scale);
+        assert_eq!(panned.offset_x, 25.0);
+        assert_eq!(panned.offset_y, -12.0);
+    }
+
+    #[test]
+    fn hit_transition_finds_label_curve_and_control_point() {
+        let states = sample_states();
+        let transitions = vec![
+            FsmTransition::new(0, 1, "go"),
+            FsmTransition::new(1, 2, "next").with_control((225.0, 130.0)),
+        ];
+        let radius = 50.0;
+        let geoms = transition_geometries(&states, &transitions, radius);
+        assert_eq!(
+            hit_transition(
+                &states,
+                &transitions,
+                radius,
+                geoms[0].label.0,
+                geoms[0].label.1
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            hit_transition(&states, &transitions, radius, 225.0, 130.0),
+            Some(1)
+        );
+        let mid = quadratic_point(geoms[0].start, geoms[0].control, geoms[0].end, 0.25);
+        assert_eq!(
+            hit_transition(&states, &transitions, radius, mid.0, mid.1),
+            Some(0)
+        );
+        assert_eq!(
+            hit_transition(&states, &transitions, radius, 1000.0, 1000.0),
+            None
+        );
+        // A self-loop can be hit at its label.
+        let loops = vec![FsmTransition::new(0, 0, "stay")];
+        let loop_geom = transition_geometries(&states, &loops, radius);
+        assert_eq!(
+            hit_transition(
+                &states,
+                &loops,
+                radius,
+                loop_geom[0].label.0,
+                loop_geom[0].label.1
+            ),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn self_loop_uses_explicit_control_when_far_from_state() {
+        let default = transition_geometry((100.0, 100.0), (100.0, 100.0), 50.0, None, 0, 0, false);
+        let near = transition_geometry(
+            (100.0, 100.0),
+            (100.0, 100.0),
+            50.0,
+            Some((100.0, 100.0)),
+            0,
+            0,
+            false,
+        );
+        assert_eq!(default.control, near.control);
+        let dragged = transition_geometry(
+            (100.0, 100.0),
+            (100.0, 100.0),
+            50.0,
+            Some((180.0, 40.0)),
+            0,
+            0,
+            false,
+        );
+        assert_eq!(dragged.control, (180.0, 40.0));
+        assert!(dragged.label.0 > 100.0);
     }
 }

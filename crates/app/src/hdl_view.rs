@@ -13,7 +13,10 @@ use digital_ui::views::hdl::{
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, SegmentSelected, space};
 use digital_ui::{Language, Theme, t};
-use gpui::{ClickEvent, Context, EventEmitter, Render, Window, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, Render, Window, div, prelude::*, px,
+};
 
 use crate::skin;
 
@@ -21,6 +24,10 @@ use crate::skin;
 const HDL_WIDTH_SCALE: f32 = 1.8;
 /// Overlay maximum height in `layout.row` units.
 const HDL_HEIGHT_ROWS: f32 = 24.0;
+/// Number of lines moved by PageUp / PageDown.
+const HDL_PAGE_LINES: usize = 16;
+/// Background alpha of the inline error bar.
+const ERROR_BAR_ALPHA: f32 = 0.08;
 
 /// Events emitted by [`HdlView`].
 pub enum HdlViewEvent {
@@ -38,14 +45,26 @@ pub struct HdlView {
     highlight_line: Option<usize>,
     error_lines: Vec<usize>,
     saved_path: Option<PathBuf>,
+    error: Option<String>,
+    focus_handle: Option<FocusHandle>,
 }
 
 impl EventEmitter<HdlViewEvent> for HdlView {}
 
+impl Focusable for HdlView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.focus_handle
+            .clone()
+            .unwrap_or_else(|| cx.focus_handle())
+    }
+}
+
 impl HdlView {
     /// Creates an empty HDL view defaulting to VHDL.
-    pub fn new(lang: Language, _cx: &mut Context<Self>) -> Self {
-        Self::new_inner(lang)
+    pub fn new(lang: Language, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new_inner(lang);
+        view.focus_handle = Some(cx.focus_handle());
+        view
     }
 
     /// Replaces the displayed source and language without touching the stored
@@ -75,10 +94,9 @@ impl HdlView {
     /// language is switched, and regenerates the source immediately.
     pub fn set_circuit(&mut self, circuit: CircuitData, library: Library, cx: &mut Context<Self>) {
         if let Err(err) = self.set_circuit_inner(circuit, library) {
-            cx.emit(HdlViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "hdl.error")
-            )));
+            let message = format!("{}: {err}", t(self.lang, "hdl.error"));
+            self.error = Some(message.clone());
+            cx.emit(HdlViewEvent::Toast(message));
         }
         cx.notify();
     }
@@ -117,6 +135,16 @@ impl HdlView {
         self.saved_path.as_deref()
     }
 
+    /// Last export/save error message, if any.
+    pub fn error_message(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Number of lines in the current source (at least one).
+    pub fn total_lines(&self) -> usize {
+        line_count(&self.source)
+    }
+
     fn new_inner(lang: Language) -> Self {
         Self {
             source: String::new(),
@@ -127,6 +155,8 @@ impl HdlView {
             highlight_line: None,
             error_lines: Vec::new(),
             saved_path: None,
+            error: None,
+            focus_handle: None,
         }
     }
 
@@ -135,12 +165,15 @@ impl HdlView {
         self.language = language;
         self.highlight_line = None;
         self.error_lines.clear();
+        self.error = None;
     }
 
     fn regenerate_inner(&mut self) -> Result<(), String> {
         if self.circuit.is_none() || self.library.is_none() {
             self.source.clear();
-            return Err(t(self.lang, "hdl.empty").to_string());
+            let message = t(self.lang, "hdl.empty").to_string();
+            self.error = Some(message.clone());
+            return Err(message);
         }
         let result = {
             let circuit = self.circuit.as_ref().expect("checked above");
@@ -148,7 +181,10 @@ impl HdlView {
             match self.language {
                 HdlLanguage::Vhdl => digital_hdl::export_vhdl(circuit, library),
                 HdlLanguage::Verilog => digital_hdl::export_verilog(circuit, library),
-                HdlLanguage::Generic => return Ok(()),
+                HdlLanguage::Generic => {
+                    self.error = None;
+                    return Ok(());
+                }
             }
         };
         match result {
@@ -156,11 +192,14 @@ impl HdlView {
                 self.source = source;
                 self.highlight_line = None;
                 self.error_lines.clear();
+                self.error = None;
                 Ok(())
             }
             Err(err) => {
                 self.source.clear();
-                Err(err.to_string())
+                let message = err.to_string();
+                self.error = Some(message.clone());
+                Err(message)
             }
         }
     }
@@ -183,9 +222,92 @@ impl HdlView {
             } else {
                 format!("{}: {err}", t(self.lang, "hdl.error"))
             };
+            self.error = Some(message.clone());
             cx.emit(HdlViewEvent::Toast(message));
         }
         cx.notify();
+    }
+
+    fn set_highlight_inner(&mut self, line: Option<usize>) -> bool {
+        let total = line_count(&self.source);
+        let next = if self.source.is_empty() {
+            None
+        } else {
+            line.map(|index| index.min(total.saturating_sub(1)))
+        };
+        if self.highlight_line == next {
+            return false;
+        }
+        self.highlight_line = next;
+        true
+    }
+
+    fn move_highlight_inner(&mut self, delta: isize) -> bool {
+        if self.source.is_empty() {
+            return false;
+        }
+        let total = line_count(&self.source);
+        if total == 0 {
+            return false;
+        }
+        let next = match self.highlight_line {
+            Some(index) => {
+                let index = index as isize + delta;
+                index.clamp(0, (total - 1) as isize) as usize
+            }
+            None => {
+                if delta >= 0 {
+                    0
+                } else {
+                    total - 1
+                }
+            }
+        };
+        self.set_highlight_inner(Some(next))
+    }
+
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        let modifiers = ev.keystroke.modifiers;
+        let ctrl = modifiers.control || modifiers.platform;
+        if ctrl {
+            match key {
+                "c" => {
+                    self.copy_action(cx);
+                    cx.stop_propagation();
+                }
+                "s" => {
+                    self.save_dialog(cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if modifiers.alt {
+            return;
+        }
+        let changed = match key {
+            "escape" => {
+                cx.stop_propagation();
+                cx.emit(HdlViewEvent::Close);
+                return;
+            }
+            "up" => self.move_highlight_inner(-1),
+            "down" => self.move_highlight_inner(1),
+            "pageup" => self.move_highlight_inner(-(HDL_PAGE_LINES as isize)),
+            "pagedown" => self.move_highlight_inner(HDL_PAGE_LINES as isize),
+            "home" => self.set_highlight_inner(Some(0)),
+            "end" => {
+                let last = line_count(&self.source).saturating_sub(1);
+                self.set_highlight_inner(Some(last))
+            }
+            _ => false,
+        };
+        if changed {
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     fn set_circuit_inner(&mut self, circuit: CircuitData, library: Library) -> Result<(), String> {
@@ -196,7 +318,9 @@ impl HdlView {
 
     fn save_to_inner(&mut self, path: &Path) -> Result<Vec<PathBuf>, String> {
         if self.circuit.is_none() || self.library.is_none() {
-            return Err(t(self.lang, "hdl.empty").to_string());
+            let message = t(self.lang, "hdl.empty").to_string();
+            self.error = Some(message.clone());
+            return Err(message);
         }
         let result = {
             let circuit = self.circuit.as_ref().expect("checked above");
@@ -204,15 +328,24 @@ impl HdlView {
             match self.language {
                 HdlLanguage::Vhdl => digital_hdl::write_vhdl(circuit, library, path),
                 HdlLanguage::Verilog => digital_hdl::write_verilog(circuit, library, path),
-                HdlLanguage::Generic => return Err(t(self.lang, "hdl.empty").to_string()),
+                HdlLanguage::Generic => {
+                    let message = t(self.lang, "hdl.empty").to_string();
+                    self.error = Some(message.clone());
+                    return Err(message);
+                }
             }
         };
         match result {
             Ok(benches) => {
                 self.saved_path = Some(path.to_path_buf());
+                self.error = None;
                 Ok(benches)
             }
-            Err(err) => Err(err.to_string()),
+            Err(err) => {
+                let message = err.to_string();
+                self.error = Some(message.clone());
+                Err(message)
+            }
         }
     }
 
@@ -233,11 +366,15 @@ impl HdlView {
             return;
         };
         match self.save_to_inner(&path) {
-            Ok(_) => cx.emit(HdlViewEvent::Toast(t(self.lang, "hdl.saved").to_string())),
-            Err(err) => cx.emit(HdlViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "hdl.error")
-            ))),
+            Ok(_) => {
+                self.error = None;
+                cx.emit(HdlViewEvent::Toast(t(self.lang, "hdl.saved").to_string()));
+            }
+            Err(err) => {
+                let message = format!("{}: {err}", t(self.lang, "hdl.error"));
+                self.error = Some(message.clone());
+                cx.emit(HdlViewEvent::Toast(message));
+            }
         }
         cx.notify();
     }
@@ -384,10 +521,13 @@ impl Render for HdlView {
         };
         let this = cx.entity();
         let handlers = HdlHandlers {
-            on_line: Some(Rc::new(move |event: &LineClicked, _window, cx| {
+            on_line: Some(Rc::new(move |event: &LineClicked, window, cx| {
                 let index = event.index;
                 this.update(cx, |view, cx| {
                     view.highlight_line = Some(index);
+                    if let Some(handle) = &view.focus_handle {
+                        window.focus(handle, cx);
+                    }
                     cx.notify();
                 });
             })),
@@ -401,23 +541,54 @@ impl Render for HdlView {
             .overflow_hidden()
             .child(render_with_handlers(&theme, &props, handlers));
 
-        skin::glass_overlay(&theme)
+        let mut root = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
             .w(px(theme.layout.palette_width * HDL_WIDTH_SCALE))
             .h(px(theme.layout.row * HDL_HEIGHT_ROWS))
-            .overflow_hidden()
-            .child(header)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .p(px(space::S3))
-                    .child(code),
+            .overflow_hidden();
+        if let Some(handle) = &self.focus_handle {
+            root = root.track_focus(handle);
+        }
+        let mut root = root
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if let Some(handle) = &this.focus_handle {
+                        window.focus(handle, cx);
+                    }
+                }),
             )
+            .child(header);
+        if let Some(error) = &self.error {
+            root = root.child(error_bar(&theme, error));
+        }
+        root.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .p(px(space::S3))
+                .child(code),
+        )
     }
+}
+
+fn error_bar(theme: &Theme, message: &str) -> Div {
+    let tokens = &theme.tokens;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S2))
+        .px(px(space::S3))
+        .py(px(space::S1))
+        .bg(widgets::with_alpha(tokens.err, ERROR_BAR_ALPHA))
+        .border_b_1()
+        .border_color(tokens.line)
+        .child(widgets::field_error(theme, message.to_owned()))
 }
 
 #[cfg(test)]
@@ -548,5 +719,52 @@ mod tests {
         if result.is_err() {
             assert!(view.source().is_empty());
         }
+    }
+
+    #[test]
+    fn keyboard_highlight_navigation_clamps() {
+        let mut view = HdlView::new_inner(Language::En);
+        view.set_source_inner("a\nb\nc\nd\ne".to_string(), HdlLanguage::Vhdl);
+        assert_eq!(view.total_lines(), 5);
+        assert!(view.highlight_line().is_none());
+        assert!(view.move_highlight_inner(1));
+        assert_eq!(view.highlight_line(), Some(0));
+        assert!(view.move_highlight_inner(1));
+        assert_eq!(view.highlight_line(), Some(1));
+        assert!(view.move_highlight_inner(-1));
+        assert_eq!(view.highlight_line(), Some(0));
+        assert!(!view.move_highlight_inner(-1));
+        assert_eq!(view.highlight_line(), Some(0));
+        assert!(view.move_highlight_inner(HDL_PAGE_LINES as isize));
+        assert_eq!(view.highlight_line(), Some(4));
+        assert!(!view.move_highlight_inner(1));
+        assert!(view.set_highlight_inner(Some(2)));
+        assert_eq!(view.highlight_line(), Some(2));
+        assert!(!view.set_highlight_inner(Some(2)));
+        assert!(view.set_highlight_inner(Some(99)));
+        assert_eq!(view.highlight_line(), Some(4));
+        assert!(view.set_highlight_inner(None));
+        assert!(view.highlight_line().is_none());
+        assert!(view.move_highlight_inner(-1));
+        assert_eq!(view.highlight_line(), Some(4));
+    }
+
+    #[test]
+    fn error_message_tracks_export_failures() {
+        let mut view = HdlView::new_inner(Language::En);
+        assert!(view.error_message().is_none());
+        assert!(view.regenerate_inner().is_err());
+        assert!(view.error_message().is_some());
+        view.set_source_inner("entity top is end entity;".to_string(), HdlLanguage::Vhdl);
+        assert!(view.error_message().is_none());
+        view.set_circuit_inner(full_adder(), Library::empty())
+            .unwrap();
+        assert!(view.error_message().is_none());
+        let dir = TempDirGuard::new("error");
+        assert!(view.save_to_inner(&dir.0.join("FullAdder.vhdl")).is_ok());
+        view.set_source_inner("stale".to_string(), HdlLanguage::Vhdl);
+        view.circuit = None;
+        assert!(view.save_to_inner(&dir.0.join("FullAdder.vhdl")).is_err());
+        assert!(view.error_message().is_some());
     }
 }

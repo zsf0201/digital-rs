@@ -365,6 +365,18 @@ pub fn render_with_handlers(
     props: &PluginManagerProps,
     handlers: PluginManagerHandlers,
 ) -> Div {
+    render_with_search(theme, props, handlers, None)
+}
+
+/// Renders the plugin manager with an optional caller-supplied search input
+/// element (for example an IME-capable text field) replacing the built-in
+/// search box.
+pub fn render_with_search(
+    theme: &Theme,
+    props: &PluginManagerProps,
+    handlers: PluginManagerHandlers,
+    search: Option<gpui::AnyElement>,
+) -> Div {
     let tokens = &theme.tokens;
     let root = div()
         .flex()
@@ -372,7 +384,7 @@ pub fn render_with_handlers(
         .size_full()
         .bg(tokens.bg)
         .text_color(tokens.ink)
-        .child(render_header(theme, props, &handlers));
+        .child(render_header(theme, props, &handlers, search));
     if props.plugins.is_empty() {
         return root.child(div().flex_1().flex().items_center().justify_center().child(
             widgets::empty_state(theme, props.labels.empty.clone(), None),
@@ -389,6 +401,7 @@ fn render_header(
     theme: &Theme,
     props: &PluginManagerProps,
     handlers: &PluginManagerHandlers,
+    search: Option<gpui::AnyElement>,
 ) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
@@ -416,45 +429,54 @@ fn render_header(
             )),
     );
 
-    let mut search = widgets::input_container(
-        theme,
-        ElementId::Name(SharedString::from(format!("{}-search", props.id))),
-        widgets::InputState::new(),
-        None,
-    )
-    .flex_1()
-    .max_w(px(theme.layout.palette_width));
-    if let Some(callback) = &handlers.on_search_focus {
-        let callback = callback.clone();
-        search = search.on_click(move |_, window, cx| callback(&SearchFocused, window, cx));
-    }
-    if props.query.is_empty() {
-        if !labels.search_placeholder.is_empty() {
-            search = search.child(widgets::input_placeholder(
-                theme,
-                labels.search_placeholder.clone(),
-            ));
-        }
+    let search = if let Some(search) = search {
+        div()
+            .flex_1()
+            .max_w(px(theme.layout.palette_width))
+            .child(search)
+            .into_any_element()
     } else {
-        search = search.child(props.query.clone());
-    }
-    if !props.query.is_empty() {
-        let mut clear = widgets::icon_button_glyph(
+        let mut search = widgets::input_container(
             theme,
-            ElementId::Name(SharedString::from(format!("{}-clear", props.id))),
-            "\u{00d7}",
-            widgets::ButtonVariant::Ghost,
-            widgets::ButtonSize::Sm,
-            widgets::ControlState::new(),
+            ElementId::Name(SharedString::from(format!("{}-search", props.id))),
+            widgets::InputState::new(),
             None,
         )
-        .text_color(tokens.ink3);
-        if let Some(callback) = &handlers.on_search_clear {
+        .flex_1()
+        .max_w(px(theme.layout.palette_width));
+        if let Some(callback) = &handlers.on_search_focus {
             let callback = callback.clone();
-            clear = clear.on_click(move |_, window, cx| callback(&SearchCleared, window, cx));
+            search = search.on_click(move |_, window, cx| callback(&SearchFocused, window, cx));
         }
-        search = search.child(clear);
-    }
+        if props.query.is_empty() {
+            if !labels.search_placeholder.is_empty() {
+                search = search.child(widgets::input_placeholder(
+                    theme,
+                    labels.search_placeholder.clone(),
+                ));
+            }
+        } else {
+            search = search.child(props.query.clone());
+        }
+        if !props.query.is_empty() {
+            let mut clear = widgets::icon_button_glyph(
+                theme,
+                ElementId::Name(SharedString::from(format!("{}-clear", props.id))),
+                "\u{00d7}",
+                widgets::ButtonVariant::Ghost,
+                widgets::ButtonSize::Sm,
+                widgets::ControlState::new(),
+                None,
+            )
+            .text_color(tokens.ink3);
+            if let Some(callback) = &handlers.on_search_clear {
+                let callback = callback.clone();
+                clear = clear.on_click(move |_, window, cx| callback(&SearchCleared, window, cx));
+            }
+            search = search.child(clear);
+        }
+        search.into_any_element()
+    };
 
     let mut right = div().flex().flex_row().items_center().gap(px(space::S2));
     if !labels.install.is_empty() {

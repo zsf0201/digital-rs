@@ -4,6 +4,7 @@
 //! editing state: selection, property editing, `.fsm` load/save, SVG export,
 //! state-number optimisation and transition-table generation.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,14 +16,16 @@ use digital_fsm::{
     get_time_complexity, load_fsm, parse_fsm,
 };
 use digital_ui::views::fsm::{
-    FsmHandlers, FsmLabels, FsmProps, FsmState, FsmTransform, FsmTransition, StateClicked,
-    render_with_handlers,
+    CanvasPanned, DragPhase, FsmHandlers, FsmLabels, FsmProps, FsmState, FsmTransform,
+    FsmTransition, StateClicked, StateDragged, TransitionDragged, ZoomRequested, fit_transform,
+    render_with_handlers, state_radius,
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, Tone, space};
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, SharedString, Stateful, Window, div, prelude::*, px,
+    App, Bounds, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, SharedString, Stateful, Window,
+    canvas, div, prelude::*, px,
 };
 
 use crate::skin;
@@ -63,6 +66,14 @@ enum FsmField {
     TransitionCondition,
 }
 
+/// Active pointer drag in the graph canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FsmDrag {
+    State { index: usize, offset: Vec2 },
+    Transition { index: usize, offset: Vec2 },
+    Pan,
+}
+
 /// State-machine editor view.
 pub struct FsmView {
     fsm: Fsm,
@@ -71,6 +82,12 @@ pub struct FsmView {
     selected_state: Option<usize>,
     selected_transition: Option<usize>,
     transform: FsmTransform,
+    manual_view: bool,
+    viewport: Rc<RefCell<(f32, f32)>>,
+    fit_radius: f32,
+    fit_padding: f32,
+    drag: Option<FsmDrag>,
+    running_state: Option<String>,
     lang: Language,
     focus_handle: Option<FocusHandle>,
     editing: Option<FsmField>,
@@ -153,6 +170,58 @@ impl FsmView {
         cx.notify();
     }
 
+    /// Highlights the state matching `state` (by name, display string or
+    /// number) as the simulation's active state (FSM-04). Pass `None` to clear.
+    pub fn set_running_state(&mut self, state: Option<String>, cx: &mut Context<Self>) {
+        self.running_state = state;
+        cx.notify();
+    }
+
+    /// The running state name passed to [`Self::set_running_state`], if any.
+    pub fn running_state(&self) -> Option<&str> {
+        self.running_state.as_deref()
+    }
+
+    /// Current view transform (scale + screen offset).
+    pub fn transform(&self) -> FsmTransform {
+        self.transform
+    }
+
+    /// Replaces the view transform and marks the view as manually positioned.
+    pub fn set_transform(&mut self, transform: FsmTransform, cx: &mut Context<Self>) {
+        self.transform = transform;
+        self.manual_view = true;
+        cx.notify();
+    }
+
+    /// Resolves the running state name to a state index.
+    pub fn running_state_index(&self) -> Option<usize> {
+        let name = self.running_state.as_deref()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(index) = self.fsm.find_state_by_name(name) {
+            return Some(index);
+        }
+        if let Some(index) = self
+            .fsm
+            .states
+            .iter()
+            .position(|state| state.display() == name)
+        {
+            return Some(index);
+        }
+        if let Ok(number) = name.parse::<i32>()
+            && let Some(index) = self.fsm.find_state_by_number(number)
+        {
+            return Some(index);
+        }
+        self.fsm
+            .states
+            .iter()
+            .position(|state| state.name.eq_ignore_ascii_case(name))
+    }
+
     fn new_inner(lang: Language) -> Self {
         let mut fsm = Fsm::new();
         let mut state = State::new("S0");
@@ -167,6 +236,12 @@ impl FsmView {
             selected_state: None,
             selected_transition: None,
             transform: FsmTransform::identity(),
+            manual_view: false,
+            viewport: Rc::new(RefCell::new((0.0, 0.0))),
+            fit_radius: 0.0,
+            fit_padding: 0.0,
+            drag: None,
+            running_state: None,
             lang,
             focus_handle: None,
             editing: None,
@@ -183,6 +258,12 @@ impl FsmView {
             selected_state: None,
             selected_transition: None,
             transform: FsmTransform::identity(),
+            manual_view: false,
+            viewport: Rc::new(RefCell::new((0.0, 0.0))),
+            fit_radius: 0.0,
+            fit_padding: 0.0,
+            drag: None,
+            running_state: None,
             lang,
             focus_handle: None,
             editing: None,
@@ -199,6 +280,12 @@ impl FsmView {
             selected_state: None,
             selected_transition: None,
             transform: FsmTransform::identity(),
+            manual_view: false,
+            viewport: Rc::new(RefCell::new((0.0, 0.0))),
+            fit_radius: 0.0,
+            fit_padding: 0.0,
+            drag: None,
+            running_state: None,
             lang,
             focus_handle: None,
             editing: None,
@@ -218,6 +305,7 @@ impl FsmView {
     fn adopt(&mut self, mut other: Self) {
         other.focus_handle = self.focus_handle.take();
         other.lang = self.lang;
+        other.viewport = self.viewport.clone();
         *self = other;
     }
 
@@ -333,11 +421,196 @@ impl FsmView {
     }
 
     fn zoom_inner(&mut self, factor: f32) {
-        self.transform.scale = (self.transform.scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let (w, h) = *self.viewport.borrow();
+        let anchor_x = if w > 1.0 { w * 0.5 } else { 0.0 };
+        let anchor_y = if h > 1.0 { h * 0.5 } else { 0.0 };
+        self.zoom_at_inner(factor, anchor_x, anchor_y);
+    }
+
+    fn zoom_at_inner(&mut self, factor: f32, anchor_x: f32, anchor_y: f32) {
+        self.transform = self
+            .transform
+            .zoom_at(factor, anchor_x, anchor_y, MIN_ZOOM, MAX_ZOOM);
+        self.manual_view = true;
+    }
+
+    fn pan_inner(&mut self, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        self.transform = self.transform.pan(dx, dy);
+        self.manual_view = true;
     }
 
     fn fit_inner(&mut self) {
-        self.transform = FsmTransform::identity();
+        self.manual_view = false;
+        let (w, h) = *self.viewport.borrow();
+        if w > 1.0 && h > 1.0 && self.fit_radius > 0.0 {
+            let states = self.render_states();
+            self.transform = fit_transform(&states, w, h, self.fit_padding, self.fit_radius);
+        } else {
+            self.transform = FsmTransform::identity();
+        }
+    }
+
+    fn render_states(&self) -> Vec<FsmState> {
+        self.fsm
+            .states
+            .iter()
+            .map(|state| FsmState {
+                id: state.number.to_string(),
+                name: state.name.clone(),
+                outputs: state.values.clone(),
+                x: state.position.x,
+                y: state.position.y,
+                is_initial: state.is_initial,
+            })
+            .collect()
+    }
+
+    fn effective_viewport(&self, theme: &Theme) -> (f32, f32) {
+        let (w, h) = *self.viewport.borrow();
+        if w > 1.0 && h > 1.0 {
+            return (w, h);
+        }
+        let width = theme.layout.palette_width * FSM_WIDTH_SCALE
+            - theme.layout.right_panel
+            - 3.0 * space::S3;
+        let height =
+            theme.layout.row * FSM_HEIGHT_ROWS - 2.0 * theme.layout.toolbar - 2.0 * space::S3;
+        (width.max(1.0), height.max(1.0))
+    }
+
+    fn refit(&mut self, cx: &mut Context<Self>) {
+        if self.manual_view {
+            return;
+        }
+        let theme = Theme::of(cx).clone();
+        let (w, h) = self.effective_viewport(&theme);
+        let states = self.render_states();
+        self.fit_radius = state_radius(&theme);
+        self.fit_padding = theme.layout.row;
+        self.transform = fit_transform(&states, w, h, self.fit_padding, self.fit_radius);
+        cx.notify();
+    }
+
+    fn on_state_drag_inner(&mut self, ev: &StateDragged) -> bool {
+        match ev.phase {
+            DragPhase::Start => {
+                self.commit_edit();
+                self.select_state(ev.index);
+                let offset = self
+                    .fsm
+                    .states
+                    .get(ev.index)
+                    .map(|state| state.position.sub(Vec2::new(ev.world_x, ev.world_y)));
+                if let Some(offset) = offset {
+                    self.drag = Some(FsmDrag::State {
+                        index: ev.index,
+                        offset,
+                    });
+                }
+                true
+            }
+            DragPhase::Move | DragPhase::End => {
+                let Some(FsmDrag::State { index, offset }) = self.drag else {
+                    return false;
+                };
+                let pos = Vec2::new(ev.world_x + offset.x, ev.world_y + offset.y);
+                let dragging = ev.phase == DragPhase::Move;
+                self.fsm.set_state_pos(index, pos, dragging);
+                self.dirty = true;
+                if !dragging {
+                    self.drag = None;
+                }
+                true
+            }
+        }
+    }
+
+    fn on_state_drag(&mut self, ev: &StateDragged, cx: &mut Context<Self>) {
+        if self.on_state_drag_inner(ev) {
+            cx.notify();
+        }
+    }
+
+    fn on_transition_drag_inner(&mut self, ev: &TransitionDragged) -> bool {
+        match ev.phase {
+            DragPhase::Start => {
+                self.commit_edit();
+                if ev.index < self.fsm.transitions.len() {
+                    self.selected_transition = Some(ev.index);
+                    self.selected_state = None;
+                    let offset = self.fsm.transitions.get(ev.index).map(|transition| {
+                        transition.position.sub(Vec2::new(ev.world_x, ev.world_y))
+                    });
+                    if let Some(offset) = offset {
+                        self.drag = Some(FsmDrag::Transition {
+                            index: ev.index,
+                            offset,
+                        });
+                    }
+                }
+                true
+            }
+            DragPhase::Move | DragPhase::End => {
+                let Some(FsmDrag::Transition { index, offset }) = self.drag else {
+                    return false;
+                };
+                let pos = Vec2::new(ev.world_x + offset.x, ev.world_y + offset.y);
+                let dragging = ev.phase == DragPhase::Move;
+                self.fsm.set_transition_pos(index, pos, dragging);
+                self.dirty = true;
+                if !dragging {
+                    self.drag = None;
+                }
+                true
+            }
+        }
+    }
+
+    fn on_transition_drag(&mut self, ev: &TransitionDragged, cx: &mut Context<Self>) {
+        if self.on_transition_drag_inner(ev) {
+            cx.notify();
+        }
+    }
+
+    fn on_pan_inner(&mut self, ev: &CanvasPanned) -> bool {
+        match ev.phase {
+            DragPhase::Start => {
+                self.drag = Some(FsmDrag::Pan);
+                true
+            }
+            DragPhase::Move => {
+                self.pan_inner(ev.delta_x, ev.delta_y);
+                true
+            }
+            DragPhase::End => {
+                if matches!(self.drag, Some(FsmDrag::Pan)) {
+                    self.drag = None;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fn on_pan(&mut self, ev: &CanvasPanned, cx: &mut Context<Self>) {
+        if self.on_pan_inner(ev) {
+            cx.notify();
+        }
+    }
+
+    fn on_zoom_inner(&mut self, ev: &ZoomRequested) -> bool {
+        self.zoom_at_inner(ev.factor, ev.anchor_x, ev.anchor_y);
+        true
+    }
+
+    fn on_zoom(&mut self, ev: &ZoomRequested, cx: &mut Context<Self>) {
+        if self.on_zoom_inner(ev) {
+            cx.notify();
+        }
     }
 
     fn move_selected_state_inner(&mut self, dx: f32, dy: f32) -> bool {
@@ -1113,6 +1386,20 @@ impl Render for FsmView {
         let tokens = &theme.tokens;
         let lang = self.lang;
 
+        let (viewport_w, viewport_h) = self.effective_viewport(&theme);
+        self.fit_radius = state_radius(&theme);
+        self.fit_padding = theme.layout.row;
+        if !self.manual_view {
+            let fit_states = self.render_states();
+            self.transform = fit_transform(
+                &fit_states,
+                viewport_w,
+                viewport_h,
+                self.fit_padding,
+                self.fit_radius,
+            );
+        }
+
         let file_label = self
             .path
             .as_ref()
@@ -1295,19 +1582,7 @@ impl Render for FsmView {
                     .child(format!("{:.0}%", self.transform.scale * 100.0)),
             );
 
-        let states: Vec<FsmState> = self
-            .fsm
-            .states
-            .iter()
-            .map(|state| FsmState {
-                id: state.number.to_string(),
-                name: state.name.clone(),
-                outputs: state.values.clone(),
-                x: state.position.x,
-                y: state.position.y,
-                is_initial: state.is_initial,
-            })
-            .collect();
+        let states = self.render_states();
         let transitions: Vec<FsmTransition> = self
             .fsm
             .transitions
@@ -1328,20 +1603,69 @@ impl Render for FsmView {
             states,
             transitions,
             current_state: self.selected_state.or_else(|| self.fsm.get_active_state()),
+            running_state: self.running_state_index(),
+            selected_transition: self.selected_transition,
+            transform: Some(self.transform),
             labels,
             show_grid: true,
         };
         let this = cx.entity();
+        let this_state = this.clone();
+        let this_state_drag = this.clone();
+        let this_transition_drag = this.clone();
+        let this_pan = this.clone();
+        let this_zoom = this;
         let handlers = FsmHandlers {
             on_state: Some(Rc::new(move |event: &StateClicked, _window, cx| {
                 let index = event.index;
-                this.update(cx, |view, cx| {
+                this_state.update(cx, |view, cx| {
                     view.select_state(index);
                     cx.notify();
                 });
             })),
+            on_state_drag: Some(Rc::new(move |event: &StateDragged, _window, cx| {
+                this_state_drag.update(cx, |view, cx| view.on_state_drag(event, cx));
+            })),
+            on_transition_drag: Some(Rc::new(move |event: &TransitionDragged, _window, cx| {
+                this_transition_drag.update(cx, |view, cx| view.on_transition_drag(event, cx));
+            })),
+            on_pan: Some(Rc::new(move |event: &CanvasPanned, _window, cx| {
+                this_pan.update(cx, |view, cx| view.on_pan(event, cx));
+            })),
+            on_zoom: Some(Rc::new(move |event: &ZoomRequested, _window, cx| {
+                this_zoom.update(cx, |view, cx| view.on_zoom(event, cx));
+            })),
         };
+        let viewport = self.viewport.clone();
+        let viewport_entity = cx.entity();
+        let probe = canvas(
+            move |bounds: Bounds<Pixels>, _window, cx| {
+                let width = bounds.size.width.as_f32();
+                let height = bounds.size.height.as_f32();
+                let changed = {
+                    let mut current = viewport.borrow_mut();
+                    if (current.0 - width).abs() > 0.5 || (current.1 - height).abs() > 0.5 {
+                        *current = (width, height);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    let entity = viewport_entity.clone();
+                    cx.defer(move |cx| {
+                        entity.update(cx, |view, cx| view.refit(cx));
+                    });
+                }
+            },
+            |_bounds, _data, _window, _cx| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let graph = div()
+            .relative()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
@@ -1349,7 +1673,15 @@ impl Render for FsmView {
             .border_1()
             .border_color(tokens.line)
             .overflow_hidden()
-            .child(render_with_handlers(&theme, &props, handlers));
+            .child(probe)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(render_with_handlers(&theme, &props, handlers)),
+            );
 
         let body = div()
             .flex()
@@ -1678,6 +2010,173 @@ mod tests {
         assert_eq!(view.transform.scale, MIN_ZOOM);
         view.fit_inner();
         assert_eq!(view.transform, FsmTransform::identity());
+    }
+
+    #[test]
+    fn running_state_resolves_by_name_display_number_and_case() {
+        let mut view = FsmView::new_inner(Language::En);
+        view.fsm.set_state_name(0, "idle");
+        view.add_state_inner();
+        view.fsm.set_state_name(1, "run");
+        assert_eq!(view.running_state_index(), None);
+        view.running_state = Some("run".to_string());
+        assert_eq!(view.running_state_index(), Some(1));
+        view.running_state = Some("idle/0".to_string());
+        assert_eq!(view.running_state_index(), Some(0));
+        view.running_state = Some("1".to_string());
+        assert_eq!(view.running_state_index(), Some(1));
+        view.running_state = Some("RUN".to_string());
+        assert_eq!(view.running_state_index(), Some(1));
+        view.running_state = Some("missing".to_string());
+        assert_eq!(view.running_state_index(), None);
+        view.running_state = Some("  ".to_string());
+        assert_eq!(view.running_state_index(), None);
+        view.running_state = None;
+        assert_eq!(view.running_state_index(), None);
+    }
+
+    #[test]
+    fn state_drag_moves_and_snaps_to_raster() {
+        let mut view = FsmView::new_inner(Language::En);
+        assert!(view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::Start,
+            world_x: 10.0,
+            world_y: 10.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(matches!(view.drag, Some(FsmDrag::State { index: 0, .. })));
+        assert!(view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::Move,
+            world_x: 70.0,
+            world_y: 40.0,
+            delta_x: 60.0,
+            delta_y: 30.0,
+        }));
+        assert_eq!(view.fsm.states[0].position, Vec2::new(60.0, 30.0));
+        assert!(view.is_dirty());
+        assert!(view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::End,
+            world_x: 70.0,
+            world_y: 40.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(view.drag.is_none());
+        assert_eq!(view.fsm.states[0].position, Vec2::new(60.0, 60.0));
+        assert!(!view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::Move,
+            world_x: 0.0,
+            world_y: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+    }
+
+    #[test]
+    fn transition_drag_moves_control_point() {
+        let mut view = FsmView::new_inner(Language::En);
+        view.add_state_inner();
+        view.fsm.set_state_pos(0, Vec2::new(0.0, 0.0), false);
+        view.fsm.set_state_pos(1, Vec2::new(300.0, 0.0), false);
+        view.selected_state = Some(0);
+        view.add_transition_inner().unwrap();
+        assert_eq!(view.fsm.transitions[0].position, Vec2::new(150.0, 0.0));
+        assert!(view.on_transition_drag_inner(&TransitionDragged {
+            index: 0,
+            phase: DragPhase::Start,
+            world_x: 150.0,
+            world_y: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert_eq!(view.selected_transition(), Some(0));
+        assert!(matches!(
+            view.drag,
+            Some(FsmDrag::Transition { index: 0, .. })
+        ));
+        assert!(view.on_transition_drag_inner(&TransitionDragged {
+            index: 0,
+            phase: DragPhase::Move,
+            world_x: 150.0,
+            world_y: 80.0,
+            delta_x: 0.0,
+            delta_y: 80.0,
+        }));
+        assert_eq!(view.fsm.transitions[0].position, Vec2::new(150.0, 80.0));
+        assert!(view.on_transition_drag_inner(&TransitionDragged {
+            index: 0,
+            phase: DragPhase::End,
+            world_x: 150.0,
+            world_y: 80.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(view.drag.is_none());
+        assert!(view.is_dirty());
+    }
+
+    #[test]
+    fn pan_and_zoom_at_keep_anchor_fixed() {
+        let mut view = FsmView::new_inner(Language::En);
+        *view.viewport.borrow_mut() = (800.0, 600.0);
+        view.zoom_at_inner(2.0, 400.0, 300.0);
+        assert_eq!(view.transform.scale, 2.0);
+        assert_eq!(view.transform.offset_x, -400.0);
+        assert_eq!(view.transform.offset_y, -300.0);
+        assert!(view.manual_view);
+        let (wx, wy) = view.transform.screen_to_world(400.0, 300.0);
+        assert!((wx - 400.0).abs() < 1e-4);
+        assert!((wy - 300.0).abs() < 1e-4);
+        view.pan_inner(10.0, -20.0);
+        assert_eq!(view.transform.offset_x, -390.0);
+        assert_eq!(view.transform.offset_y, -320.0);
+        assert!(view.on_pan_inner(&CanvasPanned {
+            phase: DragPhase::Start,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(matches!(view.drag, Some(FsmDrag::Pan)));
+        assert!(view.on_pan_inner(&CanvasPanned {
+            phase: DragPhase::Move,
+            delta_x: 5.0,
+            delta_y: 5.0,
+        }));
+        assert_eq!(view.transform.offset_x, -385.0);
+        assert_eq!(view.transform.offset_y, -315.0);
+        assert!(view.on_pan_inner(&CanvasPanned {
+            phase: DragPhase::End,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(view.drag.is_none());
+        assert!(view.on_zoom_inner(&ZoomRequested {
+            factor: 2.0,
+            anchor_x: 0.0,
+            anchor_y: 0.0,
+        }));
+        assert_eq!(view.transform.scale, 4.0);
+    }
+
+    #[test]
+    fn fit_uses_viewport_and_theme_metrics() {
+        let mut view = FsmView::new_inner(Language::En);
+        view.add_state_inner();
+        *view.viewport.borrow_mut() = (800.0, 600.0);
+        view.fit_radius = 56.0;
+        view.fit_padding = 28.0;
+        view.manual_view = true;
+        view.fit_inner();
+        assert!(!view.manual_view);
+        assert!(view.transform.scale > 0.0);
+        assert_ne!(view.transform, FsmTransform::identity());
+        let (sx, sy) = view.transform.world_to_screen(0.0, 0.0);
+        assert!(sx > 0.0 && sx < 800.0);
+        assert!(sy > 0.0 && sy < 600.0);
     }
 
     #[test]

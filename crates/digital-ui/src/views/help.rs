@@ -463,6 +463,18 @@ pub fn render(theme: &Theme, props: &HelpProps) -> Div {
 
 /// Renders the help center with optional callbacks.
 pub fn render_with_handlers(theme: &Theme, props: &HelpProps, handlers: HelpHandlers) -> Div {
+    render_with_search(theme, props, handlers, None)
+}
+
+/// Renders the help center with an optional caller-supplied search input
+/// element (for example an IME-capable text field) replacing the built-in
+/// search box.
+pub fn render_with_search(
+    theme: &Theme,
+    props: &HelpProps,
+    handlers: HelpHandlers,
+    search: Option<gpui::AnyElement>,
+) -> Div {
     let tokens = &theme.tokens;
     let hits = visible_hits(props);
     let root = div()
@@ -471,7 +483,7 @@ pub fn render_with_handlers(theme: &Theme, props: &HelpProps, handlers: HelpHand
         .size_full()
         .bg(tokens.bg)
         .text_color(tokens.ink)
-        .child(render_header(theme, props, &hits, &handlers));
+        .child(render_header(theme, props, &hits, &handlers, search));
     let mut body = div().flex().flex_row().flex_1().min_h(px(0.));
     body = body.child(render_list(theme, props, &hits, &handlers));
     body = body.child(render_detail(theme, props));
@@ -498,6 +510,7 @@ fn render_header(
     props: &HelpProps,
     hits: &[HelpHit],
     handlers: &HelpHandlers,
+    search: Option<gpui::AnyElement>,
 ) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
@@ -513,87 +526,60 @@ fn render_header(
         );
     }
 
-    let mut search = widgets::input_container(
-        theme,
-        ElementId::Name(SharedString::from(format!("{}-search", props.id))),
-        widgets::InputState::new(),
-        None,
-    )
-    .flex_1()
-    .max_w(px(theme.layout.palette_width));
-    if let Some(callback) = &handlers.on_search_focus {
-        let callback = callback.clone();
-        search = search.on_click(move |_, window, cx| callback(&SearchFocused, window, cx));
-    }
-    if props.query.is_empty() {
-        if !labels.search_placeholder.is_empty() {
-            search = search.child(widgets::input_placeholder(
-                theme,
-                labels.search_placeholder.clone(),
-            ));
+    let search = if let Some(search) = search {
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S1))
+            .flex_1()
+            .max_w(px(theme.layout.palette_width))
+            .child(div().flex_1().min_w(px(0.)).child(search));
+        if !props.query.is_empty() {
+            row = row.child(render_hit_controls(theme, props, hits, handlers));
         }
+        row.into_any_element()
     } else {
-        search = search.child(props.query.clone());
-    }
-    if !props.query.is_empty() {
-        let position = hit_position(hits, props.selected);
-        let counter = match position {
-            Some(position) => format!("{} / {}", position + 1, hits.len()),
-            None => format!("0 / {}", hits.len()),
-        };
-        search = search.child(
-            div()
-                .font_family(theme.fonts.mono.clone())
-                .text_size(px(theme.sizes.xs))
-                .text_color(tokens.ink3)
-                .whitespace_nowrap()
-                .child(counter),
-        );
-        let mut prev = widgets::icon_button_glyph(
+        let mut search = widgets::input_container(
             theme,
-            ElementId::Name(SharedString::from(format!("{}-prev", props.id))),
-            "\u{2039}",
-            widgets::ButtonVariant::Ghost,
-            widgets::ButtonSize::Sm,
-            widgets::ControlState::new(),
+            ElementId::Name(SharedString::from(format!("{}-search", props.id))),
+            widgets::InputState::new(),
             None,
-        );
-        if let Some(callback) = &handlers.on_hit_step {
+        )
+        .flex_1()
+        .max_w(px(theme.layout.palette_width));
+        if let Some(callback) = &handlers.on_search_focus {
             let callback = callback.clone();
-            prev = prev.on_click(move |_, window, cx| {
-                callback(&HitStep { forward: false }, window, cx);
-            });
+            search = search.on_click(move |_, window, cx| callback(&SearchFocused, window, cx));
         }
-        let mut next = widgets::icon_button_glyph(
-            theme,
-            ElementId::Name(SharedString::from(format!("{}-next", props.id))),
-            "\u{203a}",
-            widgets::ButtonVariant::Ghost,
-            widgets::ButtonSize::Sm,
-            widgets::ControlState::new(),
-            None,
-        );
-        if let Some(callback) = &handlers.on_hit_step {
-            let callback = callback.clone();
-            next = next.on_click(move |_, window, cx| {
-                callback(&HitStep { forward: true }, window, cx);
-            });
+        if props.query.is_empty() {
+            if !labels.search_placeholder.is_empty() {
+                search = search.child(widgets::input_placeholder(
+                    theme,
+                    labels.search_placeholder.clone(),
+                ));
+            }
+        } else {
+            search = search.child(props.query.clone());
         }
-        let mut clear = widgets::icon_button_glyph(
-            theme,
-            ElementId::Name(SharedString::from(format!("{}-clear", props.id))),
-            "\u{00d7}",
-            widgets::ButtonVariant::Ghost,
-            widgets::ButtonSize::Sm,
-            widgets::ControlState::new(),
-            None,
-        );
-        if let Some(callback) = &handlers.on_search_clear {
-            let callback = callback.clone();
-            clear = clear.on_click(move |_, window, cx| callback(&SearchCleared, window, cx));
+        if !props.query.is_empty() {
+            let position = hit_position(hits, props.selected);
+            let counter = match position {
+                Some(position) => format!("{} / {}", position + 1, hits.len()),
+                None => format!("0 / {}", hits.len()),
+            };
+            search = search.child(
+                div()
+                    .font_family(theme.fonts.mono.clone())
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tokens.ink3)
+                    .whitespace_nowrap()
+                    .child(counter),
+            );
+            search = search.child(render_hit_controls(theme, props, hits, handlers));
         }
-        search = search.child(prev).child(next).child(clear);
-    }
+        search.into_any_element()
+    };
 
     div()
         .flex()
@@ -608,6 +594,76 @@ fn render_header(
         .border_color(tokens.line)
         .child(left)
         .child(search)
+}
+
+fn render_hit_controls(
+    theme: &Theme,
+    props: &HelpProps,
+    hits: &[HelpHit],
+    handlers: &HelpHandlers,
+) -> Div {
+    let tokens = &theme.tokens;
+    let mut controls = div().flex().flex_row().items_center().gap(px(space::S1));
+    if props.query.is_empty() {
+        return controls;
+    }
+    let position = hit_position(hits, props.selected);
+    let counter = match position {
+        Some(position) => format!("{} / {}", position + 1, hits.len()),
+        None => format!("0 / {}", hits.len()),
+    };
+    controls = controls.child(
+        div()
+            .font_family(theme.fonts.mono.clone())
+            .text_size(px(theme.sizes.xs))
+            .text_color(tokens.ink3)
+            .whitespace_nowrap()
+            .child(counter),
+    );
+    let mut prev = widgets::icon_button_glyph(
+        theme,
+        ElementId::Name(SharedString::from(format!("{}-prev", props.id))),
+        "\u{2039}",
+        widgets::ButtonVariant::Ghost,
+        widgets::ButtonSize::Sm,
+        widgets::ControlState::new(),
+        None,
+    );
+    if let Some(callback) = &handlers.on_hit_step {
+        let callback = callback.clone();
+        prev = prev.on_click(move |_, window, cx| {
+            callback(&HitStep { forward: false }, window, cx);
+        });
+    }
+    let mut next = widgets::icon_button_glyph(
+        theme,
+        ElementId::Name(SharedString::from(format!("{}-next", props.id))),
+        "\u{203a}",
+        widgets::ButtonVariant::Ghost,
+        widgets::ButtonSize::Sm,
+        widgets::ControlState::new(),
+        None,
+    );
+    if let Some(callback) = &handlers.on_hit_step {
+        let callback = callback.clone();
+        next = next.on_click(move |_, window, cx| {
+            callback(&HitStep { forward: true }, window, cx);
+        });
+    }
+    let mut clear = widgets::icon_button_glyph(
+        theme,
+        ElementId::Name(SharedString::from(format!("{}-clear", props.id))),
+        "\u{00d7}",
+        widgets::ButtonVariant::Ghost,
+        widgets::ButtonSize::Sm,
+        widgets::ControlState::new(),
+        None,
+    );
+    if let Some(callback) = &handlers.on_search_clear {
+        let callback = callback.clone();
+        clear = clear.on_click(move |_, window, cx| callback(&SearchCleared, window, cx));
+    }
+    controls.child(prev).child(next).child(clear)
 }
 
 fn render_list(theme: &Theme, props: &HelpProps, hits: &[HelpHit], handlers: &HelpHandlers) -> Div {

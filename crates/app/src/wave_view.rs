@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use digital_core::recorder::{RecorderSnapshot, Sample};
 use digital_ui::views::waveform::{
-    self as waveform, CursorId, CursorMoved, EventSelected, LogicLevel, SignalColor, SignalKind,
-    SignalSelected, WaveSignal, WaveTransition, WaveValue, WaveformHandlers, WaveformLabels,
-    WaveformProps,
+    self as waveform, CursorId, CursorMoved, EventSelected, LogicLevel, OverviewScrub,
+    PanRequested, SignalColor, SignalKind, SignalSelected, WaveSignal, WaveTransition, WaveValue,
+    WaveformHandlers, WaveformLabels, WaveformProps, ZoomRequested, center_range, format_time,
+    pan_range, zoom_range_at,
 };
 use digital_ui::widgets::{self, space};
 use digital_ui::{Language, Theme, t};
@@ -167,6 +168,44 @@ impl WaveView {
         self.time_end = end;
     }
 
+    fn zoom_at_state(&mut self, anchor_time: f64, factor: f64) {
+        let (start, end) = zoom_range_at(
+            self.time_start,
+            self.time_end,
+            self.data_start,
+            self.data_end,
+            anchor_time,
+            factor,
+            MIN_SPAN,
+        );
+        self.time_start = start;
+        self.time_end = end;
+    }
+
+    fn pan_state(&mut self, delta_time: f64) {
+        let (start, end) = pan_range(
+            self.time_start,
+            self.time_end,
+            self.data_start,
+            self.data_end,
+            delta_time,
+        );
+        self.time_start = start;
+        self.time_end = end;
+    }
+
+    fn center_on_state(&mut self, time: f64) {
+        let (start, end) = center_range(
+            self.time_start,
+            self.time_end,
+            self.data_start,
+            self.data_end,
+            time,
+        );
+        self.time_start = start;
+        self.time_end = end;
+    }
+
     fn fit_state(&mut self) {
         self.time_start = self.data_start;
         self.time_end = self.data_end;
@@ -261,6 +300,11 @@ impl WaveView {
             cx.emit(WaveViewEvent::Close);
         }));
         let samples = format!("{}: {}", t(lang, "wave.samples"), self.sample_count);
+        let span = format!(
+            "{}: {}",
+            t(lang, "wave.span"),
+            format_time((self.time_end - self.time_start).max(0.0), "")
+        );
         div()
             .flex()
             .flex_row()
@@ -294,6 +338,14 @@ impl WaveView {
                             .text_color(tokens.ink3)
                             .whitespace_nowrap()
                             .child(samples),
+                    )
+                    .child(
+                        div()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.ink3)
+                            .whitespace_nowrap()
+                            .child(span),
                     ),
             )
             .child(
@@ -332,6 +384,8 @@ impl Render for WaveView {
             signals: self.signals.clone(),
             time_start: self.time_start,
             time_end: self.time_end,
+            data_start: self.data_start,
+            data_end: self.data_end,
             cursor_a: self.cursor_a,
             cursor_b: self.cursor_b,
             selected_signal: self.selected_signal,
@@ -342,7 +396,10 @@ impl Render for WaveView {
         let this = cx.entity();
         let this_cursor = this.clone();
         let this_event = this.clone();
-        let this_signal = this;
+        let this_signal = this.clone();
+        let this_zoom = this.clone();
+        let this_pan = this.clone();
+        let this_overview = this;
         let handlers = WaveformHandlers {
             on_cursor: Some(Rc::new(move |ev: &CursorMoved, _window, cx| {
                 let cursor = ev.cursor;
@@ -360,6 +417,28 @@ impl Render for WaveView {
                 let index = ev.index;
                 this_signal.update(cx, |view, cx| {
                     view.selected_signal = Some(index);
+                    cx.notify();
+                });
+            })),
+            on_zoom: Some(Rc::new(move |ev: &ZoomRequested, _window, cx| {
+                let anchor_time = ev.anchor_time;
+                let factor = ev.factor;
+                this_zoom.update(cx, |view, cx| {
+                    view.zoom_at_state(anchor_time, factor);
+                    cx.notify();
+                });
+            })),
+            on_pan: Some(Rc::new(move |ev: &PanRequested, _window, cx| {
+                let delta_time = ev.delta_time;
+                this_pan.update(cx, |view, cx| {
+                    view.pan_state(delta_time);
+                    cx.notify();
+                });
+            })),
+            on_overview: Some(Rc::new(move |ev: &OverviewScrub, _window, cx| {
+                let time = ev.time;
+                this_overview.update(cx, |view, cx| {
+                    view.center_on_state(time);
                     cx.notify();
                 });
             })),
@@ -629,6 +708,31 @@ mod tests {
         view.time_end = 60.0;
         view.fit_state();
         assert_eq!((view.time_start, view.time_end), (0.0, 100.0));
+    }
+
+    #[test]
+    fn zoom_at_pan_and_center_follow_data_bounds() {
+        let mut view = WaveView::empty(Language::En);
+        view.zoom_at_state(25.0, 0.5);
+        assert_eq!((view.time_start, view.time_end), (12.5, 62.5));
+        view.pan_state(10.0);
+        assert_eq!((view.time_start, view.time_end), (22.5, 72.5));
+        view.pan_state(1000.0);
+        assert_eq!((view.time_start, view.time_end), (50.0, 100.0));
+        view.center_on_state(25.0);
+        assert_eq!((view.time_start, view.time_end), (0.0, 50.0));
+        view.center_on_state(90.0);
+        assert_eq!((view.time_start, view.time_end), (50.0, 100.0));
+        view.fit_state();
+        assert_eq!((view.time_start, view.time_end), (0.0, 100.0));
+        view.data_start = 10.0;
+        view.data_end = 20.0;
+        view.time_start = 10.0;
+        view.time_end = 20.0;
+        view.zoom_at_state(15.0, 0.5);
+        assert_eq!((view.time_start, view.time_end), (12.5, 17.5));
+        view.pan_state(-100.0);
+        assert_eq!((view.time_start, view.time_end), (10.0, 15.0));
     }
 
     #[test]

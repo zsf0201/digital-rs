@@ -17,11 +17,12 @@ use digital_ui::views::plugin_manager::{
 };
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, ParentElement, Render, Window, div, prelude::*, px,
+    ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyDownEvent, ParentElement, Render, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::skin;
+use crate::text_input::{TextInput, TextInputEvent};
 use digital_ui::widgets::{self, space};
 
 /// Overlay height in `layout.row` units.
@@ -45,6 +46,8 @@ pub struct PluginView {
     selected: Option<usize>,
     query: String,
     search_focused: bool,
+    search_input: Entity<TextInput>,
+    _search_sub: Subscription,
     focus_handle: FocusHandle,
 }
 
@@ -57,6 +60,23 @@ impl PluginView {
         let registry = PluginRegistry::open(&dir, RuntimeConfig::default());
         let plugins = map_plugins(&registry, &dir);
         let selected = if plugins.is_empty() { None } else { Some(0) };
+        let placeholder = t(lang, "plugins.search");
+        let search_input = cx.new(|cx| TextInput::new(placeholder, cx));
+        let search_sub = cx.subscribe(
+            &search_input,
+            |this: &mut Self, _input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed(query) => {
+                    this.query = query.clone();
+                    this.sync_selection();
+                    cx.notify();
+                }
+                TextInputEvent::Submitted(_) => {
+                    this.select_first_visible();
+                    this.search_focused = false;
+                    cx.notify();
+                }
+            },
+        );
         Self {
             lang,
             dir,
@@ -65,12 +85,17 @@ impl PluginView {
             selected,
             query: String::new(),
             search_focused: false,
+            search_input,
+            _search_sub: search_sub,
             focus_handle: cx.focus_handle(),
         }
     }
 
     pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
         self.lang = lang;
+        let placeholder = t(lang, "plugins.search");
+        self.search_input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         cx.notify();
     }
 
@@ -83,6 +108,24 @@ impl PluginView {
     fn reload(&mut self) {
         self.plugins = map_plugins(&self.registry, &self.dir);
         self.selected = clamp_selection(self.selected, self.plugins.len());
+        self.sync_selection();
+    }
+
+    fn sync_selection(&mut self) {
+        let visible = filter_plugins(&self.plugins, &self.query);
+        self.selected = sync_visible_selection(&visible, self.selected);
+    }
+
+    fn select_first_visible(&mut self) {
+        let visible = filter_plugins(&self.plugins, &self.query);
+        if let Some(&index) = visible.first() {
+            self.selected = Some(index);
+        }
+    }
+
+    fn step_selection(&mut self, forward: bool) {
+        let visible = filter_plugins(&self.plugins, &self.query);
+        self.selected = step_visible_selection(&visible, self.selected, forward);
     }
 
     fn toggle_plugin(&mut self, index: usize, enabled: bool, cx: &mut Context<Self>) {
@@ -172,6 +215,8 @@ impl PluginView {
                     self.selected = Some(index);
                 }
                 self.query.clear();
+                self.search_input
+                    .update(cx, |input, cx| input.set_value("", cx));
                 cx.emit(PluginViewEvent::Toast(
                     t(self.lang, "plugins.installed_ok").to_owned(),
                 ));
@@ -186,47 +231,33 @@ impl PluginView {
         cx.notify();
     }
 
-    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
-        let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        let alt = ks.modifiers.alt;
         if key == "escape" {
             cx.stop_propagation();
-            if self.search_focused && !self.query.is_empty() {
+            if !self.query.is_empty() {
                 self.query.clear();
+                self.search_input
+                    .update(cx, |input, cx| input.set_content("", window, cx));
+                self.sync_selection();
                 cx.notify();
             } else {
                 cx.emit(PluginViewEvent::Close);
             }
             return;
         }
-        if !self.search_focused || ctrl || alt {
+        if key == "up" || key == "down" {
+            cx.stop_propagation();
+            self.step_selection(key == "down");
+            cx.notify();
             return;
         }
-        match key {
-            "backspace" => {
-                self.query.pop();
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "enter" | "return" => {
-                let visible = filter_plugins(&self.plugins, &self.query);
-                if let Some(&index) = visible.first() {
-                    self.selected = Some(index);
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }
-            _ => {
-                if let Some(ch) = ks.key_char.as_deref().and_then(|text| text.chars().next())
-                    && !ch.is_control()
-                {
-                    self.query.push(ch);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }
+        if (key == "enter" || key == "return") && (self.search_focused || !self.query.is_empty()) {
+            cx.stop_propagation();
+            self.select_first_visible();
+            self.search_focused = false;
+            cx.notify();
         }
     }
 
@@ -314,6 +345,40 @@ impl Render for PluginView {
             query: self.query.clone(),
             labels: plugin_labels(self.lang),
         };
+        let mut search_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S1))
+            .w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(self.search_input.clone()),
+            );
+        if !self.query.is_empty() {
+            let clear = widgets::icon_button_glyph(
+                &theme,
+                ElementId::Name("plugin-view-search-clear".into()),
+                "\u{00d7}",
+                widgets::ButtonVariant::Ghost,
+                widgets::ButtonSize::Sm,
+                widgets::ControlState::new(),
+                None,
+            )
+            .text_color(theme.tokens.ink3)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.query.clear();
+                this.search_input
+                    .update(cx, |input, cx| input.set_content("", window, cx));
+                this.sync_selection();
+                this.search_focused = true;
+                cx.notify();
+            }));
+            search_row = search_row.child(clear);
+        }
+        let search = search_row.into_any_element();
         let this = cx.entity();
         let this_select = this.clone();
         let this_toggle = this.clone();
@@ -350,13 +415,17 @@ impl Render for PluginView {
             on_search_focus: Some(Rc::new(move |_: &SearchFocused, window, cx| {
                 this_search.update(cx, |view, cx| {
                     view.search_focused = true;
-                    window.focus(&view.focus_handle, cx);
+                    let handle = view.search_input.read(cx).focus_handle(cx);
+                    window.focus(&handle, cx);
                     cx.notify();
                 });
             })),
-            on_search_clear: Some(Rc::new(move |_: &SearchCleared, _window, cx| {
+            on_search_clear: Some(Rc::new(move |_: &SearchCleared, window, cx| {
                 this_clear.update(cx, |view, cx| {
                     view.query.clear();
+                    view.search_input
+                        .update(cx, |input, cx| input.set_content("", window, cx));
+                    view.sync_selection();
                     view.search_focused = true;
                     cx.notify();
                 });
@@ -375,8 +444,11 @@ impl Render for PluginView {
                 div()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(plugin_manager::render_with_handlers(
-                        &theme, &props, handlers,
+                    .child(plugin_manager::render_with_search(
+                        &theme,
+                        &props,
+                        handlers,
+                        Some(search),
                     )),
             )
     }
@@ -419,6 +491,34 @@ fn clamp_selection(selected: Option<usize>, len: usize) -> Option<usize> {
         Some(_) => Some(len - 1),
         None => None,
     }
+}
+
+fn sync_visible_selection(visible: &[usize], selected: Option<usize>) -> Option<usize> {
+    if visible.is_empty() {
+        return None;
+    }
+    match selected {
+        Some(index) if visible.contains(&index) => Some(index),
+        _ => Some(visible[0]),
+    }
+}
+
+fn step_visible_selection(
+    visible: &[usize],
+    selected: Option<usize>,
+    forward: bool,
+) -> Option<usize> {
+    if visible.is_empty() {
+        return None;
+    }
+    let current = selected.and_then(|index| visible.iter().position(|item| *item == index));
+    let next = match current {
+        Some(position) if forward => (position + 1) % visible.len(),
+        Some(position) => (position + visible.len() - 1) % visible.len(),
+        None if forward => 0,
+        None => visible.len() - 1,
+    };
+    Some(visible[next])
 }
 
 fn map_plugin_info(info: &HostPluginInfo, dir: &Path) -> UiPluginInfo {
@@ -646,5 +746,20 @@ mod tests {
         assert_eq!(clamp_selection(None, 3), None);
         assert_eq!(clamp_selection(Some(1), 3), Some(1));
         assert_eq!(clamp_selection(Some(5), 3), Some(2));
+    }
+
+    #[test]
+    fn visible_selection_sync_and_step() {
+        assert_eq!(sync_visible_selection(&[], Some(0)), None);
+        assert_eq!(sync_visible_selection(&[2, 5], Some(5)), Some(5));
+        assert_eq!(sync_visible_selection(&[2, 5], Some(1)), Some(2));
+        assert_eq!(sync_visible_selection(&[2, 5], None), Some(2));
+        assert_eq!(step_visible_selection(&[], Some(0), true), None);
+        assert_eq!(step_visible_selection(&[2, 5, 7], Some(5), true), Some(7));
+        assert_eq!(step_visible_selection(&[2, 5, 7], Some(7), true), Some(2));
+        assert_eq!(step_visible_selection(&[2, 5, 7], Some(2), false), Some(7));
+        assert_eq!(step_visible_selection(&[2, 5, 7], None, true), Some(2));
+        assert_eq!(step_visible_selection(&[2, 5, 7], None, false), Some(7));
+        assert_eq!(step_visible_selection(&[2, 5, 7], Some(99), true), Some(2));
     }
 }

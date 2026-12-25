@@ -6,13 +6,14 @@
 //! [`collect_events`], …) are unit tested; rendering uses GPUI's `canvas`
 //! with colours resolved exclusively from [`Theme`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
     App, Bounds, CursorStyle, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Rgba, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Rgba,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, point, px, size,
 };
 
 use super::Handler;
@@ -40,6 +41,16 @@ const TARGET_MAJOR_TICKS: usize = 10;
 const EVENT_TIME_COL_RATIO: f32 = 0.5;
 /// Alpha of the band between cursors A and B.
 const CURSOR_BAND_ALPHA: f32 = 0.08;
+/// Wheel zoom sensitivity (exponential factor per pixel of scroll delta).
+const WHEEL_ZOOM_RATE: f32 = 0.0018;
+/// Pixel equivalent of one line of scroll delta.
+const LINE_SCROLL_PIXELS: f32 = 40.0;
+/// Distance in pixels within which a click grabs an existing cursor line.
+const CURSOR_HIT_PX: f32 = 6.0;
+/// Alpha of the viewport band drawn on the overview strip.
+const OVERVIEW_BAND_ALPHA: f32 = 0.14;
+/// Fraction of the visible span panned per wheel notch with Shift held.
+const WHEEL_PAN_FRACTION: f64 = 0.1;
 
 /// A single-bit logic level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +254,30 @@ pub struct SignalSelected {
     pub index: usize,
 }
 
+/// Emitted when the mouse wheel requests a zoom around a time anchor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomRequested {
+    /// Time under the cursor when the wheel event happened.
+    pub anchor_time: f64,
+    /// Span multiplier (`< 1` zooms in, `> 1` zooms out).
+    pub factor: f64,
+}
+
+/// Emitted when the user pans the time window (middle-button drag or
+/// Shift+wheel).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanRequested {
+    /// Signed time shift to apply to the visible window.
+    pub delta_time: f64,
+}
+
+/// Emitted when the overview strip is clicked or dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverviewScrub {
+    /// Time under the pointer in the full data range.
+    pub time: f64,
+}
+
 /// Text labels for the waveform view. `from_lang` fills the keys that exist
 /// in the shared i18n table; callers override the rest with their own copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -287,6 +322,9 @@ pub struct WaveformProps {
     pub signals: Vec<WaveSignal>,
     pub time_start: f64,
     pub time_end: f64,
+    /// Full recorded data range shown by the overview strip.
+    pub data_start: f64,
+    pub data_end: f64,
     pub cursor_a: Option<f64>,
     pub cursor_b: Option<f64>,
     pub selected_signal: Option<usize>,
@@ -302,6 +340,8 @@ impl Default for WaveformProps {
             signals: Vec::new(),
             time_start: 0.0,
             time_end: 100.0,
+            data_start: 0.0,
+            data_end: 100.0,
             cursor_a: None,
             cursor_b: None,
             selected_signal: None,
@@ -318,6 +358,9 @@ pub struct WaveformHandlers {
     pub on_cursor: Option<Handler<CursorMoved>>,
     pub on_event: Option<Handler<EventSelected>>,
     pub on_signal: Option<Handler<SignalSelected>>,
+    pub on_zoom: Option<Handler<ZoomRequested>>,
+    pub on_pan: Option<Handler<PanRequested>>,
+    pub on_overview: Option<Handler<OverviewScrub>>,
 }
 
 /// A contiguous bus value interval.
@@ -619,6 +662,107 @@ pub fn snap_time(time: f64, start: f64, end: f64, step: f64) -> f64 {
     snapped.clamp(start, end)
 }
 
+/// Zooms the visible window `[start, end]` around `anchor` by `factor`,
+/// keeping the anchor at the same relative screen position and clamping the
+/// result to `[data_start, data_end]` with a minimum span of `min_span`.
+pub fn zoom_range_at(
+    start: f64,
+    end: f64,
+    data_start: f64,
+    data_end: f64,
+    anchor: f64,
+    factor: f64,
+    min_span: f64,
+) -> (f64, f64) {
+    if !start.is_finite()
+        || !end.is_finite()
+        || !data_start.is_finite()
+        || !data_end.is_finite()
+        || data_end <= data_start
+        || end <= start
+    {
+        return (start, end);
+    }
+    let data_span = data_end - data_start;
+    let min_span = min_span.max(f64::EPSILON).min(data_span);
+    let current_span = (end - start).max(min_span);
+    let factor = if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        1.0
+    };
+    let new_span = (current_span * factor).clamp(min_span, data_span);
+    let anchor = if anchor.is_finite() {
+        anchor.clamp(start, end)
+    } else {
+        (start + end) * 0.5
+    };
+    let fraction = ((anchor - start) / (end - start)).clamp(0.0, 1.0);
+    let mut new_start = anchor - fraction * new_span;
+    let mut new_end = new_start + new_span;
+    if new_start < data_start {
+        new_end += data_start - new_start;
+        new_start = data_start;
+    }
+    if new_end > data_end {
+        new_start -= new_end - data_end;
+        new_end = data_end;
+    }
+    new_start = new_start.max(data_start);
+    new_end = new_end.min(data_end);
+    (new_start, new_end)
+}
+
+/// Shifts the visible window by `delta` time units, clamping it inside
+/// `[data_start, data_end]` while preserving its span.
+pub fn pan_range(start: f64, end: f64, data_start: f64, data_end: f64, delta: f64) -> (f64, f64) {
+    if !delta.is_finite()
+        || !start.is_finite()
+        || !end.is_finite()
+        || !data_start.is_finite()
+        || !data_end.is_finite()
+        || data_end <= data_start
+    {
+        return (start, end);
+    }
+    let span = (end - start).clamp(0.0, data_end - data_start);
+    let mut new_start = start + delta;
+    let mut new_end = new_start + span;
+    if new_start < data_start {
+        new_end += data_start - new_start;
+        new_start = data_start;
+    }
+    if new_end > data_end {
+        new_start -= new_end - data_end;
+        new_end = data_end;
+    }
+    (new_start.max(data_start), new_end.min(data_end))
+}
+
+/// Centers the visible window (preserving its span) on `center`, clamping it
+/// inside `[data_start, data_end]`.
+pub fn center_range(
+    start: f64,
+    end: f64,
+    data_start: f64,
+    data_end: f64,
+    center: f64,
+) -> (f64, f64) {
+    if !center.is_finite()
+        || !start.is_finite()
+        || !end.is_finite()
+        || !data_start.is_finite()
+        || !data_end.is_finite()
+        || data_end <= data_start
+    {
+        return (start, end);
+    }
+    let span = (end - start).clamp(0.0, data_end - data_start);
+    let max_start = (data_end - span).max(data_start);
+    let new_start = (center - span * 0.5).clamp(data_start, max_start);
+    (new_start, new_start + span)
+}
+
 /// Theme colour for a value badge / trace.
 pub fn value_color(tokens: &ThemeTokens, value: WaveValue) -> Rgba {
     match value {
@@ -671,6 +815,8 @@ struct WavePaintData {
     signals: Vec<WaveSignal>,
     time_start: f64,
     time_end: f64,
+    data_start: f64,
+    data_end: f64,
     cursor_a: Option<f64>,
     cursor_b: Option<f64>,
     selected_signal: Option<usize>,
@@ -684,6 +830,8 @@ impl WavePaintData {
             signals: props.signals.clone(),
             time_start: props.time_start,
             time_end: props.time_end,
+            data_start: props.data_start,
+            data_end: props.data_end,
             cursor_a: props.cursor_a,
             cursor_b: props.cursor_b,
             selected_signal: props.selected_signal,
@@ -718,7 +866,7 @@ pub fn render_with_handlers(
     }
     root = root.child(render_body(theme, props, &handlers));
     if props.show_overview {
-        root = root.child(render_overview(theme, props));
+        root = root.child(render_overview(theme, props, handlers.on_overview.clone()));
     }
     root.child(render_events(theme, props, handlers.on_event.clone()))
 }
@@ -959,13 +1107,24 @@ fn render_body(
                 .size_full(),
         );
 
+    let start = props.time_start;
+    let end = props.time_end;
+    let span = (end - start).max(f64::EPSILON);
+    let active_cursor: Rc<Cell<Option<CursorId>>> = Rc::new(Cell::new(None));
+    let pan_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let pan_last_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+
     if let Some(callback) = &handlers.on_cursor {
         let callback_down = callback.clone();
         let callback_move = callback.clone();
         let metrics_down = metrics.clone();
-        let metrics_move = metrics;
-        let start = props.time_start;
-        let end = props.time_end;
+        let metrics_move = metrics.clone();
+        let active_down = active_cursor.clone();
+        let active_move = active_cursor.clone();
+        let cursor_a = props.cursor_a;
+        let cursor_b = props.cursor_b;
+        let active_up = active_cursor.clone();
+        let active_out = active_cursor.clone();
         plot = plot
             .on_mouse_down(
                 MouseButton::Left,
@@ -976,11 +1135,19 @@ fn render_body(
                     }
                     let x = event.position.x.as_f32() - m.origin_x;
                     let time = x_to_time(x, start, end, m.width);
-                    let cursor = if event.modifiers.shift {
+                    let near = |cursor_time: Option<f64>| {
+                        cursor_time.is_some_and(|t| {
+                            (time_to_x(t, start, end, m.width) - x).abs() <= CURSOR_HIT_PX
+                        })
+                    };
+                    let cursor = if near(cursor_a) {
+                        CursorId::A
+                    } else if near(cursor_b) || event.modifiers.shift {
                         CursorId::B
                     } else {
                         CursorId::A
                     };
+                    active_down.set(Some(cursor));
                     callback_down(&CursorMoved { cursor, time }, window, cx);
                 },
             )
@@ -994,13 +1161,107 @@ fn render_body(
                 }
                 let x = event.position.x.as_f32() - m.origin_x;
                 let time = x_to_time(x, start, end, m.width);
-                let cursor = if event.modifiers.shift {
+                let cursor = active_move.get().unwrap_or(if event.modifiers.shift {
                     CursorId::B
                 } else {
                     CursorId::A
-                };
+                });
                 callback_move(&CursorMoved { cursor, time }, window, cx);
+            })
+            .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, _window, _cx| {
+                active_up.set(None);
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, _window, _cx| {
+                active_out.set(None);
             });
+    }
+
+    if let Some(callback) = handlers.on_pan.clone() {
+        let metrics_down = metrics.clone();
+        let metrics_move = metrics.clone();
+        let pan_active_down = pan_active.clone();
+        let pan_active_move = pan_active.clone();
+        let pan_last_down = pan_last_x.clone();
+        let pan_last_move = pan_last_x.clone();
+        let pan_active_up = pan_active.clone();
+        let pan_active_out = pan_active.clone();
+        plot = plot
+            .on_mouse_down(
+                MouseButton::Middle,
+                move |event: &MouseDownEvent, _window, _cx| {
+                    let m = *metrics_down.borrow();
+                    pan_active_down.set(true);
+                    pan_last_down.set(event.position.x.as_f32() - m.origin_x);
+                },
+            )
+            .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                if !pan_active_move.get() {
+                    return;
+                }
+                let m = *metrics_move.borrow();
+                if m.width <= 0.0 {
+                    return;
+                }
+                let x = event.position.x.as_f32() - m.origin_x;
+                let dx = x - pan_last_move.get();
+                pan_last_move.set(x);
+                let delta_time = -(dx as f64 / m.width as f64) * span;
+                callback(&PanRequested { delta_time }, window, cx);
+            })
+            .on_mouse_up(
+                MouseButton::Middle,
+                move |_: &MouseUpEvent, _window, _cx| {
+                    pan_active_up.set(false);
+                },
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                move |_: &MouseUpEvent, _window, _cx| {
+                    pan_active_out.set(false);
+                },
+            );
+    }
+
+    if handlers.on_zoom.is_some() || handlers.on_pan.is_some() {
+        let on_zoom = handlers.on_zoom.clone();
+        let on_pan = handlers.on_pan.clone();
+        let metrics_scroll = metrics.clone();
+        plot = plot.on_scroll(move |event: &ScrollEvent, window, cx| {
+            let m = *metrics_scroll.borrow();
+            if m.width <= 0.0 {
+                return;
+            }
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Pixels(p) => (p.x.as_f32(), p.y.as_f32()),
+                ScrollDelta::Lines(p) => (p.x * LINE_SCROLL_PIXELS, p.y * LINE_SCROLL_PIXELS),
+            };
+            if event.modifiers.shift {
+                if let Some(callback) = &on_pan {
+                    let delta = if dy.abs() > f32::EPSILON { dy } else { dx };
+                    let delta_time =
+                        -(delta as f64 / LINE_SCROLL_PIXELS as f64) * span * WHEEL_PAN_FRACTION;
+                    callback(&PanRequested { delta_time }, window, cx);
+                }
+                return;
+            }
+            let delta = if dy.abs() > f32::EPSILON { dy } else { dx };
+            if delta.abs() <= f32::EPSILON {
+                return;
+            }
+            if let Some(callback) = &on_zoom {
+                let x = event.position.x.as_f32() - m.origin_x;
+                let anchor_time = x_to_time(x, start, end, m.width);
+                let factor = (-delta as f64 * WHEEL_ZOOM_RATE as f64).exp();
+                callback(
+                    &ZoomRequested {
+                        anchor_time,
+                        factor,
+                    },
+                    window,
+                    cx,
+                );
+            }
+        });
     }
 
     div()
@@ -1345,16 +1606,48 @@ fn paint_cursor(
     );
 }
 
-fn render_overview(theme: &Theme, props: &WaveformProps) -> Div {
+#[derive(Clone, Copy, Debug, Default)]
+struct OverviewMetrics {
+    origin_x: f32,
+    width: f32,
+}
+
+fn overview_time_at(
+    x: f32,
+    metrics: &OverviewMetrics,
+    data_start: f64,
+    data_end: f64,
+) -> Option<f64> {
+    if metrics.width <= 0.0 {
+        return None;
+    }
+    let pad_x = space::S3;
+    let plot_w = (metrics.width - 2.0 * pad_x).max(1.0);
+    Some(x_to_time(x - pad_x, data_start, data_end, plot_w))
+}
+
+fn render_overview(
+    theme: &Theme,
+    props: &WaveformProps,
+    on_overview: Option<Handler<OverviewScrub>>,
+) -> Div {
     let tokens = &theme.tokens;
     let height = overview_height(theme);
     let data = WavePaintData::from_props(theme, props);
-    let prepaint = move |_bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| data;
+    let metrics = Rc::new(RefCell::new(OverviewMetrics::default()));
+    let metrics_pre = metrics.clone();
+    let prepaint = move |bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {
+        *metrics_pre.borrow_mut() = OverviewMetrics {
+            origin_x: bounds.origin.x.as_f32(),
+            width: bounds.size.width.as_f32(),
+        };
+        data
+    };
     let paint =
         move |bounds: Bounds<Pixels>, data: WavePaintData, window: &mut Window, cx: &mut App| {
             paint_overview(bounds, &data, window, cx);
         };
-    div()
+    let mut overview = div()
         .relative()
         .h(px(height))
         .flex_shrink_0()
@@ -1367,7 +1660,37 @@ fn render_overview(theme: &Theme, props: &WaveformProps) -> Div {
                 .top_0()
                 .left_0()
                 .size_full(),
-        )
+        );
+    if let Some(callback) = on_overview {
+        let data_start = props.data_start;
+        let data_end = props.data_end;
+        let metrics_down = metrics.clone();
+        let metrics_move = metrics.clone();
+        let callback_down = callback.clone();
+        overview = overview
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                move |event: &MouseDownEvent, window, cx| {
+                    let m = *metrics_down.borrow();
+                    let x = event.position.x.as_f32() - m.origin_x;
+                    if let Some(time) = overview_time_at(x, &m, data_start, data_end) {
+                        callback_down(&OverviewScrub { time }, window, cx);
+                    }
+                },
+            )
+            .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                if !event.dragging() {
+                    return;
+                }
+                let m = *metrics_move.borrow();
+                let x = event.position.x.as_f32() - m.origin_x;
+                if let Some(time) = overview_time_at(x, &m, data_start, data_end) {
+                    callback(&OverviewScrub { time }, window, cx);
+                }
+            });
+    }
+    overview
 }
 
 fn paint_overview(bounds: Bounds<Pixels>, data: &WavePaintData, window: &mut Window, cx: &mut App) {
@@ -1384,8 +1707,22 @@ fn paint_overview(bounds: Bounds<Pixels>, data: &WavePaintData, window: &mut Win
     let pad_y = space::S2;
     let plot_w = (width - 2.0 * pad_x).max(1.0);
     let plot_h = (height - 2.0 * pad_y).max(1.0);
-    let start = data.time_start;
-    let end = data.time_end;
+    let start = data.data_start;
+    let end = data.data_end;
+    let view_start = data.time_start.clamp(start, end);
+    let view_end = data.time_end.clamp(start, end);
+    let view_x0 = origin.x.as_f32() + pad_x + time_to_x(view_start, start, end, plot_w);
+    let view_x1 = origin.x.as_f32() + pad_x + time_to_x(view_end, start, end, plot_w);
+    paint::rect(
+        window,
+        Bounds::new(
+            point(px(view_x0), px(origin.y.as_f32() + pad_y)),
+            size(px((view_x1 - view_x0).max(1.0)), px(plot_h)),
+        ),
+        Some(with_alpha(tokens.accent, OVERVIEW_BAND_ALPHA)),
+        None,
+        theme.radii.xs,
+    );
     let band_h = plot_h / data.signals.len() as f32;
     for (index, signal) in data.signals.iter().enumerate() {
         let y0 = origin.y.as_f32() + pad_y + index as f32 * band_h;
@@ -1419,6 +1756,15 @@ fn paint_overview(bounds: Bounds<Pixels>, data: &WavePaintData, window: &mut Win
                 paint::polyline(window, &pixels, color, STROKE_WAVE);
             }
         }
+    }
+    for x in [view_x0, view_x1] {
+        paint::line(
+            window,
+            point(px(x), px(origin.y.as_f32() + pad_y)),
+            point(px(x), px(origin.y.as_f32() + height - pad_y)),
+            tokens.accent,
+            STROKE_CURSOR,
+        );
     }
     for (time, color) in [(data.cursor_a, tokens.accent), (data.cursor_b, tokens.info)] {
         if let Some(time) = time {
@@ -1891,5 +2237,63 @@ mod tests {
         assert_eq!(zh.empty, t(Language::Zh, "palette.empty"));
         let en = WaveformLabels::from_lang(Language::En);
         assert_eq!(en.title, t(Language::En, "toolbar.waveform"));
+    }
+
+    #[test]
+    fn anchored_zoom_keeps_anchor_fixed_and_clamps() {
+        let (start, end) = zoom_range_at(0.0, 100.0, 0.0, 100.0, 25.0, 0.5, 1.0);
+        assert_eq!((start, end), (12.5, 62.5));
+        // The anchor keeps the same relative position inside the window.
+        let before = (25.0 - 0.0) / 100.0;
+        let after = (25.0 - start) / (end - start);
+        assert!((before - after).abs() < 1e-9);
+        // Clamped to the data bounds when zooming out.
+        let (start, end) = zoom_range_at(10.0, 20.0, 0.0, 100.0, 15.0, 100.0, 1.0);
+        assert_eq!((start, end), (0.0, 100.0));
+        // Minimum span is respected.
+        let (start, end) = zoom_range_at(0.0, 100.0, 0.0, 100.0, 50.0, 0.0001, 2.0);
+        assert!((end - start - 2.0).abs() < 1e-9);
+        // Invalid inputs are returned unchanged.
+        assert_eq!(
+            zoom_range_at(0.0, 100.0, 0.0, 100.0, 50.0, f64::NAN, 1.0),
+            (0.0, 100.0)
+        );
+        assert_eq!(
+            zoom_range_at(0.0, 100.0, 10.0, 10.0, 50.0, 0.5, 1.0),
+            (0.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn pan_and_center_clamp_to_data_range() {
+        assert_eq!(pan_range(20.0, 40.0, 0.0, 100.0, 10.0), (30.0, 50.0));
+        assert_eq!(pan_range(20.0, 40.0, 0.0, 100.0, -100.0), (0.0, 20.0));
+        assert_eq!(pan_range(80.0, 100.0, 0.0, 100.0, 50.0), (80.0, 100.0));
+        assert_eq!(pan_range(20.0, 40.0, 0.0, 100.0, f64::NAN), (20.0, 40.0));
+        assert_eq!(center_range(0.0, 20.0, 0.0, 100.0, 50.0), (40.0, 60.0));
+        assert_eq!(center_range(0.0, 20.0, 0.0, 100.0, 0.0), (0.0, 20.0));
+        assert_eq!(center_range(0.0, 20.0, 0.0, 100.0, 100.0), (80.0, 100.0));
+        assert_eq!(center_range(0.0, 20.0, 0.0, 100.0, f64::NAN), (0.0, 20.0));
+    }
+
+    #[test]
+    fn overview_time_maps_plot_area() {
+        let metrics = OverviewMetrics {
+            origin_x: 0.0,
+            width: 2.0 * space::S3 + 100.0,
+        };
+        assert_eq!(overview_time_at(space::S3, &metrics, 0.0, 100.0), Some(0.0));
+        assert_eq!(
+            overview_time_at(space::S3 + 50.0, &metrics, 0.0, 100.0),
+            Some(50.0)
+        );
+        assert_eq!(
+            overview_time_at(space::S3 + 100.0, &metrics, 0.0, 100.0),
+            Some(100.0)
+        );
+        assert_eq!(
+            overview_time_at(0.0, &OverviewMetrics::default(), 0.0, 100.0),
+            None
+        );
     }
 }
