@@ -5,6 +5,7 @@
 pub mod config;
 pub mod help;
 pub mod i18n;
+pub mod icons;
 pub mod theme;
 pub mod tokens;
 pub mod value_format;
@@ -21,6 +22,7 @@ pub use i18n::{
     LangCode, Language, STRINGS, format_placeholders, has_lang_key, lang_key_count, lang_keys,
     lang_table_lookup, lang_table_raw, t, t_lang, t_lang_fmt,
 };
+pub use icons::{icon, icon_count, icon_svg};
 pub use theme::Theme;
 pub use tokens::{
     CanvasPattern, DesignTokens, LayoutTokens, MotionTokens, Radii, Sizes, ThemeId, ThemeMeta,

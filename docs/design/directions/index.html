@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN" data-dir="a" data-mode="light">
+<head>
+<meta charset="utf-8">
+<title>Digital-RS · UI 方向稿</title>
+<style>
+  :root {
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    --font-display: "Bahnschrift", "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif;
+    --font-mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 1440px; height: 900px; overflow: hidden; }
+  body { font-family: var(--font-ui); font-size: 13px; color: var(--ink); background: var(--desktop); }
+
+  /* ---------- Direction A · Paper & Ink ---------- */
+  html[data-dir="a"][data-mode="light"] {
+    --desktop: #F4F2ED; --bg: #F4F2ED; --surface: #FBFAF7; --raised: #FFFFFF;
+    --line: #E2DED5; --line-strong: #CBC6BA; --ink: #1B1A17; --ink2: #4A4741; --ink3: #6B665C;
+    --accent: #2E4A7D; --accent-ink: #FBFAF7; --accent-soft: rgba(46,74,125,0.10);
+    --hover: #EDEAE3; --active: #E4E0D7; --canvas: #F7F5F1; --grid: #E0DCD2; --grid-major: #CBC5B8;
+    --ok: #047857; --warn: #B45309; --err: #DC2626; --wire: #1B1A17; --wire-hi: #0B8F63;
+    --chrome: #F4F2ED; --panel: #FBFAF7; --panel-border: #E2DED5; --panel-shadow: 0 1px 2px rgba(27,26,23,0.05);
+    --r-btn: 6px; --r-panel: 10px; --r-chip: 6px; --seg-bg: transparent; --seg-active-bg: var(--accent); --seg-active-fg: var(--accent-ink);
+    --title: "清透·晨"; --glass: none;
+  }
+  html[data-dir="a"][data-mode="dark"] {
+    --desktop: #161618; --bg: #161618; --surface: #1C1C1F; --raised: #232326;
+    --line: #2C2C31; --line-strong: #3E3E45; --ink: #ECEAE4; --ink2: #B6B3AC; --ink3: #94918A;
+    --accent: #A3B8E0; --accent-ink: #161618; --accent-soft: rgba(163,184,224,0.14);
+    --hover: #26262A; --active: #2E2E33; --canvas: #19191C; --grid: #26262B; --grid-major: #34343B;
+    --ok: #34D399; --warn: #FBBF24; --err: #F87171; --wire: #ECEAE4; --wire-hi: #34D399;
+    --chrome: #161618; --panel: #1C1C1F; --panel-border: #2C2C31; --panel-shadow: 0 1px 2px rgba(0,0,0,0.35);
+    --r-btn: 6px; --r-panel: 10px; --r-chip: 6px; --seg-bg: transparent; --seg-active-bg: var(--accent); --seg-active-fg: var(--accent-ink);
+    --title: "清透·夜"; --glass: none;
+  }
+
+  /* ---------- Direction B · Neutral & Signal ---------- */
+  html[data-dir="b"][data-mode="light"] {
+    --desktop: #F3F3F2; --bg: #F3F3F2; --surface: #FAFAF9; --raised: #FFFFFF;
+    --line: #E3E3E1; --line-strong: #CBCBC8; --ink: #171717; --ink2: #454545; --ink3: #6B6B6B;
+    --accent: #C2410C; --accent-ink: #FFFFFF; --accent-soft: rgba(194,65,12,0.10);
+    --hover: #ECECEA; --active: #E2E2DF; --canvas: #F7F7F6; --grid: #E0E0DE; --grid-major: #C9C9C6;
+    --ok: #15803D; --warn: #A16207; --err: #B91C1C; --wire: #171717; --wire-hi: #15803D;
+    --chrome: #F3F3F2; --panel: #FAFAF9; --panel-border: #E3E3E1; --panel-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    --r-btn: 4px; --r-panel: 8px; --r-chip: 4px; --seg-bg: transparent; --seg-active-bg: var(--accent); --seg-active-fg: var(--accent-ink);
+    --title: "清透·晨"; --glass: none;
+  }
+  html[data-dir="b"][data-mode="dark"] {
+    --desktop: #141414; --bg: #141414; --surface: #1B1B1B; --raised: #222222;
+    --line: #2C2C2C; --line-strong: #3D3D3D; --ink: #EDEDED; --ink2: #B4B4B4; --ink3: #8F8F8F;
+    --accent: #F97316; --accent-ink: #1A0F05; --accent-soft: rgba(249,115,22,0.14);
+    --hover: #242424; --active: #2C2C2C; --canvas: #171717; --grid: #242424; --grid-major: #323232;
+    --ok: #4ADE80; --warn: #FACC15; --err: #F87171; --wire: #EDEDED; --wire-hi: #4ADE80;
+    --chrome: #141414; --panel: #1B1B1B; --panel-border: #2C2C2C; --panel-shadow: 0 1px 2px rgba(0,0,0,0.4);
+    --r-btn: 4px; --r-panel: 8px; --r-chip: 4px; --seg-bg: transparent; --seg-active-bg: var(--accent); --seg-active-fg: var(--accent-ink);
+    --title: "清透·夜"; --glass: none;
+  }
+
+  /* ---------- Direction C · Native macOS (Frost) ---------- */
+  html[data-dir="c"][data-mode="light"] {
+    --desktop: linear-gradient(135deg, #dfe3ea 0%, #f2f0ec 45%, #d9dee6 100%);
+    --bg: #F2F2F4; --surface: #FFFFFF; --raised: #FFFFFF;
+    --line: #E3E3E8; --line-strong: #CFCFD6; --ink: #1D1D1F; --ink2: #48484A; --ink3: #6E6E73;
+    --accent: #0066CC; --accent-ink: #FFFFFF; --accent-soft: rgba(0,102,204,0.12);
+    --hover: #ECECEF; --active: #E2E2E7; --canvas: #FFFFFF; --grid: #E7E7EC; --grid-major: #D4D4DB;
+    --ok: #047857; --warn: #B45309; --err: #DC2626; --wire: #1D1D1F; --wire-hi: #0B8F63;
+    --chrome: rgba(255,255,255,0.72); --panel: rgba(255,255,255,0.72); --panel-border: rgba(0,0,0,0.08);
+    --panel-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    --r-btn: 7px; --r-panel: 12px; --r-chip: 8px; --seg-bg: rgba(0,0,0,0.05); --seg-active-bg: #FFFFFF; --seg-active-fg: var(--ink);
+    --title: "毛玻璃·昼"; --glass: blur(26px) saturate(1.5);
+  }
+  html[data-dir="c"][data-mode="dark"] {
+    --desktop: linear-gradient(135deg, #2a2d33 0%, #1b1d21 50%, #24272d 100%);
+    --bg: #1C1C1E; --surface: #242426; --raised: #2C2C2E;
+    --line: #38383C; --line-strong: #48484C; --ink: #F5F5F7; --ink2: #C7C7CC; --ink3: #98989D;
+    --accent: #3E9BFF; --accent-ink: #06121F; --accent-soft: rgba(62,155,255,0.18);
+    --hover: #323236; --active: #3A3A3E; --canvas: #242426; --grid: #2E2E32; --grid-major: #3C3C42;
+    --ok: #34D399; --warn: #FBBF24; --err: #F87171; --wire: #F5F5F7; --wire-hi: #34D399;
+    --chrome: rgba(36,36,38,0.72); --panel: rgba(36,36,38,0.72); --panel-border: rgba(255,255,255,0.10);
+    --panel-shadow: 0 1px 3px rgba(0,0,0,0.35);
+    --r-btn: 7px; --r-panel: 12px; --r-chip: 8px; --seg-bg: rgba(255,255,255,0.07); --seg-active-bg: #FFFFFF; --seg-active-fg: #1D1D1F;
+    --title: "毛玻璃·夜"; --glass: blur(26px) saturate(1.5);
+  }
+
+  .window { position: relative; width: 1440px; height: 900px; display: flex; flex-direction: column; background: var(--bg); }
+
+  /* Titlebar */
+  .titlebar { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 8px; background: var(--chrome); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); flex-shrink: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .logo { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 11px; font-weight: 700; }
+  .wordmark { font-family: var(--font-display); font-size: 14px; letter-spacing: 0.01em; color: var(--ink); }
+  .wordmark b { color: var(--accent); font-weight: 600; }
+  .menus { display: flex; align-items: center; gap: 1px; margin-left: 6px; }
+  .menu { height: 26px; padding: 0 9px; display: flex; align-items: center; border-radius: var(--r-btn); color: var(--ink2); font-size: 13px; }
+  .menu.on { background: var(--accent-soft); color: var(--accent); }
+  .title-center { flex: 1; display: flex; justify-content: center; }
+  .doc-title { height: 24px; padding: 0 10px; display: flex; align-items: center; border-radius: var(--r-chip); color: var(--ink2); font-size: 12px; background: var(--panel); border: 1px solid var(--panel-border); }
+  .title-right { display: flex; align-items: center; gap: 6px; }
+  .pill { height: 26px; padding: 0 9px; display: flex; align-items: center; gap: 5px; border-radius: var(--r-chip); background: var(--panel); border: 1px solid var(--panel-border); color: var(--ink); font-size: 12px; }
+  .sw { width: 9px; height: 9px; border-radius: 50%; border: 1px solid rgba(128,128,128,0.25); }
+  .winbtns { display: flex; align-items: center; gap: 2px; margin-left: 4px; }
+  .winbtn { width: 28px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-btn); color: var(--ink2); font-size: 12px; }
+  .winbtn.close { color: var(--ink2); }
+
+  /* Tab bar */
+  .tabbar { height: 34px; display: flex; align-items: flex-end; gap: 4px; padding: 0 8px; background: var(--chrome); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .tab { height: 28px; padding: 0 10px; display: flex; align-items: center; gap: 7px; border-radius: var(--r-btn) var(--r-btn) 0 0; font-size: 12px; color: var(--ink2); }
+  .tab.on { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-bottom-color: var(--surface); margin-bottom: -1px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .tab .x { color: var(--ink3); font-size: 11px; }
+  .tab-add { height: 28px; width: 26px; display: flex; align-items: center; justify-content: center; color: var(--ink3); }
+
+  /* Toolbar */
+  .toolbar { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; background: var(--chrome); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .group { display: flex; align-items: center; gap: 2px; }
+  .tbtn { height: 28px; padding: 0 9px; display: flex; align-items: center; border-radius: var(--r-btn); color: var(--ink2); font-size: 13px; }
+  .tbtn.on { background: var(--accent-soft); color: var(--accent); }
+  .tbtn.primary { background: var(--accent); color: var(--accent-ink); }
+  .sep { width: 1px; height: 16px; background: var(--line); margin: 0 5px; }
+  .seg { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: calc(var(--r-btn) + 3px); background: var(--seg-bg); }
+  .seg .s { height: 26px; padding: 0 12px; display: flex; align-items: center; border-radius: var(--r-btn); color: var(--ink2); font-size: 13px; }
+  .seg .s.on { background: var(--seg-active-bg); color: var(--seg-active-fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.10); }
+  .zoom { min-width: 44px; text-align: center; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+  /* Main */
+  .main { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px; }
+  .panel { width: 256px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--r-panel); box-shadow: var(--panel-shadow); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); overflow: hidden; }
+  .panel.right { width: 296px; }
+  .phead { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font-size: 12px; font-weight: 600; color: var(--ink); border-bottom: 1px solid var(--line); }
+  .phead span { color: var(--ink3); font-weight: 400; font-size: 11px; }
+  .search { margin: 8px; height: 28px; display: flex; align-items: center; padding: 0 9px; border-radius: var(--r-btn); border: 1px solid var(--line); background: var(--raised); color: var(--ink3); font-size: 12px; }
+  .list { flex: 1; overflow: hidden; padding: 0 4px 6px; }
+  .lgroup { padding: 8px 8px 4px; font-size: 11px; color: var(--ink3); }
+  .row { display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; border-radius: var(--r-btn); }
+  .row.on { background: var(--accent-soft); }
+  .row .n { font-size: 13px; color: var(--ink); }
+  .row.on .n { color: var(--accent); }
+  .row .c { font-size: 11px; color: var(--ink3); }
+
+  .canvas { flex: 1; min-width: 0; position: relative; background: var(--canvas); border: 1px solid var(--panel-border); border-radius: var(--r-panel); box-shadow: var(--panel-shadow); overflow: hidden; }
+  .canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .sheet { position: absolute; top: 10px; left: 10px; height: 24px; padding: 0 9px; display: flex; align-items: center; border-radius: var(--r-chip); background: var(--panel); border: 1px solid var(--panel-border); font-size: 11px; color: var(--ink2); }
+  .zoomchip { position: absolute; bottom: 10px; right: 10px; height: 24px; padding: 0 9px; display: flex; align-items: center; border-radius: var(--r-chip); background: var(--panel); border: 1px solid var(--panel-border); font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+  .insp { padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .insp .hint { font-size: 12px; color: var(--ink3); }
+  .kv { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink2); }
+  .kv b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kv .val { padding: 2px 8px; border-radius: var(--r-chip); background: var(--raised); border: 1px solid var(--line); color: var(--ink); font-family: var(--font-mono); font-size: 11px; }
+  .divider { height: 1px; background: var(--line); margin: 2px 0; }
+
+  /* Status bar */
+  .statusbar { height: 26px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; background: var(--chrome); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); border-top: 1px solid var(--line); font-size: 11px; color: var(--ink2); flex-shrink: 0; }
+  .sgroup { display: flex; align-items: center; gap: 12px; }
+  .sitem { display: flex; align-items: center; gap: 5px; }
+  .sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
+  .sitem b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <div class="brand">
+      <div class="logo">D</div>
+      <div class="wordmark">Digital <b>RS</b></div>
+    </div>
+    <div class="menus">
+      <div class="menu">文件</div>
+      <div class="menu">编辑</div>
+      <div class="menu">视图</div>
+      <div class="menu">仿真</div>
+      <div class="menu on">工具</div>
+      <div class="menu">帮助</div>
+    </div>
+    <div class="title-center"><div class="doc-title">FullAdder.dig</div></div>
+    <div class="title-right">
+      <div class="pill">
+        <span class="sw" style="background:var(--accent)"></span>
+        <span class="sw" style="background:var(--bg)"></span>
+        <span class="sw" style="background:var(--ink)"></span>
+        <span id="theme-name" style="margin-left:3px">清透·晨</span>
+        <span style="color:var(--ink3)">▾</span>
+      </div>
+      <div class="pill">语言</div>
+      <div class="winbtns">
+        <div class="winbtn">−</div>
+        <div class="winbtn">□</div>
+        <div class="winbtn close">✕</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab on"><span class="dot"></span>FullAdder.dig<span class="x">✕</span></div>
+    <div class="tab-add">+</div>
+  </div>
+
+  <div class="toolbar">
+    <div class="group">
+      <div class="tbtn">打开</div>
+      <div class="tbtn">保存</div>
+      <div class="sep"></div>
+      <div class="tbtn">撤销</div>
+      <div class="tbtn">重做</div>
+      <div class="sep"></div>
+      <div class="tbtn on">选择</div>
+      <div class="tbtn">连线</div>
+      <div class="tbtn">旋转</div>
+    </div>
+    <div class="seg">
+      <div class="s on">原理图</div>
+      <div class="s">波形</div>
+      <div class="s">测试</div>
+    </div>
+    <div class="group">
+      <div class="tbtn primary">运行</div>
+      <div class="tbtn">停止</div>
+      <div class="tbtn">单步</div>
+      <div class="tbtn">复位</div>
+      <div class="sep"></div>
+      <div class="tbtn">−</div>
+      <div class="zoom">108%</div>
+      <div class="tbtn">+</div>
+      <div class="tbtn">适应</div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="panel">
+      <div class="phead">元件库 <span>内置 74</span></div>
+      <div class="search">搜索元件…</div>
+      <div class="list">
+        <div class="lgroup">逻辑门</div>
+        <div class="row"><div class="n">And</div><div class="c">逻辑门</div></div>
+        <div class="row"><div class="n">NAND</div><div class="c">逻辑门</div></div>
+        <div class="row"><div class="n">Or</div><div class="c">逻辑门</div></div>
+        <div class="row"><div class="n">NOR</div><div class="c">逻辑门</div></div>
+        <div class="row on"><div class="n">XOR</div><div class="c">逻辑门</div></div>
+        <div class="row"><div class="n">XNOR</div><div class="c">逻辑门</div></div>
+        <div class="row"><div class="n">Not</div><div class="c">逻辑门</div></div>
+        <div class="lgroup">输入输出</div>
+        <div class="row"><div class="n">Input</div><div class="c">输入输出</div></div>
+        <div class="row"><div class="n">Output</div><div class="c">输入输出</div></div>
+        <div class="row"><div class="n">LED</div><div class="c">输入输出</div></div>
+      </div>
+    </div>
+
+    <div class="canvas">
+      <svg viewBox="0 0 840 700" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="var(--grid)"/>
+          </pattern>
+          <pattern id="major" width="80" height="80" patternUnits="userSpaceOnUse">
+            <path d="M0 0H80M0 0V80" stroke="var(--grid-major)" stroke-width="1" fill="none"/>
+          </pattern>
+        </defs>
+        <rect width="840" height="700" fill="url(#dots)"/>
+        <rect width="840" height="700" fill="url(#major)" opacity="0.55"/>
+
+        <!-- wires -->
+        <g fill="none" stroke="var(--wire)" stroke-width="2" stroke-linecap="round">
+          <path d="M120 150 H190"/>
+          <path d="M120 330 H190"/>
+          <path d="M120 510 H190"/>
+          <path d="M330 190 H470 V240 H520"/>
+          <path d="M330 290 H400 V330 H520"/>
+          <path d="M330 350 H420 V430 H470"/>
+          <path d="M330 450 H420"/>
+          <path d="M560 250 H640"/>
+          <path d="M560 330 H640"/>
+          <path d="M620 430 H640"/>
+          <path d="M470 430 H520"/>
+        </g>
+        <!-- pins -->
+        <g fill="var(--wire)">
+          <circle cx="190" cy="150" r="3.5"/><circle cx="190" cy="330" r="3.5"/><circle cx="190" cy="510" r="3.5"/>
+          <circle cx="520" cy="240" r="3.5"/><circle cx="520" cy="330" r="3.5"/>
+          <circle cx="470" cy="430" r="3.5"/><circle cx="640" cy="250" r="3.5"/><circle cx="640" cy="330" r="3.5"/><circle cx="640" cy="430" r="3.5"/>
+        </g>
+        <!-- IO boxes -->
+        <g>
+          <rect x="60" y="132" width="60" height="36" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.6"/>
+          <text x="90" y="155" text-anchor="middle" font-size="13" fill="var(--ink)" font-family="var(--font-ui)">A_i</text>
+          <rect x="60" y="312" width="60" height="36" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.6"/>
+          <text x="90" y="335" text-anchor="middle" font-size="13" fill="var(--ink)" font-family="var(--font-ui)">B_i</text>
+          <rect x="44" y="492" width="76" height="36" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.6"/>
+          <text x="82" y="515" text-anchor="middle" font-size="13" fill="var(--ink)" font-family="var(--font-ui)">C_{i-1}</text>
+          <rect x="640" y="232" width="60" height="36" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.6"/>
+          <text x="670" y="255" text-anchor="middle" font-size="13" fill="var(--ink)" font-family="var(--font-ui)">C_i</text>
+          <rect x="640" y="412" width="60" height="36" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.6"/>
+          <text x="670" y="435" text-anchor="middle" font-size="13" fill="var(--ink)" font-family="var(--font-ui)">S_i</text>
+        </g>
+        <!-- HA blocks -->
+        <g>
+          <rect x="190" y="110" width="140" height="180" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.8"/>
+          <text x="260" y="205" text-anchor="middle" font-size="14" fill="var(--ink)" font-family="var(--font-ui)">HA 1</text>
+          <rect x="190" y="310" width="140" height="190" rx="4" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.8"/>
+          <text x="260" y="410" text-anchor="middle" font-size="14" fill="var(--ink)" font-family="var(--font-ui)">HA 2</text>
+        </g>
+        <!-- OR gate -->
+        <g>
+          <path d="M520 210 Q560 210 590 250 Q560 290 520 290 Q540 250 520 210 Z" fill="var(--surface)" stroke="var(--wire)" stroke-width="1.8"/>
+          <text x="545" y="255" text-anchor="middle" font-size="11" fill="var(--ink2)" font-family="var(--font-ui)">or</text>
+        </g>
+      </svg>
+      <div class="sheet">原理图 · FullAdder.dig</div>
+      <div class="zoomchip">108%</div>
+    </div>
+
+    <div class="panel right">
+      <div class="phead">检查器 <span></span></div>
+      <div class="insp">
+        <div class="hint">选择元件、导线，或查看仿真状态</div>
+        <div class="kv"><span>元件</span><b>13</b></div>
+        <div class="kv"><span>导线</span><b>26</b></div>
+        <div class="divider"></div>
+        <div class="kv"><span>A_i</span><span class="val">1b: 0</span></div>
+        <div class="kv"><span>B_i</span><span class="val">1b: 0</span></div>
+        <div class="kv"><span>C_{i-1}</span><span class="val">1b: 0</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <div class="sgroup">
+      <div class="sitem"><span class="sdot"></span>已停止</div>
+      <div class="sitem">元件: <b>13</b></div>
+      <div class="sitem">导线: <b>26</b></div>
+    </div>
+    <div class="sgroup">
+      <div class="sitem">主题: <b id="theme-name2">清透·晨</b></div>
+      <div class="sitem">语言: <b>简体中文</b></div>
+    </div>
+  </div>
+</div>
+<script>
+  const p = new URLSearchParams(location.search);
+  const dir = p.get('dir') || 'a';
+  const mode = p.get('mode') || 'light';
+  document.documentElement.dataset.dir = dir;
+  document.documentElement.dataset.mode = mode;
+  const names = {
+    'a-light': '清透·晨', 'a-dark': '清透·夜',
+    'b-light': '清透·晨', 'b-dark': '清透·夜',
+    'c-light': '毛玻璃·昼', 'c-dark': '毛玻璃·夜'
+  };
+  const n = names[dir + '-' + mode] || '';
+  document.getElementById('theme-name').textContent = n;
+  document.getElementById('theme-name2').textContent = n;
+</script>
+</body>
+</html>

@@ -620,14 +620,14 @@ mod tests {
     #[test]
     fn layout_and_type_tokens_match_design_brief() {
         let d = design();
-        assert_eq!(d.layout.titlebar, 36.0);
-        assert_eq!(d.layout.left_panel, 256.0);
-        assert_eq!(d.layout.right_panel, 296.0);
+        assert_eq!(d.layout.titlebar, 38.0);
+        assert_eq!(d.layout.left_panel, 240.0);
+        assert_eq!(d.layout.right_panel, 280.0);
         assert_eq!(d.layout.palette_width, 580.0);
         assert_eq!(d.sizes.xs, 12.0);
         assert_eq!(d.motion.slow_ms, 260);
         assert_eq!(d.fonts.ui, "Segoe UI Variable Text");
-        assert_eq!(d.fonts.display, "Bahnschrift");
+        assert_eq!(d.fonts.display, "Segoe UI Variable Display");
         assert_eq!(d.fonts.mono, "Cascadia Mono");
     }
 
@@ -655,9 +655,10 @@ mod tests {
         assert_eq!(ThemeId::ClearLight.backdrop(), WindowBackdrop::Opaque);
         assert_eq!(ThemeId::Inkline.style(), ThemeStyle::Classic);
         let frost = &theme_spec(ThemeId::FrostLight).tokens;
-        assert!(frost.glass.a < 0.9);
+        assert!(frost.glass.a >= 0.8 && frost.glass.a < 1.0);
         assert!(frost.window_tint.a < 1.0);
         let clear = &theme_spec(ThemeId::ClearLight).tokens;
-        assert!(clear.glow_a.a > 0.0);
+        assert_eq!(clear.glow_a.a, 0.0);
+        assert_eq!(clear.glow_b.a, 0.0);
     }
 }

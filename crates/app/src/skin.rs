@@ -1,5 +1,5 @@
-//! Modern visual skin for the GPUI shell: ambient gradients, frosted-glass
-//! surfaces, soft shadows and spring-animated interactive primitives.
+//! Apple-style visual skin for the GPUI shell: macOS materials, hairline
+//! separators, crisp shadows and spring-animated interactive primitives.
 //!
 //! Every colour, radius and duration comes from the active [`Theme`]; nothing
 //! in this module hard-codes a palette value.
@@ -7,16 +7,16 @@
 use std::time::Duration;
 
 use digital_ui::{Theme, ThemeStyle};
-use gpui::prelude::*;
 use gpui::{
     Animation, AnimationElement, AnimationExt, BoxShadow, Div, ElementId, Hsla, IntoElement, Rgba,
-    SpringAnimation, SpringAnimationElement, SpringConfig, Styled, div, linear_color_stop,
-    linear_gradient, px,
+    SpringAnimation, SpringAnimationElement, SpringConfig, Styled, div, px,
 };
 
-/// Quick, slightly springy response for hover/press feedback.
+/// Quick, slightly springy response for hover/press feedback
+/// (SwiftUI `spring(response: 0.28, dampingFraction: 0.82)`).
 pub const SPRING_SNAPPY: SpringConfig = SpringConfig::new(520.0, 38.0, 1.0);
-/// Softer spring for panels, tabs and larger surfaces.
+/// Softer spring for panels, tabs and larger surfaces
+/// (SwiftUI `spring(response: 0.38, dampingFraction: 0.84)`).
 pub const SPRING_SOFT: SpringConfig = SpringConfig::new(280.0, 28.0, 1.0);
 
 pub fn hover_key(id: &str) -> u64 {
@@ -61,75 +61,81 @@ pub fn is_modern(theme: &Theme) -> bool {
     !matches!(theme.meta.style, ThemeStyle::Classic)
 }
 
+/// Hairline separator colour (macOS `separatorColor`).
+pub fn hairline(theme: &Theme) -> Rgba {
+    theme.tokens.line
+}
+
+/// macOS window control colours (close / minimise / zoom).
+pub fn traffic_red() -> Rgba {
+    gpui::rgba(0xFF5F57FF)
+}
+
+pub fn traffic_yellow() -> Rgba {
+    gpui::rgba(0xFEBC2EFF)
+}
+
+pub fn traffic_green() -> Rgba {
+    gpui::rgba(0x28C840FF)
+}
+
+/// 3 px focus ring in the system accent colour (macOS keyboard focus ring).
+pub fn focus_ring(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
+    vec![
+        BoxShadow::new(px(0.), px(0.), hsla(alpha(t.focus, 0.35)))
+            .blur_radius(px(0.))
+            .spread_radius(px(3.)),
+    ]
+}
+
+/// Subtle control shadow (macOS push buttons and segmented thumbs).
 pub fn shadow_sm(theme: &Theme) -> Vec<BoxShadow> {
     if !is_modern(theme) {
         return Vec::new();
     }
     let s = theme.tokens.shadow;
     vec![
-        BoxShadow::new(px(0.), px(1.), hsla(alpha(s, s.a * 0.55)))
+        BoxShadow::new(px(0.), px(1.), hsla(alpha(s, s.a * 0.45)))
             .blur_radius(px(2.))
             .spread_radius(px(0.)),
     ]
 }
 
+/// Panel elevation (sidebar cards, inspector).
 pub fn shadow_md(theme: &Theme) -> Vec<BoxShadow> {
     if !is_modern(theme) {
         return Vec::new();
     }
     let s = theme.tokens.shadow;
     vec![
-        BoxShadow::new(px(0.), px(6.), hsla(alpha(s, s.a * 0.75)))
-            .blur_radius(px(18.))
-            .spread_radius(px(-4.)),
-        BoxShadow::new(px(0.), px(1.), hsla(alpha(s, s.a * 0.55)))
-            .blur_radius(px(3.))
+        BoxShadow::new(px(0.), px(2.), hsla(alpha(s, s.a * 0.55)))
+            .blur_radius(px(6.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(1.), hsla(alpha(s, s.a * 0.35)))
+            .blur_radius(px(2.))
             .spread_radius(px(0.)),
     ]
 }
 
+/// Overlay elevation (menus, popovers, sheets).
 pub fn shadow_lg(theme: &Theme) -> Vec<BoxShadow> {
     if !is_modern(theme) {
         return Vec::new();
     }
     let s = theme.tokens.shadow;
     vec![
-        BoxShadow::new(px(0.), px(24.), hsla(alpha(s, s.a)))
-            .blur_radius(px(64.))
-            .spread_radius(px(-12.)),
-        BoxShadow::new(px(0.), px(6.), hsla(alpha(s, s.a * 0.65)))
-            .blur_radius(px(18.))
-            .spread_radius(px(-4.)),
+        BoxShadow::new(px(0.), px(12.), hsla(alpha(s, s.a * 0.9)))
+            .blur_radius(px(32.))
+            .spread_radius(px(-8.)),
+        BoxShadow::new(px(0.), px(2.), hsla(alpha(s, s.a * 0.5)))
+            .blur_radius(px(6.))
+            .spread_radius(px(-1.)),
     ]
 }
 
-/// A soft radial glow approximated by stacked translucent circles (GPUI 0.3
-/// only ships linear gradients, so concentric alpha layers give a smooth
-/// falloff without a shader).
-pub fn glow_blob(color: Rgba, size: f32) -> Div {
-    let steps = 7usize;
-    let mut blob = div().relative().w(px(size)).h(px(size));
-    for i in 0..steps {
-        let frac = 1.0 - i as f32 / steps as f32;
-        let d = size * frac;
-        let a = color.a * 0.22;
-        blob = blob.child(
-            div()
-                .absolute()
-                .left(px((size - d) * 0.5))
-                .top(px((size - d) * 0.5))
-                .w(px(d))
-                .h(px(d))
-                .rounded_full()
-                .bg(alpha(color, a)),
-        );
-    }
-    blob
-}
-
-/// Full-window ambient background: flat for classic themes, a soft gradient
-/// with aurora blobs for `Clear`, and a translucent tint over the OS acrylic
-/// backdrop for `Frost`.
+/// Full-window background: flat for classic and clear themes, a translucent
+/// tint over the OS acrylic backdrop for `Frost` (macOS vibrancy).
 pub fn ambient_backdrop(theme: &Theme) -> Div {
     let t = &theme.tokens;
     let base = div()
@@ -139,121 +145,80 @@ pub fn ambient_backdrop(theme: &Theme) -> Div {
         .size_full()
         .overflow_hidden();
     match theme.meta.style {
-        ThemeStyle::Classic => base.bg(t.bg),
-        ThemeStyle::Clear => {
-            let top = alpha(t.bg, 1.0);
-            let bottom = alpha(
-                mix(t.bg, t.glow_b, (t.glow_b.a * 1.4).clamp(0.0, 0.35)),
-                1.0,
-            );
-            base.bg(linear_gradient(
-                155.0,
-                linear_color_stop(top, 0.0),
-                linear_color_stop(bottom, 1.0),
-            ))
-            .child(
-                glow_blob(t.glow_a, 560.0)
-                    .absolute()
-                    .top(px(-200.))
-                    .right(px(-140.)),
-            )
-            .child(
-                glow_blob(t.glow_b, 500.0)
-                    .absolute()
-                    .bottom(px(-220.))
-                    .left(px(-120.)),
-            )
-            .child(
-                glow_blob(t.glow_a, 380.0)
-                    .absolute()
-                    .top(px(200.))
-                    .left(px(420.)),
-            )
-        }
-        ThemeStyle::Frost => base
-            .bg(t.window_tint)
-            .child(
-                glow_blob(t.glow_a, 600.0)
-                    .absolute()
-                    .top(px(-220.))
-                    .right(px(-160.)),
-            )
-            .child(
-                glow_blob(t.glow_b, 520.0)
-                    .absolute()
-                    .bottom(px(-220.))
-                    .left(px(-140.)),
-            ),
+        ThemeStyle::Classic | ThemeStyle::Clear => base.bg(t.bg),
+        ThemeStyle::Frost => base.bg(t.window_tint),
     }
 }
 
-/// Floating glass panel (library, inspector, canvas frame).
+/// Sidebar material: translucent vibrancy for `Frost`, solid surface for
+/// `Clear`, flat instrument surface for the classic themes.
 pub fn glass_panel(theme: &Theme) -> Div {
     let t = &theme.tokens;
-    if is_modern(theme) {
-        div()
-            .bg(t.glass)
-            .border_1()
-            .border_color(t.glass_border)
-            .rounded(px(theme.radii.lg))
-            .shadow(shadow_md(theme))
-    } else {
-        div()
+    match theme.meta.style {
+        ThemeStyle::Classic => div()
             .bg(t.surface)
             .border_1()
             .border_color(t.line)
-            .rounded(px(theme.radii.lg))
+            .rounded(px(theme.radii.lg)),
+        ThemeStyle::Clear => div()
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.line)
+            .rounded(px(theme.radii.md))
+            .shadow(shadow_sm(theme)),
+        ThemeStyle::Frost => div()
+            .bg(t.glass)
+            .border_1()
+            .border_color(t.glass_border)
+            .rounded(px(theme.radii.md))
+            .shadow(shadow_sm(theme)),
     }
 }
 
-/// Translucent canvas frame: frosted themes stay transparent so the acrylic
-/// backdrop shows through the canvas tint.
+/// Content frame: always a solid surface so schematics stay legible.
 pub fn canvas_frame(theme: &Theme) -> Div {
     let t = &theme.tokens;
-    if is_frost(theme) {
-        div()
+    match theme.meta.style {
+        ThemeStyle::Classic => glass_panel(theme),
+        _ => div()
+            .bg(t.surface)
             .border_1()
-            .border_color(t.glass_border)
-            .rounded(px(theme.radii.lg))
-            .shadow(shadow_md(theme))
-    } else {
-        glass_panel(theme)
+            .border_color(t.line)
+            .rounded(px(theme.radii.md))
+            .shadow(shadow_sm(theme)),
     }
 }
 
-/// Elevated glass surface for menus, command palette and dialogs.
+/// Elevated surface for menus, popovers, command palette and sheets.
 pub fn glass_overlay(theme: &Theme) -> Div {
     let t = &theme.tokens;
-    if is_modern(theme) {
-        div()
-            .bg(t.glass_strong)
-            .border_1()
-            .border_color(t.glass_border)
-            .rounded(px(theme.radii.xl))
-            .shadow(shadow_lg(theme))
-    } else {
-        div()
+    match theme.meta.style {
+        ThemeStyle::Classic => div()
             .bg(t.overlay)
             .border_1()
             .border_color(t.line_control)
+            .rounded(px(theme.radii.lg)),
+        ThemeStyle::Clear => div()
+            .bg(t.overlay)
+            .border_1()
+            .border_color(t.line)
             .rounded(px(theme.radii.lg))
+            .shadow(shadow_lg(theme)),
+        ThemeStyle::Frost => div()
+            .bg(t.glass_strong)
+            .border_1()
+            .border_color(t.glass_border)
+            .rounded(px(theme.radii.lg))
+            .shadow(shadow_lg(theme)),
     }
 }
 
-/// Subtle pill container used for toolbar groups and status badges.
+/// Toolbar group container: flat strip for the modern themes (macOS unified
+/// toolbar), bordered group for the classic themes.
 pub fn pill_group(theme: &Theme) -> Div {
     let t = &theme.tokens;
     if is_modern(theme) {
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .p(px(theme.radii.xs))
-            .rounded(px(theme.radii.md))
-            .bg(alpha(t.glass, 0.9))
-            .border_1()
-            .border_color(t.glass_border)
-            .shadow(shadow_sm(theme))
+        div().flex().items_center().gap_1().p(px(theme.radii.xs))
     } else {
         div()
             .flex()
@@ -267,7 +232,7 @@ pub fn pill_group(theme: &Theme) -> Div {
     }
 }
 
-/// Fade + slide entrance animation (menus, dialogs, palette).
+/// Fade + slide entrance animation (menus, popovers, sheets).
 pub fn fade_slide_in<E>(el: E, id: impl Into<ElementId>, ms: u64, dy: f32) -> AnimationElement<E>
 where
     E: Styled + IntoElement + 'static,
@@ -407,8 +372,8 @@ pub fn swatch(color: Rgba, size: f32) -> Div {
     div()
         .w(px(size))
         .h(px(size))
-        .rounded_full()
+        .rounded(px(size * 0.3))
         .bg(color)
         .border_1()
-        .border_color(alpha(gpui::rgba(0xffffffff), 0.35))
+        .border_color(alpha(gpui::rgba(0x000000), 0.18))
 }

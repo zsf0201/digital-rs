@@ -9,6 +9,8 @@
 use std::ops::Range;
 
 use digital_ui::Theme;
+
+use crate::skin;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
@@ -65,6 +67,7 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    frameless: bool,
 }
 
 pub enum TextInputEvent {
@@ -100,7 +103,15 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            frameless: false,
         }
+    }
+
+    /// Render without the field chrome (border, fill, focus ring) so the
+    /// input can sit inside a search surface such as the command palette.
+    pub fn set_frameless(&mut self, frameless: bool, cx: &mut Context<Self>) {
+        self.frameless = frameless;
+        cx.notify();
     }
 
     pub fn content(&self) -> &str {
@@ -650,7 +661,7 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(1.5), bounds.bottom() - bounds.top()),
+                        size(px(2.0), bounds.bottom() - bounds.top()),
                     ),
                     tokens.accent,
                 )),
@@ -668,7 +679,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    tokens.accent_soft,
+                    skin::alpha(tokens.accent, 0.28),
                 )),
                 None,
             )
@@ -731,12 +742,9 @@ impl Render for TextInput {
         let layout = theme.layout;
         let fonts = theme.fonts.clone();
         let focused = self.focus_handle.is_focused(window);
-        let border = if focused {
-            tokens.accent
-        } else {
-            tokens.line_control
-        };
-        div()
+        let border = if focused { tokens.accent } else { tokens.line };
+        let frameless = self.frameless;
+        let mut root = div()
             .flex()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
@@ -759,22 +767,29 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .rounded(px(theme.radii.sm))
-            .border_1()
-            .border_color(border)
-            .bg(tokens.bg)
-            .line_height(px(layout.control * 0.75))
-            .text_size(px(sizes.md))
+            .line_height(px(layout.control * 0.72))
+            .text_size(px(sizes.sm))
             .text_color(tokens.ink)
             .font_family(fonts.ui)
             .child(
                 div()
                     .h(px(layout.control - 2.0))
                     .w_full()
-                    .px(px(sizes.sm))
+                    .px(px(if frameless { 0.0 } else { 8.0 }))
                     .py(px(sizes.xs))
                     .child(TextElement { input: cx.entity() }),
-            )
+            );
+        if !frameless {
+            root = root
+                .rounded(px(theme.radii.sm))
+                .border_1()
+                .border_color(border)
+                .bg(tokens.raised);
+            if focused {
+                root = root.shadow(skin::focus_ring(theme));
+            }
+        }
+        root
     }
 }
 
