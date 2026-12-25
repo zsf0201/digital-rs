@@ -180,6 +180,50 @@ pub fn read_attrs_block(block: &XmlElement) -> Attrs {
     attrs
 }
 
+fn attr_value_plain(el: &XmlElement) -> AttrValue {
+    let kids = el.elements();
+    if kids.is_empty() && el.attrs.is_empty() {
+        AttrValue::Text(el.text())
+    } else {
+        let mut children = Vec::with_capacity(kids.len());
+        for k in kids {
+            children.push(attr_value_plain(k));
+        }
+        let attrs: Vec<(String, String)> = el
+            .attrs
+            .iter()
+            .filter(|(k, _)| k != "reference")
+            .cloned()
+            .collect();
+        AttrValue::Tagged {
+            tag: el.name.clone(),
+            attrs,
+            children,
+            text: el.direct_text(),
+        }
+    }
+}
+
+fn read_attrs_plain(block: &XmlElement) -> Attrs {
+    let mut attrs = Attrs::new();
+    for entry in block.element_children().filter(|e| e.name == "entry") {
+        let parts: Vec<&XmlElement> = entry.elements();
+        if parts.len() < 2 {
+            continue;
+        }
+        let key = parts[0].deep_text().trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        attrs.insert(key, attr_value_plain(parts[1]));
+    }
+    attrs
+}
+
+fn has_reference(el: &XmlElement) -> bool {
+    el.attrs.iter().any(|(k, _)| k == "reference") || el.element_children().any(has_reference)
+}
+
 fn read_attrs_resolved(block: &XmlElement, root: &XmlElement, block_path: &[String]) -> Attrs {
     let mut attrs = Attrs::new();
     let entries = block.elements();
@@ -245,29 +289,55 @@ impl DigFile {
             origin: self.origin.clone(),
         };
         let root = &self.root;
+        let resolve = has_reference(root);
         let top_kids = root.elements();
-        let top_paths = child_paths(&[], root);
-        for (child, cpath) in top_kids.iter().zip(top_paths) {
+        let top_paths = if resolve {
+            child_paths(&[], root)
+        } else {
+            Vec::new()
+        };
+        for (ti, child) in top_kids.iter().enumerate() {
+            let cpath: &[String] = if resolve { &top_paths[ti] } else { &[] };
             match child.name.as_str() {
                 "version" => data.version = child.text().trim().to_string(),
-                "attributes" => data.attributes = read_attrs_resolved(child, root, &cpath),
+                "attributes" => {
+                    data.attributes = if resolve {
+                        read_attrs_resolved(child, root, cpath)
+                    } else {
+                        read_attrs_plain(child)
+                    };
+                }
                 "visualElements" => {
                     let vis = child.elements();
-                    let vpaths = child_paths(&cpath, child);
-                    for (ve, vpath) in vis.iter().zip(vpaths) {
+                    let vpaths = if resolve {
+                        child_paths(cpath, child)
+                    } else {
+                        Vec::new()
+                    };
+                    for (vi, ve) in vis.iter().enumerate() {
                         if ve.name != "visualElement" {
                             continue;
                         }
+                        let vpath: &[String] = if resolve { &vpaths[vi] } else { &[] };
                         let mut element_name = String::new();
                         let mut attributes = Attrs::new();
                         let mut pos = (0i64, 0i64);
                         let ve_kids = ve.elements();
-                        let ve_paths = child_paths(&vpath, ve);
-                        for (k, kpath) in ve_kids.iter().zip(ve_paths) {
+                        let ve_paths = if resolve {
+                            child_paths(vpath, ve)
+                        } else {
+                            Vec::new()
+                        };
+                        for (ki, k) in ve_kids.iter().enumerate() {
+                            let kpath: &[String] = if resolve { &ve_paths[ki] } else { &[] };
                             match k.name.as_str() {
                                 "elementName" => element_name = k.text().trim().to_string(),
                                 "elementAttributes" => {
-                                    attributes = read_attrs_resolved(k, root, &kpath);
+                                    attributes = if resolve {
+                                        read_attrs_resolved(k, root, kpath)
+                                    } else {
+                                        read_attrs_plain(k)
+                                    };
                                 }
                                 "pos" => {
                                     pos = (
@@ -418,5 +488,44 @@ mod tests {
         let c = f.circuit();
         assert_eq!(c.elements[0].attributes.rotation(), 3);
         assert_eq!(c.elements[1].attributes.rotation(), 3);
+    }
+
+    #[test]
+    fn plain_circuit_path_matches_attrs_block_without_references() {
+        let x = r#"<circuit><version>1</version><attributes>
+<entry><string>shapeType</string><shapeType>CUSTOM</shapeType></entry>
+</attributes><visualElements>
+<visualElement><elementName>And</elementName><elementAttributes>
+<entry><string>Label</string><string>G1</string></entry>
+<entry><string>rotation</string><rotation rotation="1"/></entry>
+</elementAttributes><pos x="100" y="80"/></visualElement>
+</visualElements><wires><wire><p1 x="0" y="0"/><p2 x="40" y="0"/></wire></wires></circuit>"#;
+        let f = DigFile::parse(x, None).unwrap();
+        assert!(!has_reference(&f.root));
+        let c = f.circuit();
+        assert_eq!(c.version, "1");
+        assert_eq!(c.elements.len(), 1);
+        assert_eq!(c.elements[0].element_name, "And");
+        assert_eq!(c.elements[0].pos, (100, 80));
+        assert_eq!(c.elements[0].attributes.label(), "G1");
+        assert_eq!(c.elements[0].attributes.rotation(), 1);
+        assert_eq!(
+            c.wires,
+            vec![DigWire {
+                p1: (0, 0),
+                p2: (40, 0)
+            }]
+        );
+        let attrs_block = f.root.child("attributes").unwrap();
+        assert_eq!(c.attributes, read_attrs_block(attrs_block));
+    }
+
+    #[test]
+    fn has_reference_finds_nested_references() {
+        let x = r#"<circuit><visualElements><visualElement><elementAttributes>
+<entry><string>rotation</string><rotation reference="../../../../visualElement[1]/elementAttributes/entry/rotation"/></entry>
+</elementAttributes></visualElement></visualElements></circuit>"#;
+        let f = DigFile::parse(x, None).unwrap();
+        assert!(has_reference(&f.root));
     }
 }

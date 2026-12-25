@@ -523,11 +523,10 @@ impl SchematicDocument {
             return false;
         };
         let current = Snapshot {
-            root: self.file.root.clone(),
+            root: std::mem::replace(&mut self.file.root, snap.root),
             dirty: self.dirty,
         };
         self.redo_stack.push(current);
-        self.file.root = snap.root;
         self.dirty = snap.dirty;
         self.refresh_cache();
         true
@@ -541,11 +540,10 @@ impl SchematicDocument {
             return false;
         };
         let current = Snapshot {
-            root: self.file.root.clone(),
+            root: std::mem::replace(&mut self.file.root, snap.root),
             dirty: self.dirty,
         };
         self.undo_stack.push(current);
-        self.file.root = snap.root;
         self.dirty = snap.dirty;
         self.refresh_cache();
         true
