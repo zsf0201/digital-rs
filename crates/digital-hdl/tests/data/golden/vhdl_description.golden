@@ -1,0 +1,25 @@
+
+LIBRARY ieee;
+USE ieee.std_logic_1164.all;
+USE ieee.numeric_std.all;
+
+-- Simple test circuit
+-- used to test comments.
+entity main is
+  port (
+    S0: in std_logic; -- First input
+                      -- This is a far longer text.
+    S1: in std_logic; -- Second input
+    S2: out std_logic; -- first output
+    S3: out std_logic -- second output
+                      -- also with a longer text
+    );
+end main;
+
+architecture Behavioral of main is
+  signal s4: std_logic;
+begin
+  s4 <= NOT (S0 OR S1);
+  S2 <= (S0 XOR s4);
+  S3 <= (s4 XOR S1);
+end Behavioral;

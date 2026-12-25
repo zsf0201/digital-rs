@@ -3,6 +3,11 @@
 //! atomic JSON configuration.
 
 pub mod config;
+
+/// Serializes tests that bind loopback TCP ports so a port released by one
+/// test cannot be handed to another test while it asserts the port is closed.
+#[cfg(test)]
+pub(crate) static PORT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub mod help;
 pub mod i18n;
 pub mod remote;

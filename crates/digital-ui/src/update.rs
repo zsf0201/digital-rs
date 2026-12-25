@@ -573,6 +573,20 @@ struct RawResponse {
 fn http_get(url: &str, timeout: Duration) -> Result<HttpResponse, UpdateError> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
+        // A plain-HTTP endpoint may redirect to HTTPS (e.g. github.com). Hand
+        // the remaining redirect chain to WinHTTP so TLS is actually used.
+        if current.starts_with("https://") {
+            #[cfg(windows)]
+            {
+                return winhttp::get(&current, timeout);
+            }
+            #[cfg(not(windows))]
+            {
+                return Err(UpdateError::Network(
+                    "此构建仅在 Windows 上支持 HTTPS 更新检查".to_string(),
+                ));
+            }
+        }
         let resp = http_get_once(&current, timeout)?;
         if matches!(resp.status, 301 | 302 | 303 | 307 | 308)
             && let Some(location) = resp.location
@@ -1459,6 +1473,9 @@ mod tests {
 
     #[test]
     fn http_transport_against_local_server() {
+        let _ports = crate::PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let body = release_json("v0.2.0");
@@ -1488,6 +1505,9 @@ mod tests {
 
     #[test]
     fn http_transport_handles_chunked_and_redirect() {
+        let _ports = crate::PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let body = release_json("v0.3.0");
@@ -1529,6 +1549,9 @@ mod tests {
 
     #[test]
     fn http_transport_offline_is_readable() {
+        let _ports = crate::PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         // Reserve a port, then drop the listener so connecting is refused.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1541,5 +1564,205 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("无法连接更新服务器"), "{text}");
         assert!(text.contains("检查网络"), "{text}");
+    }
+
+    #[test]
+    fn invalid_urls_are_rejected_by_system_transport() {
+        for url in [
+            "ftp://example.com/x",
+            "https:///nohost",
+            "http://bad host/x",
+            "file:///C:/x",
+        ] {
+            let err = SystemTransport
+                .get(url, Duration::from_millis(200))
+                .unwrap_err();
+            assert!(
+                matches!(err, UpdateError::InvalidUrl(_)),
+                "{url}: expected InvalidUrl, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn https_transport_offline_error_is_readable() {
+        #[cfg(windows)]
+        {
+            let checker = UpdateChecker::new(SystemTransport)
+                .with_releases_url("https://127.0.0.1:1/releases/latest")
+                .with_timeout(Duration::from_millis(800));
+            let err = checker.check_now().unwrap_err();
+            assert!(err.is_offline(), "expected offline error, got {err:?}");
+            let text = err.to_string();
+            assert!(text.contains("无法连接更新服务器"), "{text}");
+            assert!(text.contains("检查网络"), "{text}");
+            assert!(err.message_en().contains("network"));
+        }
+    }
+
+    #[test]
+    fn parse_http_response_edge_cases() {
+        assert!(matches!(
+            parse_http_response(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n"),
+            Err(UpdateError::Parse(_))
+        ));
+        assert!(matches!(
+            parse_http_response(b"garbage\r\n\r\n"),
+            Err(UpdateError::Parse(_))
+        ));
+        assert!(matches!(
+            parse_http_response(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort"),
+            Err(UpdateError::Offline(_))
+        ));
+        assert!(matches!(
+            parse_http_response(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc\r\n0\r\n\r\n"
+            ),
+            Err(UpdateError::Parse(_))
+        ));
+        assert!(matches!(
+            parse_http_response(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab\r\n"
+            ),
+            Err(UpdateError::Parse(_))
+        ));
+        let mut oversized = b"HTTP/1.1 200 OK\r\nContent-Length: 2097153\r\n\r\n".to_vec();
+        oversized.resize(oversized.len() + MAX_BODY_BYTES + 1, b'a');
+        assert!(matches!(
+            parse_http_response(&oversized),
+            Err(UpdateError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn http_transport_rejects_truncated_response() {
+        let _ports = crate::PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort",
+                )
+                .unwrap();
+        });
+        let checker = UpdateChecker::new(SystemTransport)
+            .with_releases_url(format!("http://{addr}/latest"))
+            .with_timeout(Duration::from_secs(5));
+        let err = checker.check_now().unwrap_err();
+        assert!(err.is_offline(), "expected offline error, got {err:?}");
+        assert!(err.to_string().contains("响应不完整"), "{err}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn http_transport_redirect_loop_is_bounded() {
+        let _ports = crate::PORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut accepted = 0usize;
+            for _ in 0..=MAX_REDIRECTS {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                accepted += 1;
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let resp = "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes());
+            }
+            accepted
+        });
+        let checker = UpdateChecker::new(SystemTransport)
+            .with_releases_url(format!("http://{addr}/loop"))
+            .with_timeout(Duration::from_secs(5));
+        let err = checker.check_now().unwrap_err();
+        assert!(
+            matches!(&err, UpdateError::Network(msg) if msg.contains("重定向次数过多")),
+            "expected redirect limit error, got {err:?}"
+        );
+        assert_eq!(server.join().unwrap(), MAX_REDIRECTS + 1);
+    }
+
+    #[test]
+    #[ignore = "requires network access to api.github.com"]
+    fn live_https_github_api_and_release_check() {
+        let transport = SystemTransport;
+        let resp = transport
+            .get(
+                "https://api.github.com/repos/zsf0201/digital-rs",
+                Duration::from_secs(20),
+            )
+            .unwrap();
+        match resp.status {
+            200 => {
+                assert!(
+                    resp.body.contains("\"full_name\""),
+                    "unexpected GitHub API body: {}",
+                    &resp.body[..resp.body.len().min(200)]
+                );
+                assert!(resp.body.contains("zsf0201/digital-rs"));
+            }
+            // Unauthenticated GitHub API calls are rate limited per IP; a 403
+            // with the rate-limit message still proves the HTTPS path works.
+            403 => assert!(
+                resp.body.contains("rate limit"),
+                "unexpected 403 body: {}",
+                &resp.body[..resp.body.len().min(200)]
+            ),
+            other => panic!("unexpected GitHub API status {other}: {}", resp.body),
+        }
+
+        let checker = UpdateChecker::new(SystemTransport).with_timeout(Duration::from_secs(20));
+        match checker.check_now() {
+            Ok(status) => {
+                assert!(status.latest() >= &Version::parse("0.0.0").unwrap());
+            }
+            // The repository currently has no published release; a 404 from
+            // the GitHub API is a valid HTTPS answer and must be reported as
+            // an HTTP error, not as an offline/transport failure.
+            Err(UpdateError::Http { status: 404, .. }) => {}
+            Err(UpdateError::Http {
+                status: 403,
+                message,
+            }) => {
+                assert!(message.contains("rate limit"), "unexpected 403: {message}");
+            }
+            Err(other) => panic!("unexpected live update error: {other:?}"),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires network access to github.com"]
+    fn live_https_follows_http_to_https_redirect() {
+        let resp = SystemTransport
+            .get(
+                "http://github.com/zsf0201/digital-rs",
+                Duration::from_secs(20),
+            )
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert!(resp.body.contains("digital-rs"));
+    }
+
+    #[test]
+    #[ignore = "requires network access"]
+    fn live_https_unresolvable_host_is_offline() {
+        let err = SystemTransport
+            .get(
+                "https://digital-rs-nonexistent.invalid/latest",
+                Duration::from_secs(5),
+            )
+            .unwrap_err();
+        assert!(err.is_offline(), "expected offline error, got {err:?}");
+        assert!(err.to_string().contains("无法连接更新服务器"));
     }
 }

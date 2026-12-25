@@ -693,6 +693,12 @@ impl HDLCircuit {
         self.net_add_port(in_net, cin)?;
         clock_node.inputs.push(cin);
         clock_node.outputs.push(cout);
+        if let NodeKind::BuildIn { assignments } = &mut clock_node.kind {
+            assignments.push(InputAssignment {
+                name: "cin".to_string(),
+                expr: Expr::Var(in_net),
+            });
+        }
         let node_id = self.add_node(clock_node);
         self.ports[cout].parent = Some(node_id);
         self.ports[cin].parent = Some(node_id);
@@ -1503,8 +1509,21 @@ impl<'a> ModelBuilder<'a> {
         let mut root_net: HashMap<usize, NetId> = HashMap::new();
         let mut pin_net: Vec<Vec<Option<NetId>>> =
             elem_pins.iter().map(|ps| vec![None; ps.len()]).collect();
+        let mut wire_coords: HashSet<(i64, i64)> = HashSet::new();
+        for w in &circuit.wires {
+            wire_coords.insert(w.p1);
+            wire_coords.insert(w.p2);
+        }
         for (ei, pins) in elem_pins.iter().enumerate() {
             for (pi, p) in pins.iter().enumerate() {
+                // A pin with no wire and no other pin at the same coordinate
+                // is unconnected; Java leaves its HDL net as null so unused
+                // outputs are omitted from the generated HDL.
+                let connected = wire_coords.contains(&p.pos)
+                    || pin_count.get(&p.pos).copied().unwrap_or(0) >= 2;
+                if !connected {
+                    continue;
+                }
                 let pid = *coord.get(&p.pos).unwrap();
                 let root = uf.find(pid);
                 let net_id = if let Some(&n) = root_net.get(&root) {

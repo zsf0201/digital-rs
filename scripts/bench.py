@@ -26,9 +26,12 @@ import datetime as _dt
 import io
 import json
 import os
+import platform
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -84,27 +87,75 @@ def _child_env(lib: str) -> dict:
     return env
 
 
+def _peak_working_set(proc: subprocess.Popen) -> int | None:
+    """Peak working set (bytes) of a finished Windows child process."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wt.DWORD),
+                ("PageFaultCount", wt.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = [
+            wt.HANDLE,
+            ctypes.POINTER(ProcessMemoryCounters),
+            wt.DWORD,
+        ]
+        psapi.GetProcessMemoryInfo.restype = wt.BOOL
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(ProcessMemoryCounters)
+        handle = int(proc._handle)  # type: ignore[attr-defined]
+        if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return None
+        return int(counters.PeakWorkingSetSize)
+    except Exception:
+        return None
+
+
 def _run(exe: str, args: list[str], cwd: str, env: dict, timeout: float) -> dict:
     start = time.perf_counter()
+    peak = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [exe, *args],
             cwd=cwd,
             env=env,
-            capture_output=True,
-            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
+        try:
+            out_b, err_b = proc.communicate(timeout=timeout)
+            code = proc.returncode
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out_b, err_b = proc.communicate()
+            code = 124
+            timed_out = True
         elapsed_ms = (time.perf_counter() - start) * 1000.0
-        out = proc.stdout.decode("utf-8", errors="replace")
-        err = proc.stderr.decode("utf-8", errors="replace")
-        code = proc.returncode
-        timed_out = False
-    except subprocess.TimeoutExpired:
+        peak = _peak_working_set(proc)
+        out = out_b.decode("utf-8", errors="replace")
+        err = err_b.decode("utf-8", errors="replace")
+    except OSError as e:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         out = ""
-        err = ""
-        code = 124
-        timed_out = True
+        err = str(e)
+        code = 127
+        timed_out = False
     lines = [ln for ln in out.splitlines() if ln.strip()]
     return {
         "exit_code": code,
@@ -112,6 +163,7 @@ def _run(exe: str, args: list[str], cwd: str, env: dict, timeout: float) -> dict
         "first_line": (lines[0] if lines else "")[:200],
         "timed_out": timed_out,
         "stderr": err.strip()[:200],
+        "peak_working_set_bytes": peak,
     }
 
 
@@ -136,6 +188,11 @@ def _single_command(
         _run(exe, args, cwd, env, timeout)
     runs = [_run(exe, args, cwd, env, timeout) for _ in range(repeat)]
     times = [r["elapsed_ms"] for r in runs]
+    peaks = [
+        r["peak_working_set_bytes"]
+        for r in runs
+        if r.get("peak_working_set_bytes") is not None
+    ]
     return {
         "command": [exe, *args],
         "cwd": cwd,
@@ -148,6 +205,10 @@ def _single_command(
         "exit_code": runs[-1]["exit_code"],
         "first_line": runs[-1]["first_line"],
         "timed_out": any(r["timed_out"] for r in runs),
+        "peak_working_set_bytes": max(peaks) if peaks else None,
+        "median_peak_working_set_bytes": (
+            round(statistics.median(peaks)) if peaks else None
+        ),
     }
 
 
@@ -229,6 +290,11 @@ def _run_corpus(
                 }
             )
     slowest = sorted(results, key=lambda r: r["elapsed_ms"], reverse=True)[:5]
+    peaks = [
+        r["peak_working_set_bytes"]
+        for r in results
+        if r.get("peak_working_set_bytes") is not None
+    ]
     return {
         "root": str(root),
         "files": len(files),
@@ -248,8 +314,17 @@ def _run_corpus(
         "wall_ms": round(wall_ms, 2),
         "sum_file_ms": round(sum(r["elapsed_ms"] for r in results), 2),
         "jobs": jobs,
+        "max_peak_working_set_bytes": max(peaks) if peaks else None,
+        "median_peak_working_set_bytes": (
+            round(statistics.median(peaks)) if peaks else None
+        ),
         "slowest": [
-            {"path": r["path"], "elapsed_ms": r["elapsed_ms"], "exit_code": r["exit_code"]}
+            {
+                "path": r["path"],
+                "elapsed_ms": r["elapsed_ms"],
+                "exit_code": r["exit_code"],
+                "peak_working_set_bytes": r.get("peak_working_set_bytes"),
+            }
             for r in slowest
         ],
     }
@@ -279,6 +354,7 @@ def main() -> int:
     ap.add_argument("--warmup", type=int, default=1, help="unmeasured warm-up runs before timing")
     ap.add_argument("--timeout", type=float, default=60.0, help="per-file timeout in seconds")
     ap.add_argument("--serial", action="store_true", help="also measure corpora with --jobs 1")
+    ap.add_argument("--skip-svg", action="store_true", help="skip the SVG export benchmarks")
     ap.add_argument("--out", default="", help="write JSON to this path as well as stdout")
     args = ap.parse_args()
 
@@ -308,6 +384,11 @@ def main() -> int:
         "jobs": args.jobs,
         "repeat": args.repeat,
         "warmup": args.warmup,
+        "environment": {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "cpu_count": os.cpu_count(),
+        },
         "results": {},
         "targets": {},
     }
@@ -350,6 +431,76 @@ def main() -> int:
         }
     report["results"]["stats_conway"] = stats_conway
 
+    # --- additional CLI / SVG benchmarks -------------------------------------
+    report["results"]["cli_startup"] = _single_command(
+        exe,
+        ["CLI"],
+        str(examples),
+        env,
+        args.repeat,
+        args.timeout,
+        args.warmup,
+    )
+    report["results"]["cli_missing_file"] = _single_command(
+        exe,
+        ["CLI", "test", "-circ", "does_not_exist.dig"],
+        str(examples),
+        env,
+        args.repeat,
+        args.timeout,
+        args.warmup,
+    )
+    report["results"]["stats_full_adder"] = _single_command(
+        exe,
+        ["CLI", "stats", "-dig", FULL_ADDER_REL],
+        str(examples),
+        env,
+        args.repeat,
+        args.timeout,
+        args.warmup,
+    )
+    if (examples / "processor/ProcessorTest.dig").is_file():
+        report["results"]["test_processor"] = _single_command(
+            exe,
+            ["CLI", "test", "-circ", "processor/ProcessorTest.dig"],
+            str(examples),
+            env,
+            args.repeat,
+            args.timeout,
+            args.warmup,
+        )
+
+    svg_dir = None
+    if not args.skip_svg:
+        svg_dir = Path(tempfile.mkdtemp(prefix="digital_rs_bench_svg_"))
+        fa_svg = svg_dir / "FullAdder.svg"
+        svg_fa = _single_command(
+            exe,
+            ["CLI", "svg", "-dig", FULL_ADDER_REL, "-svg", str(fa_svg)],
+            str(examples),
+            env,
+            args.repeat,
+            args.timeout,
+            args.warmup,
+        )
+        svg_fa["output_bytes"] = fa_svg.stat().st_size if fa_svg.is_file() else None
+        report["results"]["svg_full_adder"] = svg_fa
+        if conway_path.is_file():
+            conway_svg = svg_dir / "Conway.svg"
+            svg_conway = _single_command(
+                exe,
+                ["CLI", "svg", "-dig", CONWAY_REL, "-svg", str(conway_svg)],
+                str(examples),
+                env,
+                args.repeat,
+                args.timeout,
+                args.warmup,
+            )
+            svg_conway["output_bytes"] = (
+                conway_svg.stat().st_size if conway_svg.is_file() else None
+            )
+            report["results"]["svg_conway"] = svg_conway
+
     # --- corpus benchmarks ---------------------------------------------------
     # Warm up the executable once (file cache / AV scan) before timing corpora.
     if args.warmup > 0 and (examples / FULL_ADDER_REL).is_file():
@@ -373,6 +524,19 @@ def main() -> int:
         report["results"]["dig_test_serial"] = _run_corpus(
             exe, dig_test, dt_files, dt_baseline, args.lib, 1, args.timeout
         )
+        report["parallel"] = {
+            "jobs": args.jobs,
+            "examples_speedup": round(
+                report["results"]["examples_serial"]["wall_ms"]
+                / max(examples_res["wall_ms"], 0.001),
+                2,
+            ),
+            "dig_test_speedup": round(
+                report["results"]["dig_test_serial"]["wall_ms"]
+                / max(dig_test_res["wall_ms"], 0.001),
+                2,
+            ),
+        }
 
     # --- target comparison ---------------------------------------------------
     targets = report["targets"]
@@ -444,6 +608,35 @@ def main() -> int:
         f"target <= 15 s SUP-14 [{'PASS' if targets['dig_test']['met'] else 'MISS'}]",
         file=sys.stderr,
     )
+    cli_startup = report["results"]["cli_startup"]
+    print(
+        f"CLI startup    : median {cli_startup['median_ms']:.1f} ms "
+        f"(p95 {cli_startup['p95_ms']:.1f}, exit {cli_startup['exit_code']})",
+        file=sys.stderr,
+    )
+    stats_fa = report["results"]["stats_full_adder"]
+    print(
+        f"FullAdder stats: median {stats_fa['median_ms']:.1f} ms "
+        f"(p95 {stats_fa['p95_ms']:.1f}, exit {stats_fa['exit_code']})",
+        file=sys.stderr,
+    )
+    if "svg_conway" in report["results"]:
+        svg_c = report["results"]["svg_conway"]
+        size_mb = (svg_c.get("output_bytes") or 0) / 1048576
+        print(
+            f"Conway SVG     : median {svg_c['median_ms']:.1f} ms "
+            f"(p95 {svg_c['p95_ms']:.1f}, exit {svg_c['exit_code']}, {size_mb:.2f} MB)",
+            file=sys.stderr,
+        )
+    if "parallel" in report:
+        par = report["parallel"]
+        print(
+            f"parallel speedup (jobs={par['jobs']} vs serial): "
+            f"examples x{par['examples_speedup']}, dig/test x{par['dig_test_speedup']}",
+            file=sys.stderr,
+        )
+    if svg_dir is not None:
+        shutil.rmtree(svg_dir, ignore_errors=True)
     return 0
 
 

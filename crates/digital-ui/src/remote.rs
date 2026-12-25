@@ -497,12 +497,8 @@ mod tests {
     use std::io::Cursor;
     use std::sync::atomic::AtomicUsize;
 
-    // Tests that bind TCP ports run one at a time so a port released by one
-    // test cannot be handed to another test while it asserts the port is closed.
-    static PORT_TEST_LOCK: Mutex<()> = Mutex::new(());
-
     fn lock_ports() -> std::sync::MutexGuard<'static, ()> {
-        PORT_TEST_LOCK
+        crate::PORT_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

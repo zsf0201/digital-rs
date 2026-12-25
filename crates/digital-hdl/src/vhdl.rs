@@ -434,10 +434,32 @@ impl<'a> VhdlCreator<'a> {
     }
 }
 
+fn port_comment(out: &CodePrinter, description: &str, has_separator: bool) -> String {
+    let last = out.as_str().rsplit('\n').next().unwrap_or("");
+    let indent = last.chars().take_while(|c| *c == ' ').count();
+    let col = last.chars().count() + usize::from(has_separator);
+    let mut result = String::new();
+    for (i, line) in description.split('\n').enumerate() {
+        if i == 0 {
+            result.push_str(" -- ");
+        } else {
+            result.push('\n');
+            result.push_str(&" ".repeat(col.saturating_sub(indent)));
+            result.push_str(" -- ");
+        }
+        result.push_str(line);
+    }
+    result.push('\n');
+    result
+}
+
 pub fn write_ports(out: &mut CodePrinter, circuit: &crate::model::HDLCircuit) {
     out.println("port (").inc();
     let mut sep = Separator::new(";\n");
+    let total = circuit.inputs.len() + circuit.outputs.len();
+    let mut index = 0usize;
     for &p in &circuit.inputs {
+        index += 1;
         sep.check(out);
         let port = &circuit.ports[p];
         out.print(&port.name)
@@ -446,13 +468,15 @@ pub fn write_ports(out: &mut CodePrinter, circuit: &crate::model::HDLCircuit) {
             .print(" ")
             .print(&get_type(port.bits));
         if port.has_description() {
-            sep.set_line_finalizer(format!(
-                " -- {}\n",
-                port.description.as_deref().unwrap_or("").replace('\n', " ")
+            sep.set_line_finalizer(port_comment(
+                out,
+                port.description.as_deref().unwrap_or(""),
+                index < total,
             ));
         }
     }
     for &p in &circuit.outputs {
+        index += 1;
         sep.check(out);
         let port = &circuit.ports[p];
         out.print(&port.name)
@@ -461,9 +485,10 @@ pub fn write_ports(out: &mut CodePrinter, circuit: &crate::model::HDLCircuit) {
             .print(" ")
             .print(&get_type(port.bits));
         if port.has_description() {
-            sep.set_line_finalizer(format!(
-                " -- {}\n",
-                port.description.as_deref().unwrap_or("").replace('\n', " ")
+            sep.set_line_finalizer(port_comment(
+                out,
+                port.description.as_deref().unwrap_or(""),
+                index < total,
             ));
         }
     }
@@ -1022,7 +1047,7 @@ fn write_test_bench(
         lv += 1;
     }
     out.dec().println("begin").inc();
-    out.print(&format!("for {loop_var} in patterns'range loop"))
+    out.println(&format!("for {loop_var} in patterns'range loop"))
         .inc();
     for &p in &main.inputs {
         let name = &main.ports[p].name;

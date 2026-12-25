@@ -1,0 +1,17 @@
+
+// Simple test circuit
+// used to test comments.
+module naming (
+  input S0, // First input
+            // This is a far longer text.
+  input S1, // Second input
+  output S2, // first output
+  output S3 // second output
+            // also with a longer text
+
+);
+  wire s4;
+  assign s4 = ~ (S0 | S1);
+  assign S2 = (S0 ^ s4);
+  assign S3 = (s4 ^ S1);
+endmodule

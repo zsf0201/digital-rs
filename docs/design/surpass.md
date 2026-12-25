@@ -270,3 +270,97 @@
 | **M4**（wk19–24） | 全部 SUP 目标同机实测与回填；SUP-06 真机 60 fps、SUP-14 全量计时、SUP-17 IME/键盘/DPI 真机验收、SUP-18 实现与验收（若 D-04 批准）；差分对拍全量通过 | A–E + QA |
 
 > 本清单是活文档：实施中发现新的原版缺陷或更好的方案，按 `SUP-19…` 追加并保留旧编号；验收结果只在 §3 各条与 §4 记录中回填，不改写 §2 的历史证据。
+
+## 7. 实测记录（2026-12-25）
+
+> 基准机：Intel Core i5-10300H（4 核 8 线程）/ 15.9 GB RAM / Windows 11 22631 / Python 3.12.6；release 可执行文件 `E:/digital-rs-target/release/digital-rs.exe`（32.6 MB，2026-12-25T05:48:15Z 构建）。CLI 墙钟用 `scripts/bench.py`（`subprocess` 墙钟；单命令 warmup 1 + 5 次取中位数与 p95；语料 4 worker 并行 + 串行对照），内存为 Windows `GetProcessMemoryInfo` 峰值工作集。**本节只记录实测值，不改 §3 目标值；未测项在 §7.7 注明原因。**
+
+### 7.1 SUP-01…18 实测总表
+
+| 编号 | 验收指标（§3 目标） | 本次实测（2026-12-25） | 结论 / 说明 |
+|---|---|---|---|
+| SUP-01 | FullAdder test ≤150 ms；examples ≤25 s；Conway stats ≤500 ms；release 内核吞吐 ≥10 M 节点更新/秒 | FullAdder **71.0 ms**（p95 93.1）；examples **27.67 s**（jobs=4，98/98 通过）；Conway stats **exit 200**（405 ms 时因 `RS_FF` 未实现失败）；Adder8bit 吞吐 **14.78 M** 节点更新/秒（release，60 可计数元件，20 万步 812 ms） | FullAdder 达标；吞吐达标（按 `steps × stats_entries` 口径）；examples 未达 25 s（`processor/VGA/sync.dig` 单文件 22.26 s / 峰值 1.07 GB）；Conway stats 因 `RS_FF` 缺口无法完成 |
+| SUP-02 | 同 seed 10 次逐字节一致；3 个构造环 100% 定位；默认行为不变 | `cargo test -p digital-core --test noise_oscillation` 6/6 通过（`seeded_noise_is_reproducible`、`inverter_ring_report_has_period_and_cycle`、`two_node_odd_ring_report_has_period_four`、`branch_that_joins_late_is_reported_as_growing`、`monotonic_counter_is_reported`、`splitmix64_matches_reference_sequence`）；CLI 尚无 `--noise-seed` 参数（源码检索 0 处） | 核心 API 与 3 类环诊断通过；CLI 开关未接线，默认路径未做 10 次逐字节 CLI 对拍 |
+| SUP-03 | 1 万条历史后单次撤销 ≤16 ms；FSM 支持 Ctrl+Z/Ctrl+Y | 未测（无无头 10k 撤销基准；`document.rs` 有撤销/重做单测但无计时） | 未测：需文档级基准；FSM 撤销实现未在本次范围核验 |
+| SUP-04 | 100 万样本采样开销 <5%；重绘 0 次整表克隆；1000 万样本 <16 ms/帧 | `cargo test -p digital-core --test recorder` 10/10 通过；`million_samples_sanity` 100 万样本（2 列）耗时 **0.11 s**（debug/opt-level 1，含 100 万滚动覆盖） | 100 万样本记录通过；采样开销百分比与 1000 万样本帧时间未测（需 GUI 帧基准） |
+| SUP-05 | Δt/ΔV 正确；四主题对比度 ≥4.5:1；导出图与屏幕一致 | `python scripts/gen_tokens.py --check` 通过（四主题对比度门禁）；`cargo test -p digital-scene` 48/48 通过（波形/光标/事件表） | 对比度与波形逻辑通过；导出 PNG 与屏幕像素一致未测（需 GUI 截图对比） |
+| SUP-06 | Conway 1080p 平移缩放 ≥60 fps；5000/5000 实时高亮 ≥60 fps；冷开 ≤500 ms | 未测 | 需物理显示输出真机帧时间序列；本机有虚拟显示适配器，不能作为依据 |
+| SUP-07 | 故障注入 1000 次 0 损坏；3 MB 保存 ≤50 ms；崩溃恢复 100% | `cargo test -p digital-rs --test atomic_save` 12/12 通过（含并发保存、只读/锁定目标、截断目标、残留 tmp）；Conway 3.01 MB 保存 **81.0 ms**（debug，`to_xml` 51.4 ms） | 12 项故障注入通过；3 MB 保存 debug 未达 50 ms（release 未测）；1000 次强杀与恢复面板未测 |
+| SUP-08 | 20 种损坏样本 0 崩溃且有提示；1000 次强杀写不损坏；0 注册表写入 | `cargo test -p digital-ui config::tests` 10/10 通过（损坏 JSON/类型错误/未知键保留/原子写/BOM/主题往返） | 损坏样本与原子写单测通过；1000 次强杀与 Process Monitor 注册表 0 写入未测 |
+| SUP-09 | 三向复制粘贴往返一致；20 例恶意/随机文本 0 panic | 未测（`document.rs` 有 `copy_selection`/`paste`，但未找到三向往返/恶意输入测试） | 未测：需剪贴板真机与安全解析测试 |
+| SUP-10 | 死循环插件 ≤100 ms 中止且 UI 不卡；卸载内存回落；10 次热重载无泄漏 | `cargo test -p digital-plugin-host` 25/25 通过（含 `call_loop_is_aborted_by_epoch_deadline`、`registry_hot_reload_swaps_module_atomically`、能力授权/撤销） | 沙箱中止与热重载逻辑通过；UI 帧率与卸载内存回落未测（需 GUI/进程内存采样） |
+| SUP-11 | 10 处语法错误一次报 ≥8 处；JSON 过 schema；默认文本黄金 100% | `cargo test -p digital-hgs` 58/58 通过（含解析错误、位置列号、运行期错误）；`cargo test -p digital-cli` 38/38 通过（含 `cli_golden` 17 项） | 现有解析/黄金测试通过；多错恢复 ≥8 处与 `--diagnostics=json` 未找到实现/测试（未测） |
+| SUP-12 | 打开 ≤50 ms；241 元件搜索首结果 ≤20 ms；0 空条目 | `cargo test -p digital-ui help::tests` 15/15 通过（含 `open_and_search_performance_sanity`：打开 <50 ms、搜索 <20 ms、241 元件；`component_entries_are_complete`、`all_entries_are_bilingual_and_unique`） | 达标（单测内计时） |
+| SUP-13 | 7 语言占位符 0 缺失；切换后 5 屏无残留；zh 无英文回退 | `python scripts/check_lang.py`：ok（1634 键、7 语言、zh 100%、0 占位符差异）；`python scripts/check_i18n.py`：**失败**（`crates/app/src/test_editor_view.rs: unknown i18n key test_editor.unnamed`） | 语言包门禁通过；新 UI 键门禁因另一子代理新增键未登记而失败（非本任务文件）；运行时切换 5 屏未测（GUI） |
+| SUP-14 | examples ≤10 s；dig/test ≤15 s；默认 stdout 与 oracle 100% 一致；超时 2 s 中止 | examples **27.67 s**（jobs=4；串行 37.53 s；`sync.dig` 22.26 s）；dig/test **9.84 s**（jobs=4；串行 14.16 s；176 过 + 4 预期失败，退出码 0 差异）；`cargo test -p digital-cli --test sup14_timeout` 1/1 通过（0.2 s 超时用例 0.21 s 内中止并继续） | dig/test 达标；examples 未达 10 s（`sync.dig` 单文件 22.26 s / 1.07 GB 峰值，去掉它按 sum/4 估算约 9.3 s）；stdout/退出码与基线 0 差异；超时达标 |
+| SUP-15 | 1 kHz 误差 ≤0.1%；1 MHz ≤1%；高频线程 CPU ≤5%；休眠恢复不假振荡 | 未测（源码检索未找到实时时钟调度实现，仅 `run_real_time` 字段） | 未实现/未测 |
+| SUP-16 | 10 标签切换 ≤30 ms；会话 100% 恢复；命令面板 ≥95% 动作/≤50 ms；冷启动 0 网络 | `cargo test -p digital-ui update::` 19/19 通过（含 `startup_check_makes_zero_network_calls_by_default`）；`update::tests::live` 3/3 通过（`--ignored`，GitHub API HTTPS、http→https 重定向、不可解析主机离线错误） | 启动 0 网络与手动更新 HTTPS 实测通过；标签切换/会话恢复/命令面板计时未测（GUI） |
+| SUP-17 | 纯键盘全流程；微软拼音 0 误触发；200% DPI 无截断 | 未测 | 需真机 IME/DPI/键盘验收 |
+| SUP-18 | opt-in 128 位算术/寄存器测试通过；默认 64 位上限保持 | 未测（源码检索未找到 `wide_signals` 实现） | 未实现（D-04 待用户确认） |
+
+### 7.2 bench.py 实测明细（2026-12-25，空载）
+
+| 命令 / 语料 | 中位数 | p95 | 退出码 | 峰值工作集 | 备注 |
+|---|---:|---:|---:|---:|---|
+| `CLI`（无参数，打印帮助） | 68.6 ms | 133.3 ms | 100 | 10.0 MB | Java 基线 612 ms |
+| `CLI test -circ combinatorial/FullAdder.dig` | 71.0 ms | 93.1 ms | 0 | 10.9 MB | Java 1997 ms；SUP-01 目标 ≤150 ms，达标 |
+| `CLI stats -dig combinatorial/FullAdder.dig` | 110.5 ms | 238.1 ms | 0 | 10.7 MB | Java 2002 ms |
+| `CLI test -circ processor/ProcessorTest.dig` | 1081.1 ms | 1390.2 ms | 0 | 25.5 MB | Java 1984 ms |
+| `CLI test -circ does_not_exist.dig` | 76.2 ms | 116.5 ms | 200 | 10.1 MB | Java 1233 ms |
+| `CLI stats -dig sequential/conway/Conway.dig` | 405.0 ms | 522.5 ms | 200 | 76.8 MB | 失败：`RS_FF` 未支持；Java 2358 ms |
+| `CLI svg -dig combinatorial/FullAdder.dig` | 52.8 ms | 57.1 ms | 0 | 10.7 MB | 输出 7,429 B |
+| `CLI svg -dig sequential/conway/Conway.dig` | 3086.7 ms | 3598.2 ms | 0 | 48.0 MB | 输出 6,010,158 B（5.73 MB）；Java 3056 ms / 5.73 MB |
+| examples 98 文件（jobs=4） | wall 27.67 s | — | 0 | 最大 1072.6 MB，中位 11.2 MB | 98 过 0 失败；sum 52.15 s；最慢 `sync.dig` 22.26 s |
+| examples 98 文件（串行 jobs=1） | wall 37.53 s | — | 0 | 最大 1072.4 MB | sum 37.50 s；并行加速比 1.36x |
+| dig/test 180 文件（jobs=4） | wall 9.84 s | — | 0 | 最大 16.9 MB，中位 11.1 MB | 176 过 + 4 预期失败；sum 38.66 s；最慢 `74181-74182.dig` 1.30 s |
+| dig/test 180 文件（串行 jobs=1） | wall 14.16 s | — | 0 | 最大 16.7 MB | sum 14.10 s；并行加速比 1.44x |
+
+- 最慢文件（examples，jobs=4）：`processor/VGA/sync.dig` 22.26 s / 1072.6 MB；`combinatorial/Multiply16Bit.dig` 6.61 s；`combinatorial/DaddaMultiplier.dig` 3.22 s；`combinatorial/Adder8bit.dig` 2.10 s；`processor/ProcessorTest.dig` 1.97 s。
+- 最慢文件（dig/test，jobs=4）：`74xx/74181-74182.dig` 1.30 s；`vhdl/D-DefaultBus.dig` 0.75 s；`transp/transtest3.dig` 0.65 s；`transp/transtest.dig` 0.58 s；`vhdl/counterPre.dig` 0.55 s。
+- `sync.dig` 的 Testcase 含 `repeat(419999)` 与 `loop(2,525,800)`（约 126 万行、每行含时钟 3 步），测试运行器把行展开到内存导致 1.07 GB 峰值与 22 s；这是 examples 未达 SUP-01/SUP-14 目标的唯一主因。
+- 内核吞吐（`crates/digital-analysis/tests/sup01_throughput.rs`，release）：Adder8bit **14.78 M** 节点更新/秒（60 可计数元件，20 万步 812 ms）；`analyzeTest.dig` 3.75 M（5 节点）；`analyzeTestCounter.dig` 3.15 M（1 可计数节点）。小电路受每步调度开销主导，口径为 `steps × stats_entries`。
+
+### 7.3 HDL 对拍与外部工具实测
+
+- 环境：GHDL **6.0.0**（winget `ghdl.ghdl.ucrt64.mcode`，mcode JIT）；Icarus Verilog **12.0**（`E:\tools\iverilog\bin\{iverilog,vvp}.exe`）。
+- 新增 `crates/digital-hdl/tests/hdl_parity.rs`（17 项，全部通过）：
+  - 15 份 Java golden 精确一致（VHDL/Verilog：comb、splitter3、splitter2、splitter2 输入、skip、names、description 多行注释、clock integrator）；
+  - VHDL/Verilog 重命名各 16 例与 Java 一致；
+  - v0.31 示例结构断言（FullAdder、Adder8bit、Multiply8Bit、HDLExample）与 testbench 生成；
+  - 参考语料 125 个 `.dig`（70 `test/vhdl` + 53 `hdl` + 2 `pinControl`）：**111** 个 VHDL+Verilog 均导出成功；**14** 个泛型/ROM 文件为已知缺口（`Variable not found: args` 11 个、`no output connected to net` 3 个、ROM 缺 label 1 个；测试中列为 known failures）；
+  - GHDL：5 个代表电路（FullAdder、Adder8bit、CompRC、mux、Counter4Bit）设计编译/elaborate 通过；5 个 testbench 编译并运行，无 assertion error；
+  - iverilog：5 个代表电路编译 + vvp 仿真通过（无 assertion error/FAILED/ERROR）。
+- 修复的 5 处 `digital-hdl` 生成器缺陷：VHDL testbench `for ... loop` 缺换行；时钟分频器缺 `cin => C` 连接；悬空输出（`~Q`/splitter 未用位）不再建网；多行端口描述按 Java `printComment` 续行缩进；Verilog 实例名后补空格。
+- 未完成：泛型电路 HDL 导出（14 文件）；`romPreload/lut.dig` 的 ROM label；`Ram32BitTest.dig` 依赖的 `RAM32Bit.dig` 等 4 个库文件已内置到 `tests/data/lib/RAMs`（测试自包含）。
+
+### 7.4 update.rs HTTPS 实测
+
+- `SystemTransport`（WinHTTP）实测：
+  - `GET https://api.github.com/repos/zsf0201/digital-rs` → 200（或未认证限流 403 `rate limit`，均证明 HTTPS 通路正常）；
+  - `UpdateChecker::new(SystemTransport).check_now()` 对 `DEFAULT_RELEASES_URL` → 仓库当前 0 个 release，返回 `Http { status: 404, message: "尚未发布任何版本" }`（非 Offline/Network）；
+  - `GET http://github.com/zsf0201/digital-rs` → 301 → https → 200（修复了 `http_get` 跟随 http→https 重定向仍走明文 TCP 的问题，现由 WinHTTP 接管）；
+  - `GET https://digital-rs-nonexistent.invalid/latest` → `Offline` 可读错误；
+  - 本地 `https://127.0.0.1:1/...` → `Offline`（WinHTTP 12029）。
+- 单测：`cargo test -p digital-ui update::` 19 过 / 3 ignored；`--ignored` 3 过；新增离线/截断/重定向环/非法 URL/解析边界测试；3 个绑定端口测试已使用 `PORT_TEST_LOCK`。
+
+### 7.5 其他验证摘要
+
+- `cargo test -p digital-hdl`：28 过（hdl_parity 17 + hdl_tests 11）；`cargo clippy -p digital-hdl --all-targets -- -D warnings` 通过。
+- `cargo test -p digital-ui`：171 过 / 3 ignored（live 单独 3 过）；clippy 仅既有 `digital-scene` 未使用依赖警告。
+- `cargo test -p digital-cli`：38 过；`cargo test -p digital-analysis`：91 过 + 新增 `sup01_throughput` 1 过（debug 与 release 均过）；`cargo test -p digital-scene`：48 过；`cargo test -p digital-hgs`：58 过；`cargo test -p digital-plugin-host`：25 过；`cargo test -p digital-core --test noise_oscillation --test recorder`：16 过；`cargo test -p digital-rs --test atomic_save`：12 过。
+- `python scripts/check_docs.py`：11 文件 / 146 ID / 0 错；`python scripts/check_lang.py`：ok；`python scripts/gen_tokens.py --check`：通过；`python scripts/check_i18n.py`：失败（`test_editor.unnamed`，另一子代理文件）。
+
+### 7.6 未测项与原因
+
+- GUI 真机项：SUP-06 60 fps、SUP-17 IME/DPI/Narrator、SUP-16 标签/会话/命令面板计时、SUP-05 导出 PNG 与屏幕一致、SUP-10 UI 帧率与卸载内存、SUP-15 实时时钟（未实现）、SUP-18 宽位宽（未实现，D-04 待确认）。
+- 故障注入/长时项：SUP-07 1000 次强杀与恢复面板、SUP-08 1000 次强杀与注册表 0 写入、SUP-09 剪贴板三向与恶意输入、SUP-11 多错恢复 ≥8 处与 JSON schema、SUP-03 10k 撤销计时、SUP-04 1000 万样本帧时间。
+- 内核吞吐口径：`sup01_throughput` 以 `steps × stats_entries` 估算节点更新；Adder8bit 14.78 M/s 达标，但小电路（5 节点）仅 3.75 M/s，说明每步调度开销在小电路上占主导；更严格的口径需专门微基准。
+
+### 7.7 本次改动文件（S23）
+
+- `crates/digital-hdl/tests/hdl_parity.rs`（新，约 735 行）+ `tests/data/{golden,hdl_names,pinControl,vhdl,lib}`（新测试数据：15 golden + 2 hdl_names + 2 pinControl + 72 vhdl + 4 RAM 库文件）；
+- `crates/digital-ui/src/update.rs`（+约 220 行测试与 http→https 修复）；
+- `scripts/bench.py`（扩展内存/启动/SVG/并行/环境字段）；
+- `crates/digital-analysis/tests/sup01_throughput.rs`（新，93 行）；
+- `crates/digital-hdl/src/{vhdl.rs,verilog.rs,model.rs}`（5 处缺陷修复，超出原文件清单，已向主代理报告）；
+- `docs/design/surpass.md`（本节）。
