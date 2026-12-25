@@ -325,6 +325,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 | 2026-12-24 | **UI 重做：现代主题与玻璃皮肤外壳（清透/毛玻璃两族 + 交互动效）**：新增清透·晨/夜、毛玻璃·昼/夜四套现代主题（`style=clear/frost`、`backdrop=opaque/blurred`），保留墨线/石墨/蓝图/荧光为经典分组，System 解析到清透晨/夜；`skin.rs` 环境渐变/光晕、玻璃面板/浮层/胶囊、三级柔和阴影、淡入上滑、弹簧悬停/宽度/滑块、运行脉冲点；外壳/标题栏/工具栏/面板/状态栏全部重绘；重写 `dialogs.rs`（命令面板、设置 8 主题卡片分组 + 弹簧开关、快捷键、关于、Toast）；毛玻璃主题启用窗口 Blurred 亚克力背景；修复启动画布未 fit、浮层点击穿透、下拉锚定、并发原子保存竞态；`digital-ui` 新增 7 语言 i18n 数据、离线帮助中心、数值格式、远程/更新模块与视图组件库；设计简报更新为八主题两族与现代皮肤动效规范 | `docs/design/tokens.{json,css}`、`docs/design/design-brief.md`、`scripts/{check_i18n,check_lang,gen_i18n_data,gen_help_data}.py`、`crates/digital-ui/`、`crates/app/src/{app,skin,dialogs,canvas,commands,main,theme_map,document}.rs` | `ba00724` | `cargo test --workspace` 575 通过 / 0 失败；`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all -- --check` 通过；`check_docs.py`（11 文件/146 ID/0 错）、`check_i18n.py`（222 新 UI 键、1634 语言键）、`check_lang.py`（1634 键 7 语言 zh 100%）、`gen_tokens.py --check` 通过；真机截图确认清透·晨/夜、毛玻璃·昼/夜四主题、标题栏/标签栏/工具栏/玻璃面板/画布/状态栏、工具菜单、设置/快捷键/关于/命令面板/主题下拉切换并持久化 |
 | 2026-12-24 | **M2–M4 功能并行补齐（10 个子代理）**：core 波形记录器/数据表/噪声振荡诊断/文本格式化；components 补齐 Div/BarrelShifter/BitCount/RS_FF/Button/DipSwitch/七段/LED/矩阵/VGA/Keyboard/MIDI/Telnet/External 引脚几何 + 外设模型（Terminal/Keyboard/VGA/GraphicCard/LedMatrix/Telnet/MIDI/RotEncoder/StepperMotor）+ WASM 插件宿主（plugin.toml、ABI 1、wasmi 沙箱、注册表、PluginNode）；FSM 模型/`.fsm` 无损读写/表达式/QM/优化器/编辑器/SVG；analysis 真值表/表达式解析与 9 种格式化/Quine-McCluskey/标签编号；HDL VHDL/Verilog 导出/testbench/skipHDL/时钟分频/External/工具链 67 模板 + HGS 模板模式；CLI ROM 导入（Logisim/Intel HEX/raw）、PNG/ZIP/表格导出、测试运行器并行/超时/JSON-JUnit 报告/`--lang`；打包脚本/NSIS 安装器/CI 工作流/性能基准/原子保存测试 | `crates/digital-core/src/{recorder,data,model}.rs`、`crates/digital-scene/src/{waveform,text_format}.rs`、`crates/digital-components/src/{pins,peripherals}.rs`、`crates/digital-plugin-host/`、`crates/digital-fsm/`、`crates/digital-analysis/`、`crates/digital-hdl/`、`crates/digital-hgs/`、`crates/digital-formats/src/{importer,png_export,zip_export,table_export}.rs`、`crates/digital-cli/src/{test_runner,lang}.rs`、`packaging/`、`scripts/{package.ps1,bench.py}`、`.github/workflows/ci.yml`、`crates/app/tests/atomic_save.rs` | `8f968ef`、`e76a945`、`a63b269`、`af82882`、`00c4795`、`c53726b`、`98e89d5` | `cargo test --workspace` **575 通过 / 0 失败**（app 68、digital-ui 127、digital-scene 48、digital-components 71、digital-hgs 58、digital-core 48、digital-fsm 43、digital-formats 31、digital-cli 31、digital-plugin-host 25、digital-hdl 11、digital-analysis 6）；`clippy -D warnings`、`fmt --check` 通过；examples 基线 98/98、退出码 98/98；dig/test 基线 176/180、退出码 180/180（4 个 Java 预期失败）；`check_docs.py`/`check_i18n.py`/`check_lang.py`/`gen_tokens.py --check` 通过；子代理遗留见 §9.5 |
 | 2026-12-24 | **Windows 打包与冒烟**：`scripts/package.ps1 -GuiSmoke` 跑通 release 构建 → rcedit 图标/版本 → NSIS 安装器 → 便携 zip → 冒烟（CLI `FullAdder.dig` passed、GUI 存活 4s）；产物 `dist/Digital-RS-0.1.0-setup.exe`（4.83 MB）、`dist/Digital-RS-0.1.0-portable-win64.zip`（7.11 MB，340 项，含 examples/lib/LICENSE/NOTICE/README.txt）；release exe 版本资源 0.1.0.0 | `scripts/package.ps1`、`packaging/`、`dist/`（gitignore） | `98e89d5` | `package.log` exit=0；release `digital-rs.exe CLI test -circ FullAdder.dig` → `unnamed: passed` exit 0；`dist/stage/digital-rs.exe` VersionInfo FileVersion/ProductVersion 0.1.0.0、FileDescription/ProductName `Digital RS` |
+| 2026-12-25 | **视图接线 + S11–S16 并行补齐（6 个子代理）**：8 个视图控制器（`fsm_view`/`hdl_view`/`truth_view`/`data_view`/`attr_view`/`plugin_view`/`help_view`/`wave_view`，约 7200 行、60 单测）接入 `app.rs` 外壳（工具/帮助菜单、命令面板、覆盖层遮罩 + 淡入上滑、语言切换传播、`ViewMode::Waveform` 改用 `WaveView` 实体）；Tests 视图用 `testing_executor` 真实运行（`TestResult::row_results`）；仿真接入 `Recorder` 波形记录（≤4096 采样 × 64 信号）；远程控制（`RemoteServer` + thread_local Simulation 后端）与检查更新（后台线程轮询）接入；S11 `digital-analysis` 新增 `analyser`/`dependency`/`stats`/`builder`（真值表分析、依赖分析、统计、由真值表生成电路、GAL/ATF/CUPL/JEDEC/pinmap，75 测试）；S12 `digital-cli` SVG 图元长尾补齐（Seven-Seg/Seven-Seg-Hex、LightBulb、LED、Diode、FET、Delay、Driver、Fuse、Break、Reset、TransGate、Data、DIL/LAYOUT 芯片、多语言文本、Unicode 宽度表，38 测试）；S13 外设接入 `elements::instantiate`（`StepperMotor invertOutput` 默认 true，80 测试）；S14 `config.rs` 未知键保留/`ConfigLoadReport`/损坏备份 + `remote.rs` 幂等关闭（digital-ui 160 测试）；i18n 新增约 230 键（共 446 新 UI 键） | `crates/app/src/{app,commands,simulation,lib}.rs`、`crates/app/src/{fsm,hdl,truth,data,attr,plugin,help,wave}_view.rs`、`crates/digital-analysis/src/{analyser,dependency,stats,builder/*}.rs`、`crates/digital-cli/src/{svg,svg_metrics}.rs`、`crates/digital-components/src/{elements,peripherals}.rs`、`crates/digital-ui/src/{config,remote,i18n,lib}.rs`、`crates/digital-core/src/testing_executor.rs`、`docs/parity/tools/m1_cli_commands_progress.json` | `43600da`、`4f95151`、`c242a80`、`c1ed16c`、`42f2554`、`47d7c0d` | `cargo test --workspace` **753 通过 / 0 失败**；`clippy -D warnings`、`fmt --check` 通过；`check_docs.py`（11 文件/146 ID/0 错）、`check_i18n.py`（446 新 UI 键、1634 语言键）、`check_lang.py`、`gen_tokens.py --check` 通过；`check_cli_commands.py`：`svg` 34/34 精确、开关 30/30、`stats` 177/189 精确（11 未支持、0 差异）、`run` 6/6；examples 98/98、dig/test 退出码 180/180 无回归；真机截图确认 Tests 视图（Adder8bit 1 通过）、Waveform 视图（采样/信号/工具条）、工具菜单新条目、命令面板 |
 
 > 当前批次提交：`499d774`（2026-12-20～22 的审计/设计/交接产出合并为一次提交）；随后一次小提交仅把日志表里的占位符回填为 `499d774`（见 `git log -- docs/PROJECT.md`）。
 
@@ -391,6 +392,15 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
   - Windows 打包：`scripts/package.ps1 -GuiSmoke` exit 0（release 2m16s → rcedit → 便携 zip 7.11 MB / 340 项 → NSIS 4.83 MB → 冒烟 CLI passed + GUI 存活 4s）；release `digital-rs.exe CLI test -circ FullAdder.dig` → `unnamed: passed` exit 0；`dist/stage/digital-rs.exe` 版本资源 0.1.0.0。
   - 未验证/遗留：S10 视图组件（波形/测试/FSM/HDL/真值表/数据编辑器/属性对话框/插件管理器/帮助中心）尚未接入 `app.rs` 外壳；`remote.rs`/`update.rs` 未接入；S9 的 `config.rs` 可靠性改动未合并进主树；外设未接入 `.dig` 构建流程；`peripherals::instantiate_peripheral` 未接入 `elements::instantiate`；无 ghdl/iverilog 未真实编译 HDL；`check_cli_commands.py` 未跑完；毛玻璃浅色壁纸观感未验证；CI 未在 GitHub 实跑。
 
+- **视图接线与 S11–S16 并行补齐验证（2026-12-25，`43600da`…`47d7c0d`）**：
+  - `cargo test --workspace`：**753 通过 / 0 失败**（app 128 = 单元 116 + `atomic_save` 12；digital-ui 160；digital-scene 48；digital-components 80 = 15 + `dig_test_components` 14 + `model_probes` 6 + `peripherals` 36 + `peripheral_builder` 9；digital-hgs 58；digital-core 48；digital-fsm 43；digital-formats 31；digital-cli 38 = 13 + `cli_golden` 17 + `sup14_timeout` 1 + `svg_shapes` 7；digital-plugin-host 25；digital-hdl 11；digital-analysis 75 = 6 + `analyser_tests` 25 + `builder_tests` 19 + `circuit_builder_tests` 17 + `dependency_tests` 4 + `stats_tests` 4）。
+  - `cargo clippy --workspace --all-targets -- -D warnings` exit 0（仅既有 `digital-ui` manifest 未使用依赖 `digital-scene` 警告）；`cargo fmt --all -- --check` exit 0；`python scripts/check_docs.py` 通过（11 文件 / 146 ID / 0 错）；`python scripts/check_i18n.py` ok（446 新 UI 键、1634 语言键）；`python scripts/check_lang.py` ok（1634 键、7 语言、zh 100%）；`python scripts/gen_tokens.py --check` 通过。
+  - `python scripts/check_cli_commands.py`（快照 `docs/parity/tools/m1_cli_commands_progress.json` 已重新生成）：`svg` 默认 **34/34 精确**（`MultiplyTest.dig` 的 Seven-Seg-Hex 已补齐）、11 开关 **30/30**、默认输出名与写错误文案一致；`stats` 189 示例 **177 精确**、11 未支持元件、1 同错误、**0 差异**、`-csv` 2/2；`run` **6/6**。全语料 SVG 探测 114/123 精确（剩余 9 个为 Java 中文偏好导致的 Counter/Terminal 短名本地化差异）。
+  - 两套 CLI 基线无回归：examples **98/98**、退出码 98/98；dig/test **176/180**、退出码 **180/180**（4 个 Java 预期失败）。
+  - 真机冒烟（debug 构建 + 截图 `E:/digital-rs-target/shot_{tests_view2,truth_view_full,tools_menu,palette_test}.png`）：Tests 视图对 `Adder8bit.dig` 显示「1 通过 · 0 失败」行与 Toast；Waveform 视图渲染 `WaveView`（采样 1、信号 out×6、工具条 适应/放大/缩小/清空/关闭）；工具菜单显示 FSM/真值表/HDL/数据编辑器/属性/插件管理/帮助中心/检查更新/远程控制；命令面板 `Ctrl+K` 可打开（"truth" 查询时元件组排在命令前，命令需滚动）。
+  - 修复：`remote.rs` 的 `handle_connection` 在 Windows 上 accept 的连接继承监听套接字非阻塞模式，客户端稍晚发送数据时 `read_exact` 立即 `WouldBlock` 并断开；现显式 `set_nonblocking(false)`，并把绑定端口的 remote 单测串行化（25 次并行复跑 0 失败）。
+  - 未逐一真机验证：FSM/HDL/真值表/数据编辑器/属性/插件管理/帮助中心 7 个覆盖层的渲染与交互（仅编译 + 控制器单测）；`update.rs` HTTPS 未联网实测；外设运行时 handle 未暴露给 GUI；`FsmView` 缩放按钮仅改状态、未实现拖动；`TruthView` 输入上限 4；`PluginView`/`HelpView` 搜索为根焦点键盘过滤（非 TextInput）。
+
 **尚未验证（接手者注意）**：
 
 - SUP-01…18 的验收指标目前都是**目标值**，尚未实测（M4 同机实测后回填 `design/surpass.md` §3 与 §4；任何未达标项须记录实测值、差距原因与后续计划）。
@@ -408,13 +418,13 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 2. **CLI 四个子命令已落地（`a1da6f5`）**：`test` 98/98 与 `dig/test` 退出码 180/180；`svg`/`stats`/`run` 已实现并有 `scripts/check_cli_commands.py` 快照（`svg` combinatorial 33/34、开关 30/30；`stats` 169/189 精确、19 未支持元件；`run` 6/6）。剩余为 SVG 形状覆盖长尾（Seven-Seg/Seven-Seg-Hex、DIL/LAYOUT 芯片、Counter 等）与 Rust 侧黄金 CLI 集成测试，随 M2/M3 补。
 3. **UI 重做已落地（`ba00724`）**：八主题两族（清透·晨/夜、毛玻璃·昼/夜 + 经典墨线/石墨/蓝图/荧光）、玻璃皮肤外壳、交互动效、命令面板/设置/快捷键/关于/Toast、主题切换持久化；真机截图验证（详见 §9.2、§9.5）。
 4. **M2–M4 功能并行补齐（`8f968ef`…`98e89d5`）**：core 波形/数据表/噪声诊断/文本格式化、components 引脚几何 + 外设模型 + WASM 插件宿主、FSM、analysis 核心、HDL/HGS、CLI ROM 导入/PNG/ZIP/表格导出/并行测试、打包/CI/基准/原子保存测试；`cargo test --workspace` 575 通过。
-5. **下一步（按优先级）**：
-   - 把 S10 的 `digital-ui::views`（波形/测试/FSM/HDL/真值表/数据编辑器/属性对话框/插件管理器/帮助中心）接入 `app.rs` 外壳与菜单/对话框（当前仍为占位或未接线）。
-   - 接入 `remote.rs`（GUI-10 远程控制）与 `update.rs`（GUI-09 检查更新，HTTPS 未联网实测）；合并 S9 的 `config.rs` 可靠性改动（未知键保留、损坏备份、`ConfigLoadReport`）。
-   - 外设接入 `.dig` 构建流程（`peripherals::instantiate_peripheral` 接入 `elements::instantiate`；`StepperMotor invertOutput` 默认值应为 `true`）。
-   - S4 剩余 ANALYSE 项：ANALYSE-01/05/07/08/09/11 及 04/10 部分（卡诺图、生成电路、GAL/ATF、依赖分析、速度测试）。
-   - S1 剩余元件/SVG 图元长尾（Seven-Seg-Hex、DIL/LAYOUT 芯片、Counter 等）；`check_cli_commands.py` 跑完并更新快照。
-   - 真实 Windows IME/原生对话框/剪贴板/60fps 验收；SUP-01…18 同机实测回填；CI 在 GitHub 实跑确认。
+5. **2026-12-25 已完成（`43600da`…`47d7c0d`）**：8 个视图控制器接入 `app.rs` 外壳（FSM/HDL/真值表/数据编辑器/属性/插件管理/帮助中心/波形）、Tests 视图真实运行、仿真波形记录、远程控制与检查更新接入；S11 analysis（真值表分析/依赖/统计/电路生成/GAL/ATF，75 测试）；S12 SVG 图元长尾（svg 34/34、stats 177/189、run 6/6）；S13 外设接入 `.dig` 构建；S14 config 可靠性 + remote 幂等关闭；`cargo test --workspace` 753 通过。详见 §9.2 与 §9.6。
+6. **下一步（按优先级）**：
+   - 真机逐一验证 7 个覆盖层（FSM/HDL/真值表/数据编辑器/属性/插件管理/帮助中心）的渲染与交互；打磨 `FsmView` 缩放/拖动、`TruthView` 输入上限、`PluginView`/`HelpView` 搜索输入框（IME）；命令面板排序（元件组 vs 命令）。
+   - 外设运行时 handle 暴露给 GUI（Terminal/Keyboard/VGA/LedMatrix/Telnet/MIDI 对话框与 Probe 窗口/窗口位置管理）；`update.rs` HTTPS 联网实测。
+   - 剩余 ANALYSE 项：ANALYSE-01/05/07/08/09/11 及 04/10 部分（卡诺图、速度测试等；电路生成/GAL/ATF/依赖分析/统计已由 S11 落地）。
+   - 真实 Windows IME/原生对话框/剪贴板/60fps 验收；SUP-01…18 同机实测回填；CI 在 GitHub 实跑确认；毛玻璃浅色壁纸观感。
+   - 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 6. 继续等待用户评审项（视觉稿、D-01…D-04、Q1/Q12/Q13 等，见 §11）；未答复项仍按临时默认推进。
 
 ### 9.4 未完成工作树快照（2026-12-23 · 另一编辑器额度耗尽中断，接手必读）
@@ -494,6 +504,36 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 8. 真实 Windows IME/原生对话框/剪贴板/60fps 验收未做；SUP-01…18 同机实测未回填；CI 未在 GitHub 实跑；毛玻璃浅色壁纸观感未验证。
 
 **环境与纪律提醒**：cargo 前设 `$env:CARGO_TARGET_DIR='E:\digital-rs-target'; $env:PATH="C:\Users\zhang\.cargo\bin;$env:PATH"`；Java oracle `D:\digital-ref\Digital-v0.31\Digital\Digital.jar`，参考源码只读 `D:\digital-ref\Digital`；设备频繁掉线（约 10–30 分钟一次），后台操作可能被中断，重连后先查 op 状态与日志；禁止改 `.security/scan-config.json`；进入 M4 或遇到改变旧可观察行为前必须向用户确认 D-01…D-04 与 §11 的 Q 项；视图代码禁止裸色值/魔法数（用 `Theme` 令牌），所有 UI 文案走 `digital_ui::t`，中文优先；Git 提交信息必须中文；NSIS 脚本需 UTF-8 BOM；bash heredoc 大脚本会被截断，长脚本用 write 工具写文件再执行。
+
+### 9.6 第三轮：视图接线 + S11–S16 并行补齐交接快照（2026-12-25 凌晨 · 另一编辑器接管必读）
+
+> **已提交并推送 `main`，工作树干净（除未跟踪 `.security/`，不要提交/改动）**：`HEAD = 47d7c0d`。本轮 6 个中文提交：`43600da`（analysis：真值表分析/依赖/统计/电路生成/GAL/ATF）、`4f95151`（CLI SVG 图元长尾 + 快照）、`c242a80`（外设接入实例化）、`c1ed16c`（config 可靠性 + remote 幂等关闭）、`42f2554`（app 视图接线 + 测试运行/波形/远程/更新）、`47d7c0d`（remote Windows 阻塞模式修复 + 端口测试串行化）。6 个子代理（S11–S16）全部结束并收敛。
+
+**本轮已落地（可直接使用的入口）**
+- **视图控制器（`crates/app/src/*_view.rs`，约 7200 行、60 单测）**：`FsmView`（状态机编辑器：状态/迁移编辑、自动布局、SVG 导出、生成迁移表/计数器电路）、`HdlView`（VHDL/Verilog 导出与 testbench）、`TruthView`（真值表分析当前电路、由真值表生成电路）、`DataView`（数据编辑器：Data 属性 ↔ bytes）、`AttrView`（属性对话框：全部属性作为 Text 字段写回 `set_element_attribute`）、`PluginView`（插件管理器：安装/启停/卸载/热重载）、`HelpView`（离线帮助中心搜索）、`WaveView`（波形视图：时间轴/信号行/光标/缩放/适应/清空）。
+- **外壳接线（`app.rs`/`commands.rs`/`simulation.rs`）**：`CommandId` 新增 `FsmEditor/HdlExport/TruthTable/DataEditor/Attributes/PluginManager/HelpCenter/CheckUpdate/RemoteControl`（工具/帮助菜单 + 命令面板 + 关键词）；`any_overlay_open`/`close_overlays`/`set_language` 覆盖全部视图；覆盖层统一 `overlay_scrim + fade_slide_in/fade_in`；`ViewMode::Waveform` 渲染 `WaveView` 实体；`Simulation` 集成 `Recorder`（`MAX_RECORD_SAMPLES=4096`、`MAX_RECORD_SIGNALS=64`，按元件标签+引脚命名信号，`recorder_snapshot/clear_recorder/set_recording`）；Tests 视图用 `parse_test` + `create_model_with_testcase_generic` + `run_test` 真实运行并显示行结果（`TestResult::row_results`）；`toggle_remote` 用 `RemoteServer` + thread_local `Simulation` 后端；`check_update`/`poll_update` 后台线程 + mpsc。
+- **S11 `digital-analysis`**：`analyser`（`ModelAnalyser`/`analyse_truth_table`）、`dependency`、`stats`、`builder/{circuit,gal,atf,cupl,jedec,pinmap,collector}`（`build_circuit_from_truth_table`/`circuit_to_dig_xml`）；测试 75。
+- **S12 `digital-cli` SVG**：`svg.rs` +1418/-132、`svg_metrics.rs` Unicode 宽度表、`tests/svg_shapes.rs` 7 项；`svg` 34/34、`stats` 177/189、`run` 6/6；全语料 114/123（剩余 9 个为 Java 中文偏好导致的 Counter/Terminal 短名差异）。
+- **S13 `digital-components`**：`elements::instantiate` 优先 `peripherals::instantiate_peripheral`（删除旧 TerminalNode/GraphicCardNode）；`StepperMotor invertOutput` 默认 true；`tests/peripheral_builder.rs` 9 个 `.dig` 集成测试；共 80 测试。
+- **S14 `digital-ui`**：`config.rs` 未知键保留（`extra`）、`ConfigLoadReport`/`load_with_report`、`corrupt_backup_path`、`write_atomic`；`remote.rs` `shutdown` 幂等 + `stop`；`lib.rs` 导出 `remote`/`update` 与 `ConfigLoadReport`；共 160 测试。
+- **i18n**：`i18n.rs` 新增约 230 键（共 446 新 UI 键；`check_i18n.py` ok）。
+
+**验证（本轮全部通过）**
+- `cargo test --workspace`：**753 通过 / 0 失败**；`cargo clippy --workspace --all-targets -- -D warnings` exit 0；`cargo fmt --all -- --check` exit 0；`check_docs.py`（11 文件/146 ID/0 错）、`check_i18n.py`（446 新 UI 键、1634 语言键）、`check_lang.py`、`gen_tokens.py --check` 通过。
+- `check_cli_commands.py`：`svg` 34/34 精确、开关 30/30、`stats` 177/189 精确（11 未支持、0 差异）、`run` 6/6；快照 `docs/parity/tools/m1_cli_commands_progress.json` 已更新。
+- 两套 CLI 基线：examples **98/98**、退出码 98/98；dig/test **176/180**、退出码 **180/180**。
+- 真机截图：`E:/digital-rs-target/shot_{tests_view2,truth_view_full,tools_menu,palette_test}.png`（Tests 视图、Waveform 视图、工具菜单、命令面板）。
+- 便携版 zip 重新打包并冒烟（见 §9.1 打包行/交付说明）。
+
+**尚未验证 / 遗留缺口（按优先级）**
+1. 7 个覆盖层（FSM/HDL/真值表/数据编辑器/属性/插件管理/帮助中心）未逐一真机截图验证渲染与交互（仅编译 + 控制器单测）。
+2. 视图细节：`FsmView` 缩放按钮仅改状态、未实现拖动移动；`TruthView` 输入上限 4；`PluginView`/`HelpView` 搜索为根焦点键盘过滤（非 TextInput，IME 未验证）；命令面板 "truth" 查询时元件组排在命令前。
+3. 外设运行时 handle 未暴露给 GUI（Terminal/Keyboard/VGA/LedMatrix/Telnet/MIDI 对话框、Probe 窗口/窗口位置管理未做）；`RotEncoder` 无输入引脚。
+4. `update.rs` HTTPS 未联网实测；CI 未在 GitHub 实跑；真实 Windows IME/原生对话框/剪贴板/60fps 验收未做；SUP-01…18 未实测；毛玻璃浅色壁纸观感未验证。
+5. 剩余 ANALYSE：卡诺图、速度测试等（电路生成/GAL/ATF/依赖分析/统计已落地）。
+6. `remote.rs` 修复记录：Windows 上 `accept` 的连接继承监听套接字非阻塞模式，`handle_connection` 现显式 `set_nonblocking(false)`；绑定端口的 remote 单测用 `PORT_TEST_LOCK` 串行化。
+
+**环境与纪律提醒**：同 §9.5 末段；用户 2026-12-25 指示「以后交付给我测试的只需要便携版就好」——只交付 `dist/Digital-RS-0.1.0-portable-win64.zip`，不必交付安装包。
 
 ## 10. 关键事实与记忆（含坑）
 

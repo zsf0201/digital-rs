@@ -1,8 +1,8 @@
 {
-  "updated": "2026-12-24",
-  "phase": "round2-m1-gui + m2-m4-parallel",
-  "head_commit": "98e89d5",
-  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed by 10 subagents; packaging smoke passed; view wiring and remaining gaps listed below",
+  "updated": "2026-12-25",
+  "phase": "round3-views-wiring + s11-s16-parallel",
+  "head_commit": "47d7c0d",
+  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed; round 3 wired 8 view controllers (FSM/HDL/truth table/data editor/attributes/plugin manager/help center/waveform) into app.rs, real test execution in Tests view, recorder-driven waveform view, remote control and update check; S11-S16 parallel work landed (analysis analyser/dependency/stats/builder, CLI SVG long tail, peripherals in instantiate, config reliability); 753 workspace tests pass; remaining gaps listed below",
   "slices": {
     "G1": {
       "name": "design-system foundation",
@@ -107,14 +107,10 @@
       "98e89d5": "packaging/NSIS/package.ps1/bench.py/ci.yml/atomic_save tests"
     },
     "remaining_gaps": [
-      "digital-ui::views/** and widgets.rs (waveform/test/FSM/HDL/truth table/data editor/attribute dialog/plugin manager/help center) not wired into app.rs shell yet",
-      "remote.rs (GUI-10) and update.rs (GUI-09) not wired into app.rs; update HTTPS not tested online",
-      "S9 config.rs reliability changes (unknown-key preservation, corrupt backup, ConfigLoadReport) not merged into main tree (main config.rs is the 8-theme version)",
-      "peripherals::instantiate_peripheral not wired into elements::instantiate; StepperMotor invertOutput default should be true",
-      "ANALYSE-01/05/07/08/09/11 and parts of 04/10 not done (Karnaugh map, circuit builder, GAL/ATF, dependency analyser, speed test)",
-      "SVG shape long tail (Seven-Seg-Hex, DIL/LAYOUT chips, Counter etc.); check_cli_commands.py not rerun",
-      "no ghdl/iverilog in environment: generated HDL not really compiled; EXT-01/02 co-simulation untested",
-      "real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 not measured; CI not run on GitHub; frosted theme on light wallpaper not verified"
+      "resolved in round 3 (42f2554/c1ed16c/c242a80): view wiring, remote/update wiring, config reliability merge, peripherals in instantiate",
+      "still open: ANALYSE-01/05/07/08/09/11 and parts of 04/10 (Karnaugh map, speed test etc.)",
+      "still open: no ghdl/iverilog in environment: generated HDL not really compiled; EXT-01/02 co-simulation untested",
+      "still open: real Windows IME/native dialogs/clipboard/60fps acceptance; SUP-01..18 not measured; CI not run on GitHub; frosted theme on light wallpaper not verified"
     ]
   },
   "constraints": [
@@ -123,5 +119,46 @@
     "do not touch .security/scan-config.json",
     "confirm D-01..D-04 and Q1/Q2/Q3/Q4/Q5/Q8/Q10/Q12 with user before M4 or changing legacy observable behavior",
     "Chinese commit messages required"
-  ]
+  ],
+  "round3_views_wiring": {
+    "status": "landed",
+    "commits": {
+      "43600da": "digital-analysis: analyser (ModelAnalyser/analyse_truth_table), dependency, stats, builder (circuit from truth table, GAL/ATF/CUPL/JEDEC/pinmap); 75 tests",
+      "4f95151": "digital-cli: SVG shape long tail (Seven-Seg/Seven-Seg-Hex, LightBulb, LED, Diode, FETs, Delay, Driver, Fuse, Break, Reset, TransGate, Data, DIL/LAYOUT, multilingual text, Unicode widths); svg 34/34, stats 177/189, run 6/6; snapshot regenerated",
+      "c242a80": "digital-components: peripherals wired into elements::instantiate; StepperMotor invertOutput default true; peripheral_builder 9 .dig integration tests; 80 tests",
+      "c1ed16c": "digital-ui: config unknown-key preservation/ConfigLoadReport/corrupt backup; remote shutdown idempotent + stop; lib exports remote/update; 160 tests",
+      "42f2554": "app: 8 view controllers (fsm_view/hdl_view/truth_view/data_view/attr_view/plugin_view/help_view/wave_view, ~7200 lines, 60 unit tests) wired into app.rs shell (menus, palette, overlay scrim + fade, language propagation); ViewMode::Waveform uses WaveView; Recorder integration (4096 samples x 64 signals); Tests view runs testing_executor (TestResult::row_results); remote control (RemoteServer + thread_local Simulation backend); update check (background thread + mpsc); i18n +~230 keys (446 new UI keys total)",
+      "47d7c0d": "digital-ui remote: handle_connection sets nonblocking(false) on Windows (accepted sockets inherit non-blocking listener mode); port-binding remote tests serialized with PORT_TEST_LOCK"
+    },
+    "wired_views": [
+      "FsmView (state/transition editing, auto layout, SVG export, transition table, counter circuit)",
+      "HdlView (VHDL/Verilog export + testbench)",
+      "TruthView (analyse current circuit, build circuit from truth table)",
+      "DataView (Data attribute <-> bytes)",
+      "AttrView (all attributes as text fields, write back via set_element_attribute)",
+      "PluginView (install/enable/disable/uninstall/reload)",
+      "HelpView (offline help center search)",
+      "WaveView (timeline, signal rows, cursors, zoom/fit/clear)"
+    ],
+    "verification": {
+      "cargo_test_workspace": "753 passed / 0 failed",
+      "clippy": "pass (-D warnings; only pre-existing digital-ui manifest unused dependency digital-scene warning)",
+      "fmt": "pass",
+      "check_docs": "pass (11 files / 146 IDs / 0 errors)",
+      "check_i18n": "ok (446 new UI keys, 1634 lang keys)",
+      "check_lang": "ok (1634 keys, 7 languages, zh 100%)",
+      "gen_tokens_check": "pass",
+      "cli_commands": "svg default 34/34 exact, flags 30/30, default-output true, write-error true; stats 177/189 exact, unsupported 11, diff 0, both_error 1, csv 2/2; run 6/6",
+      "cli_examples_baseline": "98/98 passed, exit-code 98/98",
+      "cli_dig_test_baseline": "176/180 passed, exit-code 180/180 (4 expected Java failures)",
+      "real_windows_smoke": "debug build screenshots: Tests view (Adder8bit 1 passed row + toast), Waveform view (WaveView with sample/signals/toolbar), tools menu with new entries, Ctrl+K palette opens"
+    },
+    "remaining_gaps": [
+      "7 overlay views (FSM/HDL/truth table/data editor/attributes/plugin manager/help center) not individually verified on real screen (compile + controller unit tests only)",
+      "FsmView zoom buttons only change state, no drag-move; TruthView input limit 4; PluginView/HelpView search is root-focus key filtering (not TextInput, IME untested); palette shows component group before commands for \"truth\"",
+      "peripheral runtime handles not exposed to GUI (Terminal/Keyboard/VGA/LedMatrix/Telnet/MIDI dialogs, Probe window/window placement not done); RotEncoder has no input pins",
+      "update.rs HTTPS not tested online; CI not run on GitHub; real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 not measured; frosted theme on light wallpaper not verified",
+      "remaining ANALYSE: Karnaugh map, speed test etc. (circuit builder/GAL/ATF/dependency/stats landed in 43600da)"
+    ]
+  }
 }
