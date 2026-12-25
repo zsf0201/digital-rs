@@ -34,7 +34,8 @@ use digital_ui::{Language, Theme, ThemeId, WindowBackdrop, icon, t, theme_spec};
 use gpui::{
     AnimationExt, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
     FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Stateful,
-    Subscription, Window, WindowAppearance, WindowBackgroundAppearance, div, prelude::*, px,
+    Subscription, Window, WindowAppearance, WindowBackgroundAppearance, WindowControlArea, div,
+    prelude::*, px,
 };
 
 const SIM_TICK_MS: u64 = 40;
@@ -498,7 +499,7 @@ impl Shell {
             search_input,
             library_query: String::new(),
             library_circuits,
-            collapsed_cats: [false; 10],
+            collapsed_cats: [true; 10],
             extra_lib_dirs,
             view_mode: ViewMode::Schematic,
             left_visible,
@@ -523,7 +524,7 @@ impl Shell {
             _subscriptions: subs,
         };
         shell.apply_canvas_grid(cx);
-        shell.canvas.update(cx, |c, cx| c.fit(cx));
+        shell.canvas.update(cx, |c, cx| c.reset_zoom(cx));
         shell.sync_label_input(cx);
         let handle = shell.canvas.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
@@ -626,7 +627,7 @@ impl Shell {
                 self.canvas.update(cx, |c, cx| {
                     c.set_tool(CanvasTool::Select, cx);
                     c.set_scene(scene, cx);
-                    c.fit(cx);
+                    c.reset_zoom(cx);
                     c.set_selection(Vec::new(), Vec::new(), cx);
                 });
                 self.sync_label_input(cx);
@@ -1104,7 +1105,7 @@ impl Shell {
                     self.sim_library = build_sim_library(None, &self.extra_lib_dirs);
                     self.library_circuits = scan_library_dirs(&default_library_dirs(None));
                     self.after_doc_edit(cx);
-                    self.canvas.update(cx, |c, cx| c.fit(cx));
+                    self.canvas.update(cx, |c, cx| c.reset_zoom(cx));
                 }
             }
             C::Open => {
@@ -1754,12 +1755,13 @@ impl Shell {
             )
             .child(
                 div()
+                    .id("titlebar-drag")
+                    .window_control_area(WindowControlArea::Drag)
                     .flex_1()
                     .h_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         |ev: &gpui::MouseDownEvent, window, cx| {

@@ -773,10 +773,11 @@ impl Render for TextInput {
             .font_family(fonts.ui)
             .child(
                 div()
+                    .flex()
+                    .items_center()
                     .h(px(layout.control - 2.0))
                     .w_full()
                     .px(px(if frameless { 0.0 } else { 8.0 }))
-                    .py(px(sizes.xs))
                     .child(TextElement { input: cx.entity() }),
             );
         if !frameless {
