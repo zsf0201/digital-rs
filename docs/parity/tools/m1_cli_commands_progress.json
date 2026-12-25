@@ -1823,11 +1823,11 @@
         "match": true,
         "java_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-56hunp0i\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-t7kfk5ft\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ],
         "rust_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-56hunp0i\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-t7kfk5ft\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ]
       },
       {

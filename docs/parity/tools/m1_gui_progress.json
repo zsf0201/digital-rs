@@ -1,8 +1,8 @@
 {
   "updated": "2026-12-25",
-  "phase": "round4-s17-s23-parallel + shell wiring",
-  "head_commit": "2f872d0",
-  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed; round 3 wired 8 view controllers into app.rs; round 4 (S17-S23) added expression/truth-table enhancements, peripheral runtime handles + PeriphView, view polish (FSM zoom/drag, TextInput search, waveform zoom/pan/cursor, data editor undo/redo, attr/HDL keyboard nav), test editor + directory test runner, find/replace + view favorites + lock mode, custom shape editor + generic args dialog + tutorial, HDL parity tests (GHDL/iverilog real compile+sim), update HTTPS fix, bench/surpass measurements; main agent implemented RS_FF/RS_FF_AS/BitCount/Seven-Seg/Seven-Seg-Hex/SixteenSeg/LightBulb/AsyncSeq and wired all new views into the shell (palette group scoring, F1/F4-F9/F11, Ctrl+0..9 favorites, close confirmation, multi-window, demo mode, lock, drag-drop, peripheral refresh); 944 workspace tests pass; stats 188/189 exact; remaining gaps listed below",
+  "phase": "round5-s24-s29-parallel + apple-hig-ui-merge + 146-id acceptance audit",
+  "head_commit": "119b0b8",
+  "overall": "Round 5 (S24-S29) landed on top of the merged Apple HIG UI (54f7018): S24 Karnaugh map grouping/drag/invert + AnalysisView (speed test/max path/dependency/cycles) wired into the shell; S25 HDL generic export gaps fixed (125/125 corpus, 14 generic files byte-identical to Java v0.31), AsyncSeq async info + Model async API, ATF fitter helpers, GHDL/iverilog toolchain helpers; S26 SUP-03/04/07/08/09/11 headless verification (sup_bench 6, sup_samples 3, HGS multi-error diagnostics 7, CLI --diagnostics=json 6, sup_kill_test 200 kills 0 corrupt); S27 real-machine GUI verification of the new UI + 9 new views + 7 overlays + multi-window/demo/lock/favorites/close-confirm/update-check/peripherals; S28 146-ID acceptance audit (65 implemented-pending-acceptance / 74 partial / 5 not implemented / 2 deferred / 0 accepted); S29 NFR benchmarks (nfr_5000, nfr_startup, nfr_bench.py, DPI contract + IME guard tests); main agent: merged digital-rs-theme Apple HIG UI and deleted the old theme repo, fixed reset_zoom centering, wired AsyncSeq async mode/clock into simulation.rs, cached compute_pin_names subcircuit loads (Conway headless open 968 -> ~400 ms), instantiated 9 missing elements (Div/BarrelShifter/ROMDualPort/SwitchDT/Button/DipSwitch/RGBLED/PolarityAwareLED/ButtonLED), aligned BitSelector pin order with Java (BitSelect/BitSelect2 HDL byte-identical), loadHex trailing-zero trim, clipboard wires by pin coordinates + ClipboardFragment::from_xml/to_xml, .fsm/.tru startup args, AnalysisView wiring + 34 i18n keys, 12px minimum font sizes; 1041 workspace tests pass (3 ignored); examples 98/98, dig/test exit parity 180/180, svg 34/34, stats 188/189 exact, run 6/6",
   "slices": {
     "G1": {
       "name": "design-system foundation",
@@ -187,7 +187,7 @@
       "TutorialView (11-step tutorial)"
     ],
     "verification": {
-      "cargo_test_workspace": "944 passed / 0 failed / 3 ignored (app 265, digital-ui 171, digital-scene 48, digital-components 90, digital-hgs 58, digital-core 48, digital-fsm 43, digital-formats 31, digital-cli 38, digital-plugin-host 25, digital-hdl 28, digital-analysis 92, scene 8)",
+      "cargo_test_workspace": "944 passed / 0 failed / 3 ignored (app 264, digital-ui 171, digital-scene 48, digital-components 90, digital-hgs 58, digital-core 48, digital-fsm 43, digital-formats 31, digital-cli 38, digital-plugin-host 25, digital-hdl 28, digital-analysis 92, scene 8)",
       "clippy": "pass (-D warnings; only pre-existing digital-ui manifest unused dependency digital-scene warning)",
       "fmt": "pass",
       "check_docs": "pass (11 files / 146 IDs / 0 errors)",
@@ -207,5 +207,134 @@
       "real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 measured 2026-12-25 (surpass.md §7), untested items in §7.6; frosted theme on light wallpaper not verified",
       "HDL generic export 14 known failures; AsyncSeq is a placeholder (no async real-time clock)"
     ]
+  },
+  "round5_parallel_gap_fill": {
+    "status": "landed",
+    "base_commit": "54f7018",
+    "subagents": {
+      "S24": "Karnaugh map grouping/interaction (digital-analysis/src/karnaugh.rs 870 lines, 17 tests; digital-ui views/truth_table.rs +811; app truth_view.rs +502) + AnalysisView (app/src/analysis_view.rs 1210 lines, 9 tests: speed test/max path/dependency/cycles); main agent wired AnalysisView overlay + Analysis command + 34 i18n keys",
+      "S25": "HDL generic export gaps fixed (125/125 corpus, 14 generic files byte-identical to Java v0.31, 8 new goldens); AsyncInfo/Model async API + AsyncSeq element; ATF fitter helpers (8 tests); GHDL/iverilog toolchain helpers; main agent wired simulation.rs async mode/clock (4 tests), loadHex trim, digital-analysis re-exports",
+      "S26": "SUP-03/04/07/08/09/11 headless verification: app/tests/sup_bench.rs (6), digital-core/tests/sup_samples.rs (3), HGS multi-error diagnostics (7 tests) + CLI --diagnostics=json (6 unit tests), scripts/sup_kill_test.py (200 kills per mode, 0 corrupt), docs/design/surpass.md §7.1/§7.6/§7.8",
+      "S27": "Real-machine GUI verification of new Apple HIG UI + 9 new views + 7 overlays + multi-window/demo/lock/favorites/close-confirm/update-check/peripherals; report E:/digital-rs-target/round5_gui_report.md (27 KB), ~60 screenshots E:/digital-rs-target/round5_shots/; found H1-H4 (traffic-light close bypasses unsaved confirm, focus lost after closing overlays, canvas swallows Esc, TestEditor/TestRunner/FindPanel exceed window) + M1-M3 (main window DPI double-scale, peripheral windows off-screen, K-map header overlap) + L1-L6; all fixed in 5f706d7",
+      "S28": "146-ID acceptance audit: docs/parity/parity-matrix.md §1 status column rewritten (implemented-pending-acceptance/partial/not-implemented/deferred + evidence/gaps), §4/§5 updated; E:/digital-rs-target/round5_acceptance_report.md (51 KB, 146 rows); totals 65/74/5/2/0",
+      "S29": "NFR benchmarks: digital-scene/tests/nfr_5000.rs (5000/5000 scene: build 6.4 ms, cull 0.025 ms, draw list 0.23 ms, fit-all 3.43 ms, 1000 hit tests 124 ms release), app/tests/nfr_startup.rs (Conway headless open 727.3 ms release before fix, 399.8 ms debug after compute_pin_names cache; FullAdder 6.9 ms), scripts/nfr_bench.py (CLI start 41.3 ms, FullAdder test 48.6 ms, Conway svg 1357.4 ms, Conway stats 320.4 ms, all_targets_met=true), DPI contract test + IME/shortcut guard tests (3), report E:/digital-rs-target/round5_nfr_report.md"
+    },
+    "main_agent": [
+      "merged digital-rs-theme Apple HIG UI (54f7018) and deleted C:/digital-rs-theme + E:/digital-rs-theme-target",
+      "canvas.rs reset_zoom: 100% zoom centered on scene bbox (pending_reset when viewport not ready)",
+      "simulation.rs: prepare_async_mode before init, async clock interval max(100, 1_000_000/freq) us, tick_async/tick_micro, Clock+async error, micro-step settle in async mode (4 tests)",
+      "simulation.rs compute_pin_names: cache library.load by element_name (Conway 1200 cellLUT instances)",
+      "elements.rs/builder.rs: Div, BarrelShifter, ROMDualPort, SwitchDT, Button, DipSwitch, RGBLED, PolarityAwareLED, ButtonLED instantiated + stats + tests (dig_test_components 17 -> 22)",
+      "pins.rs BitSelector pin order sel,in,out (Java BitSelShape) + elements.rs input index swap; BitSelect/BitSelect2 VHDL+Verilog byte-identical to Java",
+      "document.rs copy_selection includes wires at pin coordinates; ClipboardFragment::from_xml/to_xml + test",
+      "app.rs .fsm/.tru startup args and open routing (open_fsm_editor_with/open_truth_table_path/install_truth_view)",
+      "app.rs AnalysisView overlay + Analysis command (tools menu/palette) + 34 i18n keys (738 new-UI keys total)",
+      "12px minimum font sizes: app.rs menu shortcut/library category/status bar; digital-scene draw.rs component name 13px, labels/pin names 12px",
+      "digital-analysis re-exports ATF fitter types; template.rs loadHex trims trailing zeros"
+    ],
+    "verification": {
+      "cargo_test_workspace": "1041 passed / 0 failed / 3 ignored (1044 listed)",
+      "breakdown": "app 294 = lib 275 + atomic_save 12 + nfr_startup 1 + sup_bench 6; digital-ui 180 (3 ignored); digital-scene 49 = 37 + nfr_5000 1 + text_format 11; scene 8; digital-components 99 = 20 + dig_test_components 22 + model_probes 6 + peripheral_builder 10 + peripherals 41; digital-core 54 = 28 + data_table 7 + noise_oscillation 6 + recorder 10 + sup_samples 3; digital-formats 31 = 30 + corpus_roundtrip 1; digital-fsm 43 = 33 + fsm_core 7 + fsm_file_roundtrip 3; digital-hdl 33 = 3 + hdl_parity 19 + hdl_tests 11; digital-hgs 65 = 3 + control_flow 14 + generic_smoke 12 + host_interaction 13 + sup11_diagnostics 7 + values 16; digital-plugin-host 25; digital-analysis 117 = 16 + analyser 25 + atf_fitter 8 + builder 19 + circuit_builder 17 + core 6 + dependency 4 + karnaugh 17 + stats 4 + sup01 1; digital-cli 43 = 18 + cli_golden 17 + sup14_timeout 1 + svg_shapes 7",
+      "clippy": "cargo clippy --workspace --all-targets -- -D warnings exit 0 (only pre-existing digital-ui manifest unused digital-scene warning)",
+      "fmt": "cargo fmt --all -- --check exit 0",
+      "scripts": "check_docs ok (11 files / 146 IDs / 0 errors); check_i18n ok (738 new-UI keys, 1634 lang keys); check_lang ok (1634 keys, 7 languages, zh 100%); gen_tokens --check exit 0",
+      "examples_sweep": "98/98 passed, exit-code parity 98/98",
+      "dig_test_sweep": "176/180 passed, exit-code parity 180/180 (4 Java expected failures)",
+      "cli_commands": "svg 34/34 exact; flags 30/30; stats 188/189 exact (0 unsupported, 1 both-error, 0 diff); csv 2/2; run 6/6",
+      "acceptance": "65 implemented (pending acceptance) / 74 partial / 5 not implemented / 2 deferred / 0 accepted"
+    },
+    "not_implemented_ids": [
+      "FILE-10 (GIF)",
+      "EDIT-07 (eyedropper)",
+      "EDIT-10 (numbering/label tool)",
+      "EDIT-11 (measurement ordering)",
+      "SIM-12 (GlobalValues)"
+    ],
+    "deferred_ids": [
+      "PLAT-02 (macOS)",
+      "PLAT-03 (Linux)"
+    ],
+    "known_gaps": [
+      "GUI SVG/PNG/ZIP export entry",
+      "recent files menu",
+      "settings dialog ~20 items",
+      "F6 data table/Data graph",
+      "B/G/F7 breakpoints",
+      "real-time clock GUI",
+      "FSM running highlight wiring",
+      "TEST-03 row restore",
+      "Transitions UI",
+      "ATF export UI (fitter helpers landed)",
+      "WASM sample plugin/migration guide",
+      "CLI 7 languages (en/zh only)",
+      "docu PDF not bundled",
+      "no tag/CHANGELOG",
+      "FSM undo/redo not implemented",
+      "C:/digital-rs-plat old clone not deleted (pending user confirmation)"
+    ],
+    "commit": "62e09b5",
+    "head_commit": "119b0b8"
+  },
+  "round5_gui_verification": {
+    "status": "landed",
+    "report": "E:/digital-rs-target/round5_gui_report.md",
+    "screenshots": "E:/digital-rs-target/round5_shots/",
+    "tested_exe": "E:/digital-rs-target/release/digital-rs.exe (built 2026-12-25 18:53:49, new Apple HIG UI)",
+    "verified": [
+      "new UI main window: titlebar/tabs/toolbar/collapsible library/right inspector/statusbar/100% centered FullAdder",
+      "6 menus (file/edit/view/simulation/tools/help) and command palette (Ctrl+K)",
+      "new views: expression, peripherals (empty + Probe + Telnet.dig simulation + send hello), custom shape, generic dialog, tutorial, find panel, close confirm",
+      "test editor and test runner render (layout overflow found as H4)",
+      "overlays: FSM, HDL export, truth table, data editor (Bus.dig ROM 8 bytes), attributes, plugin manager, help center",
+      "multi-window, demo mode F4, lock mode, Ctrl+0..9 favorites, update check (GUI path ok; GitHub API 403 rate limit), unsaved close confirm (File>Exit and WM_CLOSE)"
+    ],
+    "findings_fixed": {
+      "H1": "traffic-light close bypassed unsaved confirmation -> routed through on_window_should_close",
+      "H2": "focus lost after closing palette/overlays -> refocus_canvas + focus_overlay/active_overlay_focus",
+      "H3": "canvas swallowed Esc -> only consume when interacting or non-Select tool",
+      "H4": "TestEditor/TestRunner/FindPanel exceeded window -> skin::fit_overlay_size clamps all overlays to viewport",
+      "M1": "main window DPI double-scale + new window off-screen -> app::clamped_window_bounds (logical work area)",
+      "M2": "peripheral windows pushed off-screen -> clamp_placement_to_bounds in default/open/render",
+      "M3": "K-map corner header overlap -> kmap_corner_width widens row-header column",
+      "L1": "palette TestRunner keywords now include \"test runner\"",
+      "L2": "favorite toast shows key slot instead of slot+1",
+      "L3": "data editor validates memory elements before opening",
+      "L4": "probe rows list named signals before internal \"out\"",
+      "L5": "status bar localizes wire error (status.err_no_out)",
+      "L6": "status bar shows locked state"
+    },
+    "fix_commit": "5f706d7",
+    "tests_after_fix": "1050 passed / 0 failed / 3 ignored (1053 items)",
+    "not_verified": [
+      "drag-and-drop open (.dig)",
+      "F1/F5/F8 individual screenshots",
+      "peripheral windows other than Telnet/Terminal/Keyboard/Probe",
+      "update check success path (GitHub API rate limited)",
+      "deep edit interactions in each view"
+    ],
+    "perf_commit": "119b0b8",
+    "release_nfr": {
+      "nfr_startup_conway_ms": "312.8-340.6 (release, was 727.3 before compute_pin_names cache)",
+      "nfr_startup_fulladder_ms": 7.0,
+      "nfr_5000_release_ms": {
+        "build": 6.4,
+        "cull": 0.029,
+        "draw_culled": 0.35,
+        "fit_all": 4.32,
+        "hit_test_1000": 131.6
+      },
+      "nfr_bench_release_ms": {
+        "cli_startup": 33.5,
+        "full_adder_test": 45.5,
+        "conway_svg": 1162.2,
+        "conway_stats": 294.8
+      },
+      "sup_bench_release_ms": {
+        "large_doc_undo_p95": 3.2,
+        "large_doc_redo_p95": 4.5,
+        "edits_10k_undo_p95": 0.062
+      },
+      "all_targets_met": true
+    }
   }
 }

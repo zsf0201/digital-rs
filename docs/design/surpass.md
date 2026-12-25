@@ -273,7 +273,7 @@
 
 ## 7. 实测记录（2026-12-25）
 
-> 基准机：Intel Core i5-10300H（4 核 8 线程）/ 15.9 GB RAM / Windows 11 22631 / Python 3.12.6；release 可执行文件 `E:/digital-rs-target/release/digital-rs.exe`（32.6 MB，2026-12-25T05:48:15Z 构建）。CLI 墙钟用 `scripts/bench.py`（`subprocess` 墙钟；单命令 warmup 1 + 5 次取中位数与 p95；语料 4 worker 并行 + 串行对照），内存为 Windows `GetProcessMemoryInfo` 峰值工作集。**本节只记录实测值，不改 §3 目标值；未测项在 §7.7 注明原因。**
+> 基准机：Intel Core i5-10300H（4 核 8 线程）/ 15.9 GB RAM / Windows 11 22631 / Python 3.12.6；release 可执行文件 `E:/digital-rs-target/release/digital-rs.exe`（32.6 MB，2026-12-25T05:48:15Z 构建）。CLI 墙钟用 `scripts/bench.py`（`subprocess` 墙钟；单命令 warmup 1 + 5 次取中位数与 p95；语料 4 worker 并行 + 串行对照），内存为 Windows `GetProcessMemoryInfo` 峰值工作集。**本节只记录实测值，不改 §3 目标值；未测项在 §7.6 注明原因。**
 
 ### 7.1 SUP-01…18 实测总表
 
@@ -281,15 +281,15 @@
 |---|---|---|---|
 | SUP-01 | FullAdder test ≤150 ms；examples ≤25 s；Conway stats ≤500 ms；release 内核吞吐 ≥10 M 节点更新/秒 | FullAdder **71.0 ms**（p95 93.1）；examples **27.67 s**（jobs=4，98/98 通过）；Conway stats 修复前 405 ms 时因 `RS_FF` 未实现失败，第四轮补齐 `RS_FF` 后 release 中位数 **450.0 ms**（p95 561.8 ms，exit 0，与 Java 输出精确一致；`stats` 188/189 精确）；Adder8bit 吞吐 **14.78 M** 节点更新/秒（release，60 可计数元件，20 万步 812 ms） | FullAdder 达标；吞吐达标（按 `steps × stats_entries` 口径）；examples 未达 25 s（`processor/VGA/sync.dig` 单文件 22.26 s / 峰值 1.07 GB）；Conway stats 已由第四轮 `4fbbc63` 补齐 `RS_FF` 后通过 |
 | SUP-02 | 同 seed 10 次逐字节一致；3 个构造环 100% 定位；默认行为不变 | `cargo test -p digital-core --test noise_oscillation` 6/6 通过（`seeded_noise_is_reproducible`、`inverter_ring_report_has_period_and_cycle`、`two_node_odd_ring_report_has_period_four`、`branch_that_joins_late_is_reported_as_growing`、`monotonic_counter_is_reported`、`splitmix64_matches_reference_sequence`）；CLI 尚无 `--noise-seed` 参数（源码检索 0 处） | 核心 API 与 3 类环诊断通过；CLI 开关未接线，默认路径未做 10 次逐字节 CLI 对拍 |
-| SUP-03 | 1 万条历史后单次撤销 ≤16 ms；FSM 支持 Ctrl+Z/Ctrl+Y | 未测（无无头 10k 撤销基准；`document.rs` 有撤销/重做单测但无计时） | 未测：需文档级基准；FSM 撤销实现未在本次范围核验 |
-| SUP-04 | 100 万样本采样开销 <5%；重绘 0 次整表克隆；1000 万样本 <16 ms/帧 | `cargo test -p digital-core --test recorder` 10/10 通过；`million_samples_sanity` 100 万样本（2 列）耗时 **0.11 s**（debug/opt-level 1，含 100 万滚动覆盖） | 100 万样本记录通过；采样开销百分比与 1000 万样本帧时间未测（需 GUI 帧基准） |
+| SUP-03 | 1 万条历史后单次撤销 ≤16 ms；FSM 支持 Ctrl+Z/Ctrl+Y | `cargo test -p digital-rs --test sup_bench` 6/6 通过（debug）：10,000 次编辑（32 元件文档）后保留 200 条历史（`MAX_UNDO_DEPTH`），undo 中位 **0.35 ms** / p95 **0.43 ms** / max **0.88 ms**，redo 中位 **0.35 ms** / p95 **0.41 ms** / max **0.64 ms**；2,000 元件大文档 undo p95 **38.1 ms**（debug，超 16 ms；release 因 `release/digital-rs.exe` 被占用未复测） | 10k 历史单次撤销/重做达标（≤16 ms）；FSM 撤销缺口：`fsm_view.rs` 无撤销栈，`app.rs` 的 Ctrl+Z/Ctrl+Y 只调用 `doc.undo()/redo()`；大文档 debug 未达 16 ms |
+| SUP-04 | 100 万样本采样开销 <5%；重绘 0 次整表克隆；1000 万样本 <16 ms/帧 | `cargo test -p digital-core --test sup_samples` 3/3 通过（debug + release）：10M×4 列全保留 debug 记录 **651 ms**（65 ns/样本）/ release **774 ms**（77 ns/样本；另次 552 ms），snapshot p95 **0.11/0.20 ms**，1920 样本帧读 p95 **0.57/0.85 ms**；10M 滚动 1M 窗口 debug **504 ms**（50 ns/样本）/ release **526 ms**（53 ns/样本），snapshot p95 **0.017/0.018 ms**，帧读 p95 **0.47/0.35 ms**；1M×4 snapshot **0.03 ms** vs 全量拷贝 **15.8 ms**（502×），100 次重绘 snapshot p95 **0.009 ms**；64 节点链 20k 步 3 列 `record_model` 开销 debug **0.17%** / release **0.15%** | 达标：采样开销 <5%、重绘 0 整表克隆（零拷贝/版本化）、10M 样本帧读 p95 <16 ms；端到端 with-recorder 计时受共享机器噪声影响仅作参考 |
 | SUP-05 | Δt/ΔV 正确；四主题对比度 ≥4.5:1；导出图与屏幕一致 | `python scripts/gen_tokens.py --check` 通过（四主题对比度门禁）；`cargo test -p digital-scene` 48/48 通过（波形/光标/事件表） | 对比度与波形逻辑通过；导出 PNG 与屏幕像素一致未测（需 GUI 截图对比） |
-| SUP-06 | Conway 1080p 平移缩放 ≥60 fps；5000/5000 实时高亮 ≥60 fps；冷开 ≤500 ms | 未测 | 需物理显示输出真机帧时间序列；本机有虚拟显示适配器，不能作为依据 |
-| SUP-07 | 故障注入 1000 次 0 损坏；3 MB 保存 ≤50 ms；崩溃恢复 100% | `cargo test -p digital-rs --test atomic_save` 12/12 通过（含并发保存、只读/锁定目标、截断目标、残留 tmp）；Conway 3.01 MB 保存 **81.0 ms**（debug，`to_xml` 51.4 ms） | 12 项故障注入通过；3 MB 保存 debug 未达 50 ms（release 未测）；1000 次强杀与恢复面板未测 |
-| SUP-08 | 20 种损坏样本 0 崩溃且有提示；1000 次强杀写不损坏；0 注册表写入 | `cargo test -p digital-ui config::tests` 10/10 通过（损坏 JSON/类型错误/未知键保留/原子写/BOM/主题往返） | 损坏样本与原子写单测通过；1000 次强杀与 Process Monitor 注册表 0 写入未测 |
-| SUP-09 | 三向复制粘贴往返一致；20 例恶意/随机文本 0 panic | 未测（`document.rs` 有 `copy_selection`/`paste`，但未找到三向往返/恶意输入测试） | 未测：需剪贴板真机与安全解析测试 |
+| SUP-06 | Conway 1080p 平移缩放 ≥60 fps；5000/5000 实时高亮 ≥60 fps；冷开 ≤500 ms | 无头部分（S29，release 空载）：5000 元件+5000 导线场景构建 **6.4 ms**、可见裁剪 **0.025 ms**（可见 145/5000=2.9%）、裁剪后 draw list **0.23 ms**（1,695 命令）、fit-all **3.43 ms**（15,556 命令）、1000 次命中 **124 ms**（124 µs/次）；Conway 无头打开修复前 release 727.3 ms（`Simulation::new` 581.8 ms，其中 `compute_pin_names` 重复加载 1,200 个 `cellLUT.dig` 占 ~360–784 ms），主代理加缓存后 debug 复测 **399.8 ms**（`Simulation::new` 开销 3.4 ms），release 待重建复测；FullAdder 6.9 ms | 无头打开路径已定位并修复瓶颈（预计 release ~300–320 ms，满足 ≤500 ms）；60 fps 真机帧时间与首窗 260 ms 仍需物理显示输出验收 |
+| SUP-07 | 故障注入 1000 次 0 损坏；3 MB 保存 ≤50 ms；崩溃恢复 100% | `cargo test -p digital-rs --test atomic_save` 12/12 通过；`python scripts/sup_kill_test.py --iterations 200`（doc 模式 200 次强杀）**0 损坏**（old=123 / new=77，临时文件残留 51 个为崩溃预期，每次清理）；`sup_bench` 6/6 通过；Conway 3.01 MB 保存 **81.0 ms**（debug，`to_xml` 51.4 ms） | 200 次强杀 0 损坏；1000 次可用 `--iterations 1000` 复跑；3 MB 保存 debug 未达 50 ms（release 未测）；恢复面板未测 |
+| SUP-08 | 20 种损坏样本 0 崩溃且有提示；1000 次强杀写不损坏；0 注册表写入 | `python scripts/sup_kill_test.py --iterations 200`（config 模式 200 次强杀）**0 损坏**（old=105 / new=95，临时文件残留 128 个为崩溃预期）；`sup_bench::corrupt_config_samples_do_not_panic_and_report` **24 样本**：22 解析损坏备份恢复 + 2 非法 UTF-8 读错误有提示，0 panic；`cargo test -p digital-ui config::tests` 10/10 通过 | 20+ 损坏样本 0 崩溃且有提示；200 次强杀 0 损坏；1000 次可复跑；Process Monitor 注册表 0 写入未测 |
+| SUP-09 | 三向复制粘贴往返一致；20 例恶意/随机文本 0 panic | `sup_bench::clipboard_roundtrip_three_way` 通过（copy_selection → XML → from_xml → paste 往返一致，含 FullAdder 语料若存在）；`malicious_and_random_xml_never_panics` **123 例**（23 命名 + 100 随机）0 panic；`SchematicDocument::open` 非法 UTF-8 返回 Err | XML 往返一致与 0 panic 达标；缺口：`ClipboardFragment` 无 `from_xml`/`to_xml`（测试用 `SchematicDocument::from_xml`+`copy_selection` 等价路径）；原版 Digital 真机剪贴板三向与多格式（JSON/SVG/PNG）未测 |
 | SUP-10 | 死循环插件 ≤100 ms 中止且 UI 不卡；卸载内存回落；10 次热重载无泄漏 | `cargo test -p digital-plugin-host` 25/25 通过（含 `call_loop_is_aborted_by_epoch_deadline`、`registry_hot_reload_swaps_module_atomically`、能力授权/撤销） | 沙箱中止与热重载逻辑通过；UI 帧率与卸载内存回落未测（需 GUI/进程内存采样） |
-| SUP-11 | 10 处语法错误一次报 ≥8 处；JSON 过 schema；默认文本黄金 100% | `cargo test -p digital-hgs` 58/58 通过（含解析错误、位置列号、运行期错误）；`cargo test -p digital-cli` 38/38 通过（含 `cli_golden` 17 项） | 现有解析/黄金测试通过；多错恢复 ≥8 处与 `--diagnostics=json` 未找到实现/测试（未测） |
+| SUP-11 | 10 处语法错误一次报 ≥8 处；JSON 过 schema；默认文本黄金 100% | `cargo test -p digital-hgs` **65/65** 通过（新增 `sup11_diagnostics` 7 项：程序 10 错报 **10** 处、模板 10 错报 **10** 处、1-based 行列 span、JSON schema 校验、默认单错文本 7 例 + 模板 1 例 100% 一致、词法错误恢复）；`cargo test -p digital-cli` **43/43** 通过（新增 `--diagnostics=json` 开关与 6 项单测，错误输出 JSON 数组并提取 HGS `(line N)`，默认输出不变） | HGS 多错 ≥8、JSON schema、默认文本黄金达标；CLI 未依赖 digital-hgs，无法直接跑多错诊断（仅格式化单错/测试错误）；GUI 波浪线/错误面板与 10 万行 HDL ≤200 ms 未测 |
 | SUP-12 | 打开 ≤50 ms；241 元件搜索首结果 ≤20 ms；0 空条目 | `cargo test -p digital-ui help::tests` 15/15 通过（含 `open_and_search_performance_sanity`：打开 <50 ms、搜索 <20 ms、241 元件；`component_entries_are_complete`、`all_entries_are_bilingual_and_unique`） | 达标（单测内计时） |
 | SUP-13 | 7 语言占位符 0 缺失；切换后 5 屏无残留；zh 无英文回退 | `python scripts/check_lang.py`：ok（1634 键、7 语言、zh 100%、0 占位符差异）；`python scripts/check_i18n.py`：**失败**（`crates/app/src/test_editor_view.rs: unknown i18n key test_editor.unnamed`） | 语言包门禁通过；新 UI 键门禁因另一子代理新增键未登记而失败（非本任务文件）；运行时切换 5 屏未测（GUI） |
 | SUP-14 | examples ≤10 s；dig/test ≤15 s；默认 stdout 与 oracle 100% 一致；超时 2 s 中止 | examples **27.67 s**（jobs=4；串行 37.53 s；`sync.dig` 22.26 s）；dig/test **9.84 s**（jobs=4；串行 14.16 s；176 过 + 4 预期失败，退出码 0 差异）；`cargo test -p digital-cli --test sup14_timeout` 1/1 通过（0.2 s 超时用例 0.21 s 内中止并继续） | dig/test 达标；examples 未达 10 s（`sync.dig` 单文件 22.26 s / 1.07 GB 峰值，去掉它按 sum/4 估算约 9.3 s）；stdout/退出码与基线 0 差异；超时达标 |
@@ -352,8 +352,13 @@
 
 ### 7.6 未测项与原因
 
-- GUI 真机项：SUP-06 60 fps、SUP-17 IME/DPI/Narrator、SUP-16 标签/会话/命令面板计时、SUP-05 导出 PNG 与屏幕一致、SUP-10 UI 帧率与卸载内存、SUP-15 实时时钟（未实现）、SUP-18 宽位宽（未实现，D-04 待确认）。
-- 故障注入/长时项：SUP-07 1000 次强杀与恢复面板、SUP-08 1000 次强杀与注册表 0 写入、SUP-09 剪贴板三向与恶意输入、SUP-11 多错恢复 ≥8 处与 JSON schema、SUP-03 10k 撤销计时、SUP-04 1000 万样本帧时间。
+- GUI 真机项：SUP-06 60 fps、SUP-17 IME/DPI/Narrator、SUP-16 标签/会话/命令面板计时、SUP-05 导出 PNG 与屏幕一致、SUP-10 UI 帧率与卸载内存、SUP-15 实时时钟（未实现）、SUP-18 宽位宽（未实现，D-04 待确认）。S27 真机 GUI 验证（2026-12-25，报告 `E:/digital-rs-target/round5_gui_report.md`）已覆盖新 UI 主界面/6 菜单/命令面板/9 新视图/7 覆盖层/多窗口/演示/锁定/收藏/关闭确认/更新检查/外设（Telnet 示例仿真），发现并修复 H1–H4/M1–M3/L1–L6（`5f706d7`：交通灯关闭走未保存确认、覆盖层关闭回焦画布与命令面板打开视图自动聚焦、画布仅交互时吞 Esc、覆盖层尺寸按视口钳制、主窗口 DPI 二次缩放、外设窗口钳制到根边界、卡诺图角标列宽、命令面板关键字、收藏编号、数据编辑器元件校验、Probe 命名信号优先、状态栏锁定/错误本地化）；仍未测：拖放打开、更新检查成功路径、除 Telnet/Terminal/Keyboard/Probe 外的外设窗口、各视图深度编辑交互。
+- SUP-03：FSM 编辑器撤销/重做未实现（`fsm_view.rs` 无撤销栈，`app.rs` 的 Ctrl+Z/Ctrl+Y 只作用于主文档）；2,000 元件大文档 undo p95 debug 38.1 ms → release 32.6 ms（超 16 ms）→ `119b0b8` 优化后 release **undo p95 3.2 ms / redo 4.5 ms**（≤16 ms 达标；`DigFile::circuit` 无 reference 快速路径 + undo/redo `mem::replace` 交换根）；10k 编辑 32 元件文档 release undo p95 0.062 ms / redo 0.058 ms；1,000 步撤销/重做内存增量 ≤50 MB 未测。
+- SUP-04：采样开销端到端（with-recorder）计时受共享机器噪声影响，隔离测量 0.15–0.17%；GUI 帧上屏（含渲染）未测，仅无头帧读。
+- SUP-07：1,000 次强杀未跑（脚本支持 `--iterations 1000`，本次 200 次/模式）；3 MB 保存 release ≤50 ms 未测（debug 81 ms）；恢复面板未测。
+- SUP-08：1,000 次强杀未跑（同上）；Process Monitor 验证注册表 0 写入未测（代码路径不写注册表）；非法 UTF-8 配置走读错误提示但不生成 `.corrupt` 备份（`config.rs` 现状）。
+- SUP-09：原版 Digital 真机剪贴板三向（Rust↔Java）未测；多格式剪贴板（JSON/SVG/PNG）未测；`ClipboardFragment` 缺 `from_xml`/`to_xml` API（测试用 `SchematicDocument::from_xml` + `copy_selection` 等价路径）。
+- SUP-11：CLI 未依赖 digital-hgs，`--diagnostics=json` 目前只格式化 CLI/测试错误（含 HGS `(line N)` 提取），不能在 CLI 内一次报多处 HGS 语法错误；GUI 波浪线/错误面板未测；测试向量/VHDL/Verilog 模板多错与 10 万行 HDL 解析 ≤200 ms 未测（本次覆盖 HGS 程序与 HGS 模板）。
 - 内核吞吐口径：`sup01_throughput` 以 `steps × stats_entries` 估算节点更新；Adder8bit 14.78 M/s 达标，但小电路（5 节点）仅 3.75 M/s，说明每步调度开销在小电路上占主导；更严格的口径需专门微基准。
 
 ### 7.7 本次改动文件（S23）
@@ -365,3 +370,35 @@
 - `crates/digital-hdl/src/{vhdl.rs,verilog.rs,model.rs}`（5 处缺陷修复，超出原文件清单，已向主代理报告）；
 - `docs/design/surpass.md`（本节）。
 - 第四轮主代理补充：`crates/digital-components/src/elements.rs` 实现 `RS_FF`/`RS_FF_AS`/`BitCount`/`Seven-Seg`/`Seven-Seg-Hex`/`SixteenSeg`/`LightBulb`/`AsyncSeq` 与 `element_stats` 条目（`stats` 177→188/189 精确、0 未支持、1 同错误、0 差异）；`crates/app/src/library.rs` 加入 `RS_FF`/`RS_FF_AS`；`crates/digital-ui/src/i18n.rs` 补齐 `test_editor.unnamed` 等键。
+
+### 7.8 S26 实测明细（SUP-03/04/07/08/09/11，2026-12-25）
+
+- 环境：同 §7 基准机；共享 `E:/digital-rs-target`（dev profile `opt-level=1`；release 仅 `digital-core` 测试可构建，`digital-rs` release 测试因 `release/digital-rs.exe` 被其他进程占用未能链接）。
+- SUP-03（`crates/app/tests/sup_bench.rs`）：
+  - `undo_redo_after_10k_history_under_16ms`：32 元件文档 10,000 次 `set_element_attribute`（4.7 s），保留 200 条历史；undo 中位 0.35 ms / p95 0.43 ms / max 0.88 ms；redo 中位 0.35 ms / p95 0.41 ms / max 0.64 ms；200 次 undo 后 XML 与 200 次 redo 后 XML 均精确还原。
+  - `undo_redo_on_large_document_budget`：2,000 元件 + 2,000 导线文档 undo/redo p95 38.1 ms / max 41.6 ms（debug，超 16 ms；release 未复测）。
+  - FSM 撤销：`fsm_view.rs` 无 undo/redo 字段或方法；`app.rs` 的 `C::Undo`/`C::Redo` 只调用 `self.doc.undo()/redo()`，FSM 视图未接入。
+- SUP-04（`crates/digital-core/tests/sup_samples.rs`，debug / release）：
+  - 10M×4 列全保留：记录 651 ms（65 ns/样本）/ 774 ms（77 ns/样本；另次 552 ms）；snapshot p95 0.11 / 0.20 ms；1920 样本帧读 p95 0.57 / 0.85 ms。
+  - 10M 滚动 1M 窗口：记录 504 ms（50 ns/样本）/ 526 ms（53 ns/样本）；snapshot p95 0.017 / 0.018 ms；帧读 p95 0.47 / 0.35 ms。
+  - 零拷贝：1M×4 snapshot 0.03 / 0.05 ms vs 全量拷贝 15.8 / 47.4 ms（502× / 905×）；100 次重绘 snapshot p95 0.009 / 0.030 ms；版本化隔离与 `Arc::make_mut` 单块复制验证通过。
+  - 采样开销：64 节点链 20k 步，3 列 `record_model` 0.86 / 0.61 ms vs 步进 493 / 418 ms（0.17% / 0.15%）；端到端 with-recorder 计时受共享机器噪声影响（-20% / -16%，仅作参考）。
+- SUP-07/08（`scripts/sup_kill_test.py`，`--iterations 200 --skip-ui-config-tests`，46.75 s）：
+  - doc 模式 200 次强杀：old=123 / new=77 / corrupt=0；临时文件残留 51 个（崩溃预期，脚本逐次清理）。
+  - config 模式 200 次强杀：old=105 / new=95 / corrupt=0；临时文件残留 128 个。
+  - 损坏配置样本：`sup_bench::corrupt_config_samples_do_not_panic_and_report` 24 例（22 解析损坏备份恢复 + 2 非法 UTF-8 读错误提示），0 panic；`cargo test -p digital-ui config::tests` 10/10 通过。
+- SUP-09（`sup_bench.rs`）：`clipboard_roundtrip_three_way` 通过（含 FullAdder 语料若存在）；`malicious_and_random_xml_never_panics` 23 命名 + 100 随机 = 123 例 0 panic；非法 UTF-8 文件 `open` 返回 Err。
+- SUP-11（`crates/digital-hgs`、`crates/digital-cli`）：
+  - `cargo test -p digital-hgs` 65/65 通过；`sup11_diagnostics` 7 项：程序 10 错报 10 处、模板 10 错报 10 处、1-based 行列 span、JSON schema 校验、默认单错文本 7 例 + 模板 1 例 100% 一致、块内恢复、词法错误恢复。
+  - `cargo test -p digital-cli` 43/43 通过；`--diagnostics=json` 新增 6 项单测（缺失文件 schema、无测试用例、非法值、HGS 行号提取、默认输出不变）。
+- 本次改动文件：`crates/app/tests/sup_bench.rs`（新）、`crates/digital-core/tests/sup_samples.rs`（新）、`crates/digital-hgs/src/{lexer.rs,parser.rs,lib.rs}`、`crates/digital-hgs/tests/sup11_diagnostics.rs`（新）、`crates/digital-cli/src/lib.rs`、`scripts/sup_kill_test.py`（新）、`docs/design/surpass.md`（本节）。
+
+### 7.9 S29 NFR 基准明细（SUP-01/06/17 无头部分，2026-12-25）
+
+- 5000/5000 场景（`crates/digital-scene/tests/nfr_5000.rs`，release 空载复测）：构建 6.4 ms、裁剪 0.029 ms、裁剪后 draw list 0.35 ms（1,755 命令）、fit-all 4.32 ms（15,556 命令）、1000 次命中 131.6 ms（131.6 µs/次）；首次 release 6.4/0.025/0.23/3.43/124 ms；debug 15.2/0.109/0.49/7.80/533 ms。
+- 启动/打开路径（`crates/app/tests/nfr_startup.rs`）：Conway 修复前 release 中位 727.3 ms（解析 115.2、库 5.6、纯模型 152.8、`Simulation::new` 581.8、场景 29.9、首帧 draw 1.9）；根因 `simulation.rs::compute_pin_names` 对 1,200 个 `cellLUT.dig` 实例逐个 `library.load`；加缓存后 debug 399.8 ms，release 复测 **312.8–340.6 ms**（解析 115–130、库 6.3–6.7、模型 154–216、`Simulation::new` 152–174、场景 29–33、首帧 draw 1.4–2.1）；FullAdder 7.0 ms。
+- CLI（`scripts/nfr_bench.py`，release 空载 7 次复测，`git_head=119b0b8`）：CLI 启动 33.5 ms / 9.1 MB；FullAdder test **45.5 ms** / 9.9 MB（SUP-01 ≤150 ms 达标）；Conway svg 1162.2 ms / 48.0 MB / 输出 6,010,158 B；Conway stats **294.8 ms** / 76.1 MB（SUP-01 ≤500 ms 达标）；`all_targets_met=true`（首次 release 41.3/48.6/1357.4/320.4 ms）。
+- DPI/缩放：`crates/digital-ui/src/tokens.rs` 新增 `dpi_scale_contract_keeps_min_font_and_proportional_layout`（12 px 最小字号、100/150/200% 线性缩放、主题无关）；主代理把 `app.rs` 菜单快捷键/元件库分类/状态栏与 `digital-scene/src/draw.rs` 画布标签/引脚名统一到 ≥12 px（元件名 13 px）。
+- IME/快捷键守卫：`crates/app/src/text_input.rs` 新增 3 测试（组合期间抑制 Changed/Submitted、TextInput 焦点下 11 个画布单键/space/escape/数字/F4–F11 不触发、Ctrl 和弦白名单）。
+- 未测（需真机）：SUP-06 60 fps 帧时间/首窗 260 ms、SUP-17 微软拼音 0 误触发/200% DPI 截图/Narrator、SUP-16 标签切换/命令面板计时、GUI 峰值内存。
+- 报告：`E:/digital-rs-target/round5_nfr_report.md`、`E:/digital-rs-target/nfr_bench.json`。
