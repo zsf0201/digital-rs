@@ -58,8 +58,26 @@ jobs:
           $code = $LASTEXITCODE
           Write-Output $out
           if ($code -ne 0) {
-            $lines = $out -split "`r?`n" | Where-Object { $_ -match 'FAILED|panicked at|^error(\[|:)' } | Select-Object -First 30
-            foreach ($l in $lines) { Write-Output "::error::$($l.Trim())" }
+            $all = $out -split "`r?`n"
+            $picked = New-Object System.Collections.Generic.List[string]
+            for ($i = 0; $i -lt $all.Count -and $picked.Count -lt 10; $i++) {
+              $l = $all[$i]
+              if ($l -cmatch '^test .* \.\.\. FAILED$' -or $l -cmatch '^test result: FAILED' -or $l -cmatch 'panicked at' -or $l -cmatch '^error(\[|:)' -or $l -cmatch '^failures:$') {
+                $picked.Add($l.Trim())
+                if ($l -cmatch '^failures:$') {
+                  $j = $i + 1
+                  while ($j -lt $all.Count -and $all[$j].Trim().Length -gt 0 -and $picked.Count -lt 10) {
+                    $picked.Add($all[$j].Trim())
+                    $j++
+                  }
+                }
+              }
+            }
+            if ($picked.Count -eq 0) {
+              $tail = $all | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -Last 10
+              foreach ($t in $tail) { $picked.Add($t.Trim()) }
+            }
+            foreach ($p in ($picked | Select-Object -First 10)) { Write-Output "::error::$p" }
             exit $code
           }
 
