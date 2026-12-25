@@ -16,6 +16,31 @@ use digital_core::model::{
 use digital_core::testing_parser::JavaRandom;
 use digital_formats::DigElement;
 
+/// Java `Math.random() < 0.5` used by the RS flip-flops' undefined states.
+fn random_bit() -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0);
+    let mut cur = STATE.load(Ordering::Relaxed);
+    loop {
+        let mut x = if cur == 0 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0x9E37_79B9_7F4A_7C15)
+                | 1
+        } else {
+            cur
+        };
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        match STATE.compare_exchange_weak(cur, x, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 63) != 0,
+            Err(v) => cur = v,
+        }
+    }
+}
+
 /// Java `Statistics` contribution of one element, using the model node class
 /// simple name and the `Countable` getters (`data_bits`, `inputs`, `addr_bits`).
 fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
@@ -28,6 +53,7 @@ fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
             StatsEntry::countable(name, bits, input_count as u32, 0)
         }
         "Not" => StatsEntry::countable("Not", bits, 1, 0),
+        "BitCount" => StatsEntry::countable("BitCount", bits, 0, 0),
         "Add" | "Sub" | "Mul" | "Neg" | "Comparator" => StatsEntry::countable(name, bits, 0, 0),
         "Multiplexer" => {
             let sel = a.int_or("Selector Bits", 1).clamp(0, 8) as u32;
@@ -46,6 +72,8 @@ fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
         "D_FF_AS" => StatsEntry::countable("FlipflopDAsync", bits, 0, 0),
         "JK_FF" => StatsEntry::plain("FlipflopJK"),
         "JK_FF_AS" => StatsEntry::plain("FlipflopJKAsync"),
+        "RS_FF" => StatsEntry::plain("FlipflopRS"),
+        "RS_FF_AS" => StatsEntry::plain("FlipflopRSAsync"),
         "T_FF" => StatsEntry::plain("FlipflopT"),
         "Counter" => StatsEntry::plain("Counter"),
         "CounterPreset" => StatsEntry::plain("CounterPreset"),
@@ -664,6 +692,136 @@ impl Node for FfBitNode {
             changed.push(self.qn);
         }
         Ok(changed)
+    }
+}
+
+struct RsFfNode {
+    s: SignalId,
+    clk: SignalId,
+    r: SignalId,
+    q: SignalId,
+    qn: SignalId,
+    out: bool,
+    last_clock: bool,
+}
+
+impl Node for RsFfNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let clock = signals[self.clk].get_bool();
+        if clock && !self.last_clock {
+            let s = signals[self.s].get_bool();
+            let r = signals[self.r].get_bool();
+            if s {
+                if r {
+                    self.out = random_bit();
+                } else {
+                    self.out = true;
+                }
+            } else if r {
+                self.out = false;
+            }
+        }
+        self.last_clock = clock;
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.q, self.out)?;
+        ctx.set_bool(signals, self.qn, !self.out)
+    }
+
+    /// Java `FlipflopBit.registerNodes` probe setter.
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.out = value != 0;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(u64::from(self.out), 0)? {
+            changed.push(self.q);
+        }
+        if signals[self.qn].set_value_hz(u64::from(!self.out), 0)? {
+            changed.push(self.qn);
+        }
+        Ok(changed)
+    }
+}
+
+struct RsFfAsyncNode {
+    s: SignalId,
+    r: SignalId,
+    q: SignalId,
+    qn: SignalId,
+    q_val: bool,
+    qn_val: bool,
+}
+
+impl Node for RsFfAsyncNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        let s = signals[self.s].get_bool();
+        let r = signals[self.r].get_bool();
+        if s {
+            if r {
+                self.q_val = false;
+                self.qn_val = false;
+            } else {
+                self.q_val = true;
+                self.qn_val = false;
+            }
+        } else if r {
+            self.q_val = false;
+            self.qn_val = true;
+        } else if !self.q_val && !self.qn_val {
+            if random_bit() {
+                self.q_val = true;
+            } else {
+                self.qn_val = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set_bool(signals, self.q, self.q_val)?;
+        ctx.set_bool(signals, self.qn, self.qn_val)
+    }
+
+    /// Java `FlipflopBit.registerNodes` probe setter.
+    fn set_probe_value(
+        &mut self,
+        signals: &mut [Signal],
+        value: u64,
+        _high_z: u64,
+    ) -> CoreResult<Vec<SignalId>> {
+        self.q_val = value != 0;
+        self.qn_val = !self.q_val;
+        let mut changed = Vec::new();
+        if signals[self.q].set_value_hz(u64::from(self.q_val), 0)? {
+            changed.push(self.q);
+        }
+        if signals[self.qn].set_value_hz(u64::from(self.qn_val), 0)? {
+            changed.push(self.qn);
+        }
+        Ok(changed)
+    }
+}
+
+struct BitCountNode {
+    input: SignalId,
+    out: SignalId,
+    value: u64,
+}
+
+impl Node for BitCountNode {
+    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        self.value = u64::from(signals[self.input].value.count_ones());
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        ctx.set(signals, self.out, self.value)
     }
 }
 
@@ -1880,6 +2038,55 @@ pub fn instantiate(
             }
             Ok(())
         }
+        "Seven-Seg" => {
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let label = a.label();
+            if !label.trim().is_empty() {
+                model.add_output(inputs[0], &label, None);
+            }
+            Ok(())
+        }
+        "Seven-Seg-Hex" => {
+            check_bits(&model.signals[inputs[0]], 4)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            let label = a.label();
+            if !label.trim().is_empty() {
+                model.add_output(inputs[0], &label, None);
+            }
+            Ok(())
+        }
+        "SixteenSeg" => {
+            check_bits(&model.signals[inputs[0]], 16)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            let label = a.label();
+            if !label.trim().is_empty() {
+                model.add_output(inputs[0], &label, None);
+            }
+            Ok(())
+        }
+        "BitCount" => {
+            let bits = a.bits();
+            check_bits(&model.signals[inputs[0]], bits)?;
+            check_bits(
+                &model.signals[outputs[0]],
+                digital_core::bits::bin_ln2(bits as u64),
+            )?;
+            let node = BitCountNode {
+                input: inputs[0],
+                out: outputs[0],
+                value: 0,
+            };
+            model.add_node(inputs, Box::new(node));
+            Ok(())
+        }
+        "LightBulb" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            check_bits(&model.signals[inputs[1]], 1)?;
+            Ok(())
+        }
+        "AsyncSeq" => Ok(()),
         "NotConnected" => {
             let out = outputs[0];
             let s = &mut model.signals[out];
@@ -2238,6 +2445,65 @@ pub fn instantiate(
                 async_clr: None,
             };
             let nid = model.add_node(&inputs[1..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
+            Ok(())
+        }
+        "RS_FF" => {
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let out = a.int_or("Default", 0) > 0;
+            {
+                let s0 = &mut model.signals[outputs[0]];
+                s0.value = u64::from(out);
+                s0.high_z = 0;
+            }
+            {
+                let s1 = &mut model.signals[outputs[1]];
+                s1.value = u64::from(!out);
+                s1.high_z = 0;
+            }
+            let node = RsFfNode {
+                s: inputs[0],
+                clk: inputs[1],
+                r: inputs[2],
+                q: outputs[0],
+                qn: outputs[1],
+                out,
+                last_clock: false,
+            };
+            let nid = model.add_node(&inputs[1..2], Box::new(node));
+            if a.bool_or("valueIsProbe", false) {
+                model.add_probe_signal(outputs[0], &a.label(), nid, None);
+            }
+            Ok(())
+        }
+        "RS_FF_AS" => {
+            for &i in inputs {
+                check_bits(&model.signals[i], 1)?;
+            }
+            let out = a.int_or("Default", 0) > 0;
+            {
+                let s0 = &mut model.signals[outputs[0]];
+                s0.value = u64::from(out);
+                s0.high_z = 0;
+            }
+            {
+                let s1 = &mut model.signals[outputs[1]];
+                s1.value = u64::from(!out);
+                s1.high_z = 0;
+            }
+            let node = RsFfAsyncNode {
+                s: inputs[0],
+                r: inputs[1],
+                q: outputs[0],
+                qn: outputs[1],
+                q_val: out,
+                qn_val: !out,
+            };
+            let nid = model.add_node(&inputs[0..2], Box::new(node));
             if a.bool_or("valueIsProbe", false) {
                 model.add_probe_signal(outputs[0], &a.label(), nid, None);
             }

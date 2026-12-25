@@ -169,6 +169,13 @@ pub const BUILTINS: &[Builtin] = &[
         Sequential,
         "jk flip flop async set clear"
     ),
+    builtin!("RS_FF", "RS Flip-Flop", Sequential, "rs flip flop sr latch"),
+    builtin!(
+        "RS_FF_AS",
+        "RS Flip-Flop (async)",
+        Sequential,
+        "rs flip flop async sr latch"
+    ),
     builtin!("T_FF", "T Flip-Flop", Sequential, "t flip flop toggle"),
     builtin!("Monoflop", "Monoflop", Sequential, "monoflop one shot"),
     builtin!("Counter", "Counter", Sequential, "counter binary"),

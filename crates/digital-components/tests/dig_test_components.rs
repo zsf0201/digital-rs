@@ -197,6 +197,99 @@ fn jk_ff_as_async_set_wins_over_clr() {
 }
 
 #[test]
+fn rs_ff_clocked_set_reset_hold() {
+    let mut c = C::default();
+    let f = c.add("RS_FF", (200, 200), vec![]);
+    c.in_at("S", c.p(f, "S"), None);
+    c.in_at("C", c.p(f, "C"), None);
+    c.in_at("R", c.p(f, "R"), None);
+    c.out_at("Q", c.p(f, "Q"), None);
+    c.out_at("NQ", c.p(f, "~Q"), None);
+    c.assert_pass(
+        "S C R Q NQ\n\
+         1 0 0 0 1\n\
+         1 1 0 1 0\n\
+         0 1 0 1 0\n\
+         0 0 0 1 0\n\
+         0 1 1 0 1\n\
+         0 1 0 0 1\n\
+         1 0 0 0 1\n\
+         1 1 0 1 0\n",
+    );
+
+    let mut c = C::default();
+    let f = c.add("RS_FF", (200, 200), vec![("Default", "int", "1")]);
+    c.in_at("S", c.p(f, "S"), None);
+    c.in_at("C", c.p(f, "C"), None);
+    c.in_at("R", c.p(f, "R"), None);
+    c.out_at("Q", c.p(f, "Q"), None);
+    c.out_at("NQ", c.p(f, "~Q"), None);
+    c.assert_pass("S C R Q NQ\n0 0 0 1 0\n0 1 1 0 1\n");
+}
+
+#[test]
+fn rs_ff_as_level_sensitive_set_reset_both() {
+    let mut c = C::default();
+    let f = c.add("RS_FF_AS", (200, 200), vec![]);
+    c.in_at("S", c.p(f, "S"), None);
+    c.in_at("R", c.p(f, "R"), None);
+    c.out_at("Q", c.p(f, "Q"), None);
+    c.out_at("NQ", c.p(f, "~Q"), None);
+    c.assert_pass(
+        "S R Q NQ\n\
+         0 0 0 1\n\
+         1 0 1 0\n\
+         0 0 1 0\n\
+         0 1 0 1\n\
+         1 1 0 0\n",
+    );
+}
+
+#[test]
+fn bit_count_and_seven_seg_displays() {
+    let mut c = C::default();
+    let b = c.add("BitCount", (200, 200), vec![("Bits", "int", "4")]);
+    c.in_at("X", c.p(b, "in"), Some("4"));
+    c.out_at("Y", c.p(b, "out"), Some("3"));
+    c.assert_pass("X Y\n0 0\n1 1\n3 2\n7 3\n15 4\n");
+
+    let mut c = C::default();
+    let s = c.add("Seven-Seg", (400, 400), vec![("Label", "string", "SEG")]);
+    let a = c.p(s, "a");
+    c.add("In", (a.0, a.1 - 60), vec![("Label", "string", "A")]);
+    c.w((a.0, a.1 - 60), a);
+    for pin in ["b", "c", "d"] {
+        let p = c.p(s, pin);
+        c.add("Ground", (p.0, p.1 - 60), vec![]);
+        c.w((p.0, p.1 - 60), p);
+    }
+    for pin in ["e", "f", "g", "dp"] {
+        let p = c.p(s, pin);
+        c.add("Ground", (p.0, p.1 + 60), vec![]);
+        c.w((p.0, p.1 + 60), p);
+    }
+    c.assert_pass("A SEG\n0 0\n1 1\n");
+
+    let mut c = C::default();
+    let s = c.add(
+        "Seven-Seg-Hex",
+        (400, 400),
+        vec![("Label", "string", "HEX")],
+    );
+    let d = c.p(s, "d");
+    c.add(
+        "In",
+        (d.0, d.1 + 60),
+        vec![("Label", "string", "D"), ("Bits", "int", "4")],
+    );
+    c.w((d.0, d.1 + 60), d);
+    let dp = c.p(s, "dp");
+    c.add("Ground", (dp.0, dp.1 + 60), vec![]);
+    c.w((dp.0, dp.1 + 60), dp);
+    c.assert_pass("D HEX\n0 0\n5 5\n15 15\n");
+}
+
+#[test]
 fn bit_selector_and_priority_encoder() {
     let mut c = C::default();
     let b = c.add(
