@@ -279,7 +279,7 @@
 
 | 编号 | 验收指标（§3 目标） | 本次实测（2026-12-25） | 结论 / 说明 |
 |---|---|---|---|
-| SUP-01 | FullAdder test ≤150 ms；examples ≤25 s；Conway stats ≤500 ms；release 内核吞吐 ≥10 M 节点更新/秒 | FullAdder **71.0 ms**（p95 93.1）；examples **27.67 s**（jobs=4，98/98 通过）；Conway stats **exit 200**（405 ms 时因 `RS_FF` 未实现失败）；Adder8bit 吞吐 **14.78 M** 节点更新/秒（release，60 可计数元件，20 万步 812 ms） | FullAdder 达标；吞吐达标（按 `steps × stats_entries` 口径）；examples 未达 25 s（`processor/VGA/sync.dig` 单文件 22.26 s / 峰值 1.07 GB）；Conway stats 因 `RS_FF` 缺口无法完成 |
+| SUP-01 | FullAdder test ≤150 ms；examples ≤25 s；Conway stats ≤500 ms；release 内核吞吐 ≥10 M 节点更新/秒 | FullAdder **71.0 ms**（p95 93.1）；examples **27.67 s**（jobs=4，98/98 通过）；Conway stats 修复前 405 ms 时因 `RS_FF` 未实现失败，第四轮补齐 `RS_FF` 后 release 中位数 **450.0 ms**（p95 561.8 ms，exit 0，与 Java 输出精确一致；`stats` 188/189 精确）；Adder8bit 吞吐 **14.78 M** 节点更新/秒（release，60 可计数元件，20 万步 812 ms） | FullAdder 达标；吞吐达标（按 `steps × stats_entries` 口径）；examples 未达 25 s（`processor/VGA/sync.dig` 单文件 22.26 s / 峰值 1.07 GB）；Conway stats 已由第四轮 `4fbbc63` 补齐 `RS_FF` 后通过 |
 | SUP-02 | 同 seed 10 次逐字节一致；3 个构造环 100% 定位；默认行为不变 | `cargo test -p digital-core --test noise_oscillation` 6/6 通过（`seeded_noise_is_reproducible`、`inverter_ring_report_has_period_and_cycle`、`two_node_odd_ring_report_has_period_four`、`branch_that_joins_late_is_reported_as_growing`、`monotonic_counter_is_reported`、`splitmix64_matches_reference_sequence`）；CLI 尚无 `--noise-seed` 参数（源码检索 0 处） | 核心 API 与 3 类环诊断通过；CLI 开关未接线，默认路径未做 10 次逐字节 CLI 对拍 |
 | SUP-03 | 1 万条历史后单次撤销 ≤16 ms；FSM 支持 Ctrl+Z/Ctrl+Y | 未测（无无头 10k 撤销基准；`document.rs` 有撤销/重做单测但无计时） | 未测：需文档级基准；FSM 撤销实现未在本次范围核验 |
 | SUP-04 | 100 万样本采样开销 <5%；重绘 0 次整表克隆；1000 万样本 <16 ms/帧 | `cargo test -p digital-core --test recorder` 10/10 通过；`million_samples_sanity` 100 万样本（2 列）耗时 **0.11 s**（debug/opt-level 1，含 100 万滚动覆盖） | 100 万样本记录通过；采样开销百分比与 1000 万样本帧时间未测（需 GUI 帧基准） |
@@ -307,7 +307,7 @@
 | `CLI stats -dig combinatorial/FullAdder.dig` | 110.5 ms | 238.1 ms | 0 | 10.7 MB | Java 2002 ms |
 | `CLI test -circ processor/ProcessorTest.dig` | 1081.1 ms | 1390.2 ms | 0 | 25.5 MB | Java 1984 ms |
 | `CLI test -circ does_not_exist.dig` | 76.2 ms | 116.5 ms | 200 | 10.1 MB | Java 1233 ms |
-| `CLI stats -dig sequential/conway/Conway.dig` | 405.0 ms | 522.5 ms | 200 | 76.8 MB | 失败：`RS_FF` 未支持；Java 2358 ms |
+| `CLI stats -dig sequential/conway/Conway.dig` | 450.0 ms | 561.8 ms | 0 | 76.8 MB | 第四轮补齐 `RS_FF` 后通过（与 Java 输出精确一致）；Java 2358 ms；SUP-01 目标 ≤500 ms（中位数达标） |
 | `CLI svg -dig combinatorial/FullAdder.dig` | 52.8 ms | 57.1 ms | 0 | 10.7 MB | 输出 7,429 B |
 | `CLI svg -dig sequential/conway/Conway.dig` | 3086.7 ms | 3598.2 ms | 0 | 48.0 MB | 输出 6,010,158 B（5.73 MB）；Java 3056 ms / 5.73 MB |
 | examples 98 文件（jobs=4） | wall 27.67 s | — | 0 | 最大 1072.6 MB，中位 11.2 MB | 98 过 0 失败；sum 52.15 s；最慢 `sync.dig` 22.26 s |
@@ -348,7 +348,7 @@
 - `cargo test -p digital-hdl`：28 过（hdl_parity 17 + hdl_tests 11）；`cargo clippy -p digital-hdl --all-targets -- -D warnings` 通过。
 - `cargo test -p digital-ui`：171 过 / 3 ignored（live 单独 3 过）；clippy 仅既有 `digital-scene` 未使用依赖警告。
 - `cargo test -p digital-cli`：38 过；`cargo test -p digital-analysis`：91 过 + 新增 `sup01_throughput` 1 过（debug 与 release 均过）；`cargo test -p digital-scene`：48 过；`cargo test -p digital-hgs`：58 过；`cargo test -p digital-plugin-host`：25 过；`cargo test -p digital-core --test noise_oscillation --test recorder`：16 过；`cargo test -p digital-rs --test atomic_save`：12 过。
-- `python scripts/check_docs.py`：11 文件 / 146 ID / 0 错；`python scripts/check_lang.py`：ok；`python scripts/gen_tokens.py --check`：通过；`python scripts/check_i18n.py`：失败（`test_editor.unnamed`，另一子代理文件）。
+- `python scripts/check_docs.py`：11 文件 / 146 ID / 0 错；`python scripts/check_lang.py`：ok；`python scripts/gen_tokens.py --check`：通过；`python scripts/check_i18n.py`：通过（704 新 UI 键、1634 语言键；`test_editor.unnamed` 等键已由主代理补齐）。
 
 ### 7.6 未测项与原因
 
@@ -364,3 +364,4 @@
 - `crates/digital-analysis/tests/sup01_throughput.rs`（新，93 行）；
 - `crates/digital-hdl/src/{vhdl.rs,verilog.rs,model.rs}`（5 处缺陷修复，超出原文件清单，已向主代理报告）；
 - `docs/design/surpass.md`（本节）。
+- 第四轮主代理补充：`crates/digital-components/src/elements.rs` 实现 `RS_FF`/`RS_FF_AS`/`BitCount`/`Seven-Seg`/`Seven-Seg-Hex`/`SixteenSeg`/`LightBulb`/`AsyncSeq` 与 `element_stats` 条目（`stats` 177→188/189 精确、0 未支持、1 同错误、0 差异）；`crates/app/src/library.rs` 加入 `RS_FF`/`RS_FF_AS`；`crates/digital-ui/src/i18n.rs` 补齐 `test_editor.unnamed` 等键。

@@ -13,24 +13,12 @@
     },
     "stats": {
       "total": 189,
-      "exact": 177,
+      "exact": 188,
       "diff": 0,
-      "unsupported": 11,
+      "unsupported": 0,
       "both_error": 1,
       "error_mismatch": 0,
-      "unsupported_files": [
-        "74xx/counter.dig",
-        "74xx/traficDiodeInv.dig",
-        "74xx/traficInv.dig",
-        "combinatorial/MultiplyTest.dig",
-        "generic/modify/Conway/discrete.dig",
-        "misc/DebugExample.dig",
-        "sequential/async/muller-pipeline.dig",
-        "sequential/async/oscillator.dig",
-        "sequential/conway/Conway.dig",
-        "sequential/conway/cell.dig",
-        "sequential/conway/descrete.dig"
-      ],
+      "unsupported_files": [],
       "diff_files": [],
       "csv_total": 2,
       "csv_exact": 2
@@ -616,24 +604,12 @@
   "stats": {
     "summary": {
       "total": 189,
-      "exact": 177,
+      "exact": 188,
       "diff": 0,
-      "unsupported": 11,
+      "unsupported": 0,
       "both_error": 1,
       "error_mismatch": 0,
-      "unsupported_files": [
-        "74xx/counter.dig",
-        "74xx/traficDiodeInv.dig",
-        "74xx/traficInv.dig",
-        "combinatorial/MultiplyTest.dig",
-        "generic/modify/Conway/discrete.dig",
-        "misc/DebugExample.dig",
-        "sequential/async/muller-pipeline.dig",
-        "sequential/async/oscillator.dig",
-        "sequential/conway/Conway.dig",
-        "sequential/conway/cell.dig",
-        "sequential/conway/descrete.dig"
-      ],
+      "unsupported_files": [],
       "diff_files": [],
       "csv_total": 2,
       "csv_exact": 2
@@ -654,9 +630,8 @@
       {
         "path": "74xx/counter.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "74xx/decimalCounter.dig",
@@ -685,16 +660,14 @@
       {
         "path": "74xx/traficDiodeInv.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "74xx/traficInv.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "cmos/CAS_RAS.dig",
@@ -981,9 +954,8 @@
       {
         "path": "combinatorial/MultiplyTest.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "combinatorial/Xor1.dig",
@@ -1096,9 +1068,8 @@
       {
         "path": "generic/modify/Conway/discrete.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "generic/modify/Conway/genCell.dig",
@@ -1219,9 +1190,8 @@
       {
         "path": "misc/DebugExample.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "misc/MIDIexample.dig",
@@ -1724,30 +1694,26 @@
       {
         "path": "sequential/async/muller-pipeline.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "sequential/async/oscillator.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "sequential/conway/Conway.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "sequential/conway/cell.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "sequential/conway/cellLUT.dig",
@@ -1758,9 +1724,8 @@
       {
         "path": "sequential/conway/descrete.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "sequential/multip_D_notWorking.dig",
@@ -1858,11 +1823,11 @@
         "match": true,
         "java_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-qrhzhhz_\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-56hunp0i\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ],
         "rust_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-qrhzhhz_\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-56hunp0i\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ]
       },
       {

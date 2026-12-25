@@ -1,8 +1,8 @@
 {
   "updated": "2026-12-25",
-  "phase": "round3-views-wiring + s11-s16-parallel",
-  "head_commit": "47d7c0d",
-  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed; round 3 wired 8 view controllers (FSM/HDL/truth table/data editor/attributes/plugin manager/help center/waveform) into app.rs, real test execution in Tests view, recorder-driven waveform view, remote control and update check; S11-S16 parallel work landed (analysis analyser/dependency/stats/builder, CLI SVG long tail, peripherals in instantiate, config reliability); 753 workspace tests pass; remaining gaps listed below",
+  "phase": "round4-s17-s23-parallel + shell wiring",
+  "head_commit": "2f872d0",
+  "overall": "G1-G6 done (modern UI shell with 8 themes in 2 families, glass skin, motion); M2-M4 feature modules landed; round 3 wired 8 view controllers into app.rs; round 4 (S17-S23) added expression/truth-table enhancements, peripheral runtime handles + PeriphView, view polish (FSM zoom/drag, TextInput search, waveform zoom/pan/cursor, data editor undo/redo, attr/HDL keyboard nav), test editor + directory test runner, find/replace + view favorites + lock mode, custom shape editor + generic args dialog + tutorial, HDL parity tests (GHDL/iverilog real compile+sim), update HTTPS fix, bench/surpass measurements; main agent implemented RS_FF/RS_FF_AS/BitCount/Seven-Seg/Seven-Seg-Hex/SixteenSeg/LightBulb/AsyncSeq and wired all new views into the shell (palette group scoring, F1/F4-F9/F11, Ctrl+0..9 favorites, close confirmation, multi-window, demo mode, lock, drag-drop, peripheral refresh); 944 workspace tests pass; stats 188/189 exact; remaining gaps listed below",
   "slices": {
     "G1": {
       "name": "design-system foundation",
@@ -159,6 +159,53 @@
       "peripheral runtime handles not exposed to GUI (Terminal/Keyboard/VGA/LedMatrix/Telnet/MIDI dialogs, Probe window/window placement not done); RotEncoder has no input pins",
       "update.rs HTTPS not tested online; CI not run on GitHub; real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 not measured; frosted theme on light wallpaper not verified",
       "remaining ANALYSE: Karnaugh map, speed test etc. (circuit builder/GAL/ATF/dependency/stats landed in 43600da)"
+    ]
+  },
+  "round4_parallel_gap_fill": {
+    "status": "landed",
+    "commits": {
+      "4fbbc63": "components: RS_FF/RS_FF_AS/BitCount/Seven-Seg/Seven-Seg-Hex/SixteenSeg/LightBulb/AsyncSeq elements + stats entries + library builtins + tests",
+      "e7fd4ab": "analysis (S17): expression ParseErrorAt/parse_expression_positioned, expression/truth module, truth_table remove/format/minimize/all_solutions; TruthView enhancements (max 10 inputs, undo/redo, add/remove IO, plain/LaTeX/HEX/CSV/compact CSV/test-case export, all solutions, behavior tests, .tru/CSV open/save); ExprView; i18n +258 keys (704 new UI keys total)",
+      "4f03374": "components (S18): PeripheralKind/State/Input/Handle/Instance, collect_peripherals, snapshot/input APIs; PeriphView (dialogs, probe rows, window placement); peripherals tests +434, peripheral_builder +54",
+      "03533e7": "ui (S19): FsmView real zoom/drag/running highlight + FsmTransform/DragPhase; PluginView/HelpView TextInput search; WaveView wheel zoom/pan/cursor drag/overview scrub; DataView undo/redo/copy-paste/error bar; AttrView/HdlView focus/Tab/keyboard/error bar",
+      "ecb7fe9": "app (S20): TestEditorView (cases, attributes, Apply/ApplyCases) + TestRunnerView (directory test run, parallel/timeout/report)",
+      "6086a0d": "app (S21): FindPanel (search/next/prev/replace/replace all/highlight/center), ViewFavorites (Ctrl+0..9 save, 0..9 restore, document persistence), lock mode in document.rs, canvas lock indicator/highlight/center/camera restore",
+      "25e5ca5": "app (S22): ShapeEditorView (CustomShapeData drawables/pins/labels), GenericDialog (generic args key/value), TutorialView (11-step tutorial)",
+      "6753015": "hdl (S23): hdl_parity 17 tests + tests/data (220 files), 5 generator fixes (testbench for newline, clock divider cin, unconnected pins, multi-line port comments, Verilog instance space); update.rs http->https via WinHTTP + 19 tests (3 live ignored); bench.py extended; surpass.md §7 measurements; sup01_throughput",
+      "5f7f4d0": "app shell: new CommandIds (NewWindow/DemoMode/ToggleLock/RunTests/TestRunner/TestEditor/ExpressionDialog/CustomShape/GenericArgs/Peripherals/Tutorial), F1/F4-F9/F11, Ctrl+0..9 favorites, palette group scoring, unsaved close confirmation overlay, multi-window, demo mode, lock, drag-drop .dig, peripheral view refresh on sim tick, Simulation::peripherals()",
+      "2f872d0": "ci: emit ::error:: annotations for failing tests"
+    },
+    "new_views": [
+      "ExprView (expression input, suggestions, truth table/circuit generation events)",
+      "PeriphView (peripheral dialogs, probe window, window placement)",
+      "TestEditorView (test case editor)",
+      "TestRunnerView (directory test runner)",
+      "FindPanel (find/replace in circuit)",
+      "ViewFavorites (view bookmarks Ctrl+0..9 / 0..9)",
+      "ShapeEditorView (custom shape editor)",
+      "GenericDialog (generic circuit arguments)",
+      "TutorialView (11-step tutorial)"
+    ],
+    "verification": {
+      "cargo_test_workspace": "944 passed / 0 failed / 3 ignored (app 265, digital-ui 171, digital-scene 48, digital-components 90, digital-hgs 58, digital-core 48, digital-fsm 43, digital-formats 31, digital-cli 38, digital-plugin-host 25, digital-hdl 28, digital-analysis 92, scene 8)",
+      "clippy": "pass (-D warnings; only pre-existing digital-ui manifest unused dependency digital-scene warning)",
+      "fmt": "pass",
+      "check_docs": "pass (11 files / 146 IDs / 0 errors)",
+      "check_i18n": "ok (704 new UI keys, 1634 lang keys)",
+      "check_lang": "ok (1634 keys, 7 languages, zh 100%)",
+      "gen_tokens_check": "pass",
+      "cli_commands": "svg default 34/34 exact, flags 30/30, default-output true, write-error true; stats 188/189 exact, unsupported 0, diff 0, both_error 1 (hdl/BASYS3_IOs.dig), error_mismatch 0, csv 2/2; run 6/6",
+      "cli_examples_baseline": "98/98 passed, exit-code 98/98",
+      "cli_dig_test_baseline": "176/180 passed, exit-code 180/180 (4 expected Java failures)",
+      "packaging": "scripts/package.ps1 -SkipInstaller -GuiSmoke exit 0; dist/Digital-RS-0.1.0-portable-win64.zip rebuilt and smoke-tested"
+    },
+    "remaining_gaps": [
+      "9 new views (expression/peripheral/test editor/test runner/find/custom shape/generic args/tutorial/close confirmation) and 7 overlay views not individually verified on real screen (compile + controller unit tests only)",
+      "PeriphView only refreshed on simulation tick; no real-screen click/input verification; drive_direct_peripherals not triggered in GUI",
+      "update.rs HTTPS verified online (3 ignored live tests) but GUI update check not verified on real screen; CI failure cause to be confirmed after push (::error:: annotations + shared PORT_TEST_LOCK added)",
+      "remaining ANALYSE: Karnaugh map, speed test etc.",
+      "real Windows IME/native dialogs/clipboard/60fps acceptance not done; SUP-01..18 measured 2026-12-25 (surpass.md §7), untested items in §7.6; frosted theme on light wallpaper not verified",
+      "HDL generic export 14 known failures; AsyncSeq is a placeholder (no async real-time clock)"
     ]
   }
 }
