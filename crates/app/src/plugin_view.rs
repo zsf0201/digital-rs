@@ -335,9 +335,20 @@ impl PluginView {
     }
 }
 
+impl Focusable for PluginView {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for PluginView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        let (overlay_w, overlay_h) = skin::fit_overlay_size(
+            window,
+            theme.layout.left_panel + theme.layout.palette_width,
+            theme.layout.row * PLUGIN_OVERLAY_ROWS,
+        );
         let props = PluginManagerProps {
             id: "plugin-view".to_owned(),
             plugins: self.plugins.clone(),
@@ -434,8 +445,8 @@ impl Render for PluginView {
         skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .w(px(theme.layout.left_panel + theme.layout.palette_width))
-            .h(px(theme.layout.row * PLUGIN_OVERLAY_ROWS))
+            .w(px(overlay_w))
+            .h(px(overlay_h))
             .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))

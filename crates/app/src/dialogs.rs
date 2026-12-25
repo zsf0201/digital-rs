@@ -245,6 +245,11 @@ impl CommandPaletteDialog {
         window.focus(&handle, cx);
     }
 
+    /// Focus handle of the palette's search input.
+    pub fn input_focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query.clear();
         self.selected = 0;

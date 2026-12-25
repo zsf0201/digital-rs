@@ -1102,11 +1102,16 @@ fn action_button(
 }
 
 impl Render for TestRunnerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
         let lang = self.lang;
         let running = self.state.running;
+        let (overlay_w, overlay_h) = skin::fit_overlay_size(
+            window,
+            theme.layout.palette_width * RUNNER_WIDTH_SCALE,
+            theme.layout.row * RUNNER_HEIGHT_ROWS,
+        );
 
         let close = widgets::button(
             &theme,
@@ -1476,8 +1481,8 @@ impl Render for TestRunnerView {
         let mut root = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .w(px(theme.layout.palette_width * RUNNER_WIDTH_SCALE))
-            .h(px(theme.layout.row * RUNNER_HEIGHT_ROWS))
+            .w(px(overlay_w))
+            .h(px(overlay_h))
             .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))

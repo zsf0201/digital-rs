@@ -357,7 +357,7 @@ impl CommandId {
             DemoMode => "demo presentation mode fullscreen f4",
             ToggleLock => "lock locked read-only protect",
             RunTests => "run tests testcases f8",
-            TestRunner => "run all tests directory f11",
+            TestRunner => "run all tests test runner directory f11",
             TestEditor => "test editor testcase vectors edit",
             ExpressionDialog => "expression boolean formula parse",
             CustomShape => "custom shape symbol editor draw",
@@ -808,6 +808,13 @@ mod tests {
         for &id in CommandId::PALETTE_ORDER {
             assert!(seen.insert(id), "duplicate palette command {id:?}");
         }
+    }
+
+    #[test]
+    fn test_runner_keywords_match_palette_phrase() {
+        let kw = CommandId::TestRunner.keywords();
+        assert!(kw.contains("test runner"));
+        assert!(kw.contains("f11"));
     }
 
     #[test]

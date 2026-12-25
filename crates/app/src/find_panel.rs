@@ -863,10 +863,15 @@ fn panel_button(
 }
 
 impl Render for FindPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let tokens = &theme.tokens;
         let lang = self.lang;
+        let (overlay_w, _) = skin::fit_overlay_size(
+            window,
+            theme.layout.palette_width * FIND_WIDTH_SCALE,
+            theme.layout.row * 4.0,
+        );
         let matches_empty = self.state.matches().is_empty();
         let has_query = !self.state.query().is_empty();
         let current = self.state.current_match().cloned();
@@ -1013,7 +1018,7 @@ impl Render for FindPanel {
             .flex_shrink_0()
             .gap(px(space::S2))
             .p(px(space::S3))
-            .w(px(theme.layout.palette_width * FIND_WIDTH_SCALE))
+            .w(px(overlay_w))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|_this, ev: &KeyDownEvent, _window, cx| {
                 if ev.keystroke.key == "escape" {

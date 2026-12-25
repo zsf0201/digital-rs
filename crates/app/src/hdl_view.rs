@@ -390,8 +390,13 @@ impl HdlView {
 }
 
 impl Render for HdlView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        let (overlay_w, overlay_h) = skin::fit_overlay_size(
+            window,
+            theme.layout.palette_width * HDL_WIDTH_SCALE,
+            theme.layout.row * HDL_HEIGHT_ROWS,
+        );
         let tokens = &theme.tokens;
         let lang = self.lang;
 
@@ -544,8 +549,8 @@ impl Render for HdlView {
         let mut root = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .w(px(theme.layout.palette_width * HDL_WIDTH_SCALE))
-            .h(px(theme.layout.row * HDL_HEIGHT_ROWS))
+            .w(px(overlay_w))
+            .h(px(overlay_h))
             .overflow_hidden();
         if let Some(handle) = &self.focus_handle {
             root = root.track_focus(handle);

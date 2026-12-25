@@ -643,13 +643,20 @@ impl SchematicCanvas {
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape" {
-            self.wire_start = None;
-            self.marquee = None;
-            self.marquee_start = None;
-            self.drag = None;
-            cx.stop_propagation();
-            cx.emit(CanvasEvent::CancelMode);
-            cx.notify();
+            let interacting = self.wire_start.is_some()
+                || self.marquee.is_some()
+                || self.marquee_start.is_some()
+                || self.drag.is_some()
+                || !matches!(self.tool, CanvasTool::Select);
+            if interacting {
+                self.wire_start = None;
+                self.marquee = None;
+                self.marquee_start = None;
+                self.drag = None;
+                cx.stop_propagation();
+                cx.emit(CanvasEvent::CancelMode);
+                cx.notify();
+            }
         }
     }
 }

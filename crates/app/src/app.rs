@@ -70,10 +70,10 @@ use digital_ui::{
 };
 use gpui::{
     AnimationExt, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, ExternalPaths,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Render, Rgba,
-    SharedString, Stateful, Subscription, TitlebarOptions, Window, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div, prelude::*,
-    px, size,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, Rgba, SharedString, Stateful, Subscription, TitlebarOptions, Window,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions,
+    div, point, prelude::*, px, size,
 };
 
 const SIM_TICK_MS: u64 = 40;
@@ -106,6 +106,61 @@ fn is_dark_window(window: &Window) -> bool {
     matches!(
         window.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// Window bounds clamped to the primary display's work area.  GPUI 0.3 reports
+/// `visible_bounds()` in logical pixels, the same unit as window geometry.
+pub(crate) fn clamped_window_bounds(cx: &App, desired_w: f32, desired_h: f32) -> Bounds<Pixels> {
+    let mut w = desired_w;
+    let mut h = desired_h;
+    let mut origin = None;
+    if let Some(display) = cx.primary_display() {
+        let visible = display.visible_bounds();
+        let avail_w = visible.size.width.as_f32();
+        let avail_h = visible.size.height.as_f32();
+        let max_w = (avail_w - 32.0).max(1080.0);
+        let max_h = (avail_h - 32.0).max(680.0);
+        w = w.min(max_w);
+        h = h.min(max_h);
+        origin = Some(point(
+            px(visible.origin.x.as_f32() + ((avail_w - w) * 0.5).max(0.0)),
+            px(visible.origin.y.as_f32() + ((avail_h - h) * 0.5).max(0.0)),
+        ));
+    }
+    match origin {
+        Some(origin) => Bounds {
+            origin,
+            size: size(px(w), px(h)),
+        },
+        None => Bounds::centered(None, size(px(w), px(h)), cx),
+    }
+}
+
+/// Maps known English model errors to localized status-bar text.
+fn localize_status_note(lang: Language, note: &str) -> String {
+    if note.starts_with("No output connected to a wire") {
+        return t(lang, "status.err_no_out").to_owned();
+    }
+    note.to_owned()
+}
+
+/// Elements whose `Data` attribute is edited by the data editor.
+fn is_data_editor_element(name: &str) -> bool {
+    matches!(
+        name,
+        "ROM"
+            | "ROMDualPort"
+            | "EEPROM"
+            | "EEPROMDualPort"
+            | "RAMDualPort"
+            | "RAMSinglePort"
+            | "RAMSinglePortSel"
+            | "RAMAsync"
+            | "BlockRAMDualPort"
+            | "RAMDualAccess"
+            | "RegisterFile"
+            | "LookUpTable"
     )
 }
 
@@ -600,6 +655,8 @@ pub struct Shell {
     open_menu: Option<usize>,
     theme_menu_open: bool,
     palette_dialog: Option<Entity<CommandPaletteDialog>>,
+    refocus_canvas: bool,
+    focus_overlay: bool,
     settings_dialog: Option<Entity<SettingsDialog>>,
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
     about_dialog: Option<Entity<AboutDialog>>,
@@ -779,6 +836,8 @@ impl Shell {
             open_menu: None,
             theme_menu_open: false,
             palette_dialog: None,
+            refocus_canvas: false,
+            focus_overlay: false,
             settings_dialog: None,
             shortcuts_dialog: None,
             about_dialog: None,
@@ -1192,6 +1251,7 @@ impl Shell {
             |this: &mut Self, _d, ev: &PaletteDialogEvent, cx| match ev {
                 PaletteDialogEvent::Close => {
                     this.palette_dialog = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 PaletteDialogEvent::Execute(action) => {
@@ -1234,6 +1294,7 @@ impl Shell {
             |this: &mut Self, _d, ev: &SettingsDialogEvent, cx| match ev {
                 SettingsDialogEvent::Close => {
                     this.settings_dialog = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 SettingsDialogEvent::SelectThemeChoice(choice) => {
@@ -1294,6 +1355,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &FsmViewEvent, cx| match ev {
                 FsmViewEvent::Close => {
                     this.fsm_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 FsmViewEvent::Toast(msg) => {
@@ -1338,6 +1400,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &HdlViewEvent, cx| match ev {
                 HdlViewEvent::Close => {
                     this.hdl_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 HdlViewEvent::Toast(msg) => {
@@ -1399,6 +1462,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &TruthViewEvent, cx| match ev {
                 TruthViewEvent::Close => {
                     this.truth_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 TruthViewEvent::Toast(msg) => {
@@ -1455,6 +1519,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &AnalysisViewEvent, cx| match ev {
                 AnalysisViewEvent::Close => {
                     this.analysis_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 AnalysisViewEvent::Toast(msg) => {
@@ -1516,6 +1581,7 @@ impl Shell {
                 }
                 FindPanelEvent::Close => {
                     this.find_panel = None;
+                    this.refocus_canvas = true;
                     this.canvas.update(cx, |c, cx| c.clear_highlights(cx));
                     cx.notify();
                 }
@@ -1554,10 +1620,8 @@ impl Shell {
                     return;
                 }
                 self.after_doc_edit(cx);
-                let msg = format_placeholders(
-                    t(self.lang, "toast.favorite_saved"),
-                    &[&(slot + 1).to_string()],
-                );
+                let msg =
+                    format_placeholders(t(self.lang, "toast.favorite_saved"), &[&slot.to_string()]);
                 self.show_toast(msg, ToastTone::Ok, cx);
             }
             Err(err) => self.show_toast(err, ToastTone::Err, cx),
@@ -1566,10 +1630,8 @@ impl Shell {
 
     fn restore_favorite(&mut self, slot: usize, cx: &mut Context<Self>) {
         let Some(bookmark) = self.favorites.get(slot) else {
-            let msg = format_placeholders(
-                t(self.lang, "toast.favorite_empty"),
-                &[&(slot + 1).to_string()],
-            );
+            let msg =
+                format_placeholders(t(self.lang, "toast.favorite_empty"), &[&slot.to_string()]);
             self.show_toast(msg, ToastTone::Info, cx);
             return;
         };
@@ -1578,7 +1640,7 @@ impl Shell {
             self.canvas.update(cx, |c, cx| c.set_camera(camera, cx));
             let msg = format_placeholders(
                 t(self.lang, "toast.favorite_restored"),
-                &[&(slot + 1).to_string()],
+                &[&slot.to_string()],
             );
             self.show_toast(msg, ToastTone::Info, cx);
         }
@@ -1594,6 +1656,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &ShapeEditorViewEvent, cx| match ev {
                 ShapeEditorViewEvent::Close => {
                     this.shape_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 ShapeEditorViewEvent::Toast(msg) => {
@@ -1643,6 +1706,7 @@ impl Shell {
             move |this: &mut Self, v, ev: &GenericDialogEvent, cx| match ev {
                 GenericDialogEvent::Close => {
                     this.generic_dialog = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 GenericDialogEvent::Apply(pairs) => {
@@ -1674,6 +1738,7 @@ impl Shell {
                 | TutorialViewEvent::Skip
                 | TutorialViewEvent::Finished => {
                     this.tutorial_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
             },
@@ -1695,6 +1760,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &ExprViewEvent, cx| match ev {
                 ExprViewEvent::Close => {
                     this.expr_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 ExprViewEvent::Toast(msg) => {
@@ -1758,6 +1824,7 @@ impl Shell {
             |this: &mut Self, v, ev: &PeriphViewEvent, cx| match ev {
                 PeriphViewEvent::Close => {
                     this.periph_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 PeriphViewEvent::Toast(msg) => {
@@ -1806,6 +1873,7 @@ impl Shell {
             |this: &mut Self, v, ev: &TestEditorViewEvent, cx| match ev {
                 TestEditorViewEvent::Close => {
                     this.test_editor_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 TestEditorViewEvent::Toast(msg) => {
@@ -1891,6 +1959,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &TestRunnerViewEvent, cx| match ev {
                 TestRunnerViewEvent::Close => {
                     this.test_runner_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 TestRunnerViewEvent::Toast(msg) => {
@@ -1916,6 +1985,10 @@ impl Shell {
         let Some(el) = self.doc.circuit().elements.get(idx) else {
             return;
         };
+        if !is_data_editor_element(&el.element_name) && el.attributes.get("Data").is_none() {
+            self.show_toast(t(self.lang, "data.no_selection"), ToastTone::Info, cx);
+            return;
+        }
         let text = el.attributes.string("Data");
         self.open_data_editor_for(idx, &text, cx);
     }
@@ -1937,6 +2010,7 @@ impl Shell {
             |this: &mut Self, v, ev: &DataViewEvent, cx| match ev {
                 DataViewEvent::Close => {
                     this.data_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 DataViewEvent::Toast(msg) => {
@@ -2003,6 +2077,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &AttrViewEvent, cx| match ev {
                 AttrViewEvent::Close => {
                     this.attr_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 AttrViewEvent::Toast(msg) => {
@@ -2046,6 +2121,7 @@ impl Shell {
             |this: &mut Self, _v, ev: &PluginViewEvent, cx| match ev {
                 PluginViewEvent::Close => {
                     this.plugin_view = None;
+                    this.refocus_canvas = true;
                     cx.notify();
                 }
                 PluginViewEvent::Toast(msg) => {
@@ -2064,6 +2140,7 @@ impl Shell {
         let view = cx.new(|cx| HelpView::new(lang, cx));
         let sub = cx.subscribe(&view, |this: &mut Self, _v, _ev: &HelpViewEvent, cx| {
             this.help_view = None;
+            this.refocus_canvas = true;
             cx.notify();
         });
         self._subscriptions.push(sub);
@@ -2283,6 +2360,7 @@ impl Shell {
 
     fn handle_palette_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
         self.palette_dialog = None;
+        self.refocus_canvas = true;
         match action {
             PaletteAction::Command(id) => {
                 self.pending_palette_command = Some(id);
@@ -2771,7 +2849,7 @@ impl Shell {
 
     fn open_new_window(&mut self, cx: &mut Context<Self>) {
         let extra = self.extra_lib_dirs.clone();
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        let bounds = clamped_window_bounds(cx, 1440.0, 900.0);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2919,12 +2997,91 @@ impl Shell {
     }
 
     fn flush_pending_intents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut from_palette = false;
         if let Some(cmd) = self.pending_palette_command.take() {
+            from_palette = true;
             self.execute_command(cmd, window, cx);
         }
         if let Some(path) = self.pending_open_path.take() {
             self.open_document_path(&path, window, cx);
         }
+        if from_palette && self.any_overlay_open() {
+            self.focus_overlay = true;
+        }
+        self.apply_pending_focus(window, cx);
+    }
+
+    fn apply_pending_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_overlay {
+            self.focus_overlay = false;
+            self.refocus_canvas = false;
+            if let Some(handle) = self.active_overlay_focus(cx) {
+                window.focus(&handle, cx);
+            } else {
+                self.focus_canvas(window, cx);
+            }
+            return;
+        }
+        if self.refocus_canvas {
+            self.refocus_canvas = false;
+            self.focus_canvas(window, cx);
+        }
+    }
+
+    /// Focus handle of the topmost overlay that can take keyboard focus.
+    fn active_overlay_focus(&self, cx: &App) -> Option<FocusHandle> {
+        if let Some(v) = &self.find_panel {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.tutorial_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.generic_dialog {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.shape_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.periph_view {
+            return v.read(cx).focus_handle();
+        }
+        if let Some(v) = &self.test_runner_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.test_editor_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.expr_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.data_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.attr_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.plugin_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.help_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.analysis_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.truth_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.hdl_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(v) = &self.fsm_view {
+            return Some(v.read(cx).focus_handle(cx));
+        }
+        if let Some(d) = &self.palette_dialog {
+            return Some(d.read(cx).input_focus_handle(cx));
+        }
+        None
     }
 
     // -----------------------------------------------------------------------
@@ -2977,11 +3134,20 @@ impl Shell {
             .text_color(skin::alpha(gpui::rgba(0x000000), 0.55))
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
-            .on_mouse_down(MouseButton::Left, move |_, window, _| match action {
-                WinAction::Minimize => window.minimize_window(),
-                WinAction::Zoom => window.zoom_window(),
-                WinAction::Close => window.remove_window(),
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(
+                    move |this: &mut Self, _: &MouseDownEvent, window, cx| match action {
+                        WinAction::Minimize => window.minimize_window(),
+                        WinAction::Zoom => window.zoom_window(),
+                        WinAction::Close => {
+                            if this.on_window_should_close(window, cx) {
+                                window.remove_window();
+                            }
+                        }
+                    },
+                ),
+            )
             .child(if hovered { glyph } else { "" })
     }
 
@@ -4434,10 +4600,13 @@ impl Shell {
         let lang = self.lang;
         let tk = &theme.tokens;
         let running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
-        let status_text = if self.doc.dirty {
-            t(lang, "status.editing")
-        } else if running {
+        let locked = self.doc.is_locked();
+        let status_text = if running {
             t(lang, "status.running")
+        } else if locked {
+            t(lang, "canvas.locked")
+        } else if self.doc.dirty {
+            t(lang, "status.editing")
         } else if self.sim.is_some() {
             t(lang, "status.stopped")
         } else {
@@ -4445,10 +4614,13 @@ impl Shell {
         };
         let status_msg = self
             .status_note
-            .clone()
+            .as_deref()
+            .map(|note| localize_status_note(lang, note))
             .unwrap_or_else(|| status_text.to_string());
         let dot_color = if running {
             tk.ok
+        } else if locked {
+            tk.ink3
         } else if self.doc.dirty {
             tk.warn
         } else {
@@ -5062,5 +5234,57 @@ impl Render for Shell {
             root = root.child(o);
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorite_slot_maps_digit_keys() {
+        assert_eq!(favorite_slot("0"), Some(0));
+        assert_eq!(favorite_slot("1"), Some(1));
+        assert_eq!(favorite_slot("9"), Some(9));
+        assert_eq!(favorite_slot("a"), None);
+        assert_eq!(favorite_slot("10"), None);
+    }
+
+    #[test]
+    fn data_editor_accepts_memory_elements_only() {
+        for name in [
+            "ROM",
+            "ROMDualPort",
+            "EEPROM",
+            "EEPROMDualPort",
+            "RAMDualPort",
+            "RAMSinglePort",
+            "RAMSinglePortSel",
+            "RAMAsync",
+            "BlockRAMDualPort",
+            "RAMDualAccess",
+            "RegisterFile",
+            "LookUpTable",
+        ] {
+            assert!(is_data_editor_element(name), "{name}");
+        }
+        for name in ["And", "Or", "In", "Out", "Clock", "D_FF"] {
+            assert!(!is_data_editor_element(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn status_note_localizes_wire_error() {
+        let en = localize_status_note(
+            Language::En,
+            "No output connected to a wire (wire). The state of the wire is undefined.",
+        );
+        assert!(en.starts_with("No output connected to a wire"));
+        let zh = localize_status_note(
+            Language::Zh,
+            "No output connected to a wire (wire). The state of the wire is undefined.",
+        );
+        assert!(zh.contains("未连接到任何输出"));
+        assert_eq!(localize_status_note(Language::En, "other"), "other");
     }
 }

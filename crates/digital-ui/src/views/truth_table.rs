@@ -600,6 +600,13 @@ pub fn kmap_grid_width(theme: &Theme, grid: &KarnaughGrid) -> f32 {
     (grid.col_codes.len() as f32 + 1.0) * kmap_cell_size(theme)
 }
 
+/// Width of the K-map corner / row-header column: wide enough for the
+/// `row_vars\col_vars` label without overlapping the column headers.
+pub fn kmap_corner_width(theme: &Theme, corner: &str, cell: f32) -> f32 {
+    let chars = corner.chars().count() as f32;
+    (chars * theme.sizes.xs * 0.6 + space::S2).max(cell)
+}
+
 /// Height of a K-map grid (column header + rows).
 pub fn kmap_grid_height(theme: &Theme, grid: &KarnaughGrid) -> f32 {
     (grid.row_codes.len() as f32 + 1.0) * kmap_cell_size(theme)
@@ -1070,12 +1077,24 @@ fn render_grid(
                 .child(format!("{prefix}{fixed_text}")),
         );
     }
+    let row_header = grid.row_vars.join("");
+    let col_header = grid.col_vars.join("");
+    let corner = if row_header.is_empty() && col_header.is_empty() {
+        String::new()
+    } else if row_header.is_empty() {
+        col_header.clone()
+    } else if col_header.is_empty() {
+        row_header.clone()
+    } else {
+        format!("{row_header}\\{col_header}")
+    };
+    let corner_w = kmap_corner_width(theme, &corner, cell);
     let mut top_chips = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(space::S1))
-        .pl(px(cell));
+        .pl(px(corner_w));
     for (col_pos, name) in grid.col_vars.iter().enumerate() {
         let position = row_bits + col_pos;
         let var = layout.var_at(position).unwrap_or(position);
@@ -1098,24 +1117,14 @@ fn render_grid(
             theme, props, kmap, handlers, grid_index, var, invert, position, name, cell,
         ));
     }
-    let row_header = grid.row_vars.join("");
-    let col_header = grid.col_vars.join("");
-    let corner = if row_header.is_empty() && col_header.is_empty() {
-        String::new()
-    } else if row_header.is_empty() {
-        col_header.clone()
-    } else if col_header.is_empty() {
-        row_header.clone()
-    } else {
-        format!("{row_header}\\{col_header}")
-    };
     let mut header_row = div().flex().flex_row().child(
         div()
             .flex()
             .flex_row()
             .items_center()
             .justify_center()
-            .size(px(cell))
+            .w(px(corner_w))
+            .h(px(cell))
             .font_family(theme.fonts.mono.clone())
             .text_size(px(theme.sizes.xs))
             .text_color(tokens.ink3)
@@ -1150,7 +1159,8 @@ fn render_grid(
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .size(px(cell))
+                .w(px(corner_w))
+                .h(px(cell))
                 .bg(tokens.raised)
                 .border_t_1()
                 .border_r_1()
@@ -1833,5 +1843,16 @@ mod tests {
         assert_eq!(cover.col(), 0);
         assert_eq!(cover.width(), 4);
         assert_eq!(cover.height(), 4);
+    }
+
+    #[test]
+    fn kmap_corner_width_grows_for_long_variable_names() {
+        let t = theme();
+        let cell = kmap_cell_size(&t);
+        assert_eq!(kmap_corner_width(&t, "", cell), cell);
+        assert_eq!(kmap_corner_width(&t, "A\\B", cell), cell);
+        let wide = kmap_corner_width(&t, "B_i\\C_{i-1}", cell);
+        assert!(wide > cell);
+        assert!(wide >= 11.0 * t.sizes.xs * 0.6);
     }
 }

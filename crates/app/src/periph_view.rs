@@ -320,6 +320,21 @@ struct RootBounds {
     h: f32,
 }
 
+/// Keeps a floating window inside the peripheral overlay's root bounds.
+fn clamp_placement_to_bounds(placement: Placement, bounds: RootBounds) -> Placement {
+    if bounds.w <= 0.0 || bounds.h <= 0.0 {
+        return placement;
+    }
+    let w = placement.w.min(bounds.w);
+    let h = placement.h.min(bounds.h);
+    Placement {
+        x: placement.x.clamp(0.0, (bounds.w - w).max(0.0)),
+        y: placement.y.clamp(0.0, (bounds.h - h).max(0.0)),
+        w,
+        h,
+    }
+}
+
 /// Errors produced while writing a Probe value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeWriteError {
@@ -484,6 +499,11 @@ impl PeriphView {
         self.focused.as_deref()
     }
 
+    /// Keyboard focus handle of the peripheral overlay, if created with a context.
+    pub fn focus_handle(&self) -> Option<FocusHandle> {
+        self.focus_handle.clone()
+    }
+
     /// Currently focused window.
     pub fn focused_window(&self) -> Option<&PeriphWindow> {
         self.focused.as_deref().and_then(|label| self.window(label))
@@ -564,6 +584,7 @@ impl PeriphView {
             self.placements.insert(key.to_string(), placement);
             placement
         });
+        let placement = clamp_placement_to_bounds(placement, *self.bounds.borrow());
         self.z_counter = self.z_counter.wrapping_add(1);
         let z = self.z_counter;
         let mut window = PeriphWindow {
@@ -746,9 +767,17 @@ impl PeriphView {
         let (w, h) = kind.default_size();
         let step = l.row * CASCADE_STEP_ROWS;
         let index = self.windows.len() as f32;
+        let bounds = *self.bounds.borrow();
+        let (max_w, max_h) = if bounds.w > 0.0 && bounds.h > 0.0 {
+            (bounds.w, bounds.h)
+        } else {
+            (MAX_WINDOW_SIZE, MAX_WINDOW_SIZE)
+        };
+        let w = w.min(max_w);
+        let h = h.min(max_h);
         Placement {
-            x: l.left_panel * 0.5 + index * step,
-            y: l.toolbar * 2.0 + index * step,
+            x: (l.left_panel * 0.5 + index * step).min((max_w - w).max(0.0)),
+            y: (l.toolbar * 2.0 + index * step).min((max_h - h).max(0.0)),
             w,
             h,
         }
@@ -1424,7 +1453,7 @@ impl PeriphView {
         let tokens = &theme.tokens;
         let lang = self.lang;
         let focused = self.focused.as_deref() == Some(window.label.as_str());
-        let placement = window.placement;
+        let placement = clamp_placement_to_bounds(window.placement, *self.bounds.borrow());
         let border = if focused {
             tokens.accent
         } else {
@@ -2874,6 +2903,7 @@ pub fn probe_rows_from_model(model: &Model) -> Vec<ProbeRow> {
             high_z: signal.is_high_z(),
         });
     }
+    rows.sort_by_key(|row| row.name == "out");
     rows
 }
 
@@ -3638,5 +3668,42 @@ mod tests {
         view.probe_open = false;
         assert!(view.placement("term").is_some());
         assert!(view.placement(PROBE_KEY).is_some());
+    }
+
+    #[test]
+    fn placements_are_clamped_to_root_bounds() {
+        let bounds = RootBounds {
+            x: 0.0,
+            y: 0.0,
+            w: 800.0,
+            h: 600.0,
+        };
+        let clamped = clamp_placement_to_bounds(Placement::new(700.0, 500.0, 400.0, 300.0), bounds);
+        assert_eq!(clamped, Placement::new(400.0, 300.0, 400.0, 300.0));
+        let oversized =
+            clamp_placement_to_bounds(Placement::new(-20.0, -10.0, 1200.0, 900.0), bounds);
+        assert_eq!(oversized, Placement::new(0.0, 0.0, 800.0, 600.0));
+        let untouched = Placement::new(10.0, 20.0, 100.0, 80.0);
+        assert_eq!(clamp_placement_to_bounds(untouched, bounds), untouched);
+        assert_eq!(
+            clamp_placement_to_bounds(untouched, RootBounds::default()),
+            untouched
+        );
+    }
+
+    #[test]
+    fn probe_rows_list_named_signals_before_internal_out() {
+        let mut model = Model::new();
+        let out = model.new_signal("out", 1);
+        model.add_output(out, "", None);
+        let a = model.new_signal("A", 1);
+        model.add_input(a, "A", None);
+        let out2 = model.new_signal("out", 1);
+        model.add_output(out2, "", None);
+        let y = model.new_signal("Y", 1);
+        model.add_output(y, "Y", None);
+        let rows = probe_rows_from_model(&model);
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, vec!["A", "Y", "out", "out"]);
     }
 }

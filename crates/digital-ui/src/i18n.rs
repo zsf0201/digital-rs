@@ -712,6 +712,11 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
         "View bookmark {0} restored",
     ),
     ("canvas.locked", "已锁定", "Locked"),
+    (
+        "status.err_no_out",
+        "导线 wire 未连接到任何输出，状态未定义。",
+        "No output connected to a wire (wire). The state of the wire is undefined.",
+    ),
     ("truth.remove_input", "移除输入", "Remove Input"),
     ("truth.remove_output", "移除输出", "Remove Output"),
     ("truth.save_csv", "保存 CSV", "Save CSV"),

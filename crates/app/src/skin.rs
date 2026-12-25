@@ -9,8 +9,17 @@ use std::time::Duration;
 use digital_ui::{Theme, ThemeStyle};
 use gpui::{
     Animation, AnimationElement, AnimationExt, BoxShadow, Div, ElementId, Hsla, IntoElement, Rgba,
-    SpringAnimation, SpringAnimationElement, SpringConfig, Styled, div, px,
+    SpringAnimation, SpringAnimationElement, SpringConfig, Styled, Window, div, px,
 };
+
+/// Clamps an overlay's preferred size to the window viewport so headers and
+/// close buttons stay on screen at any window size.
+pub fn fit_overlay_size(window: &Window, width: f32, height: f32) -> (f32, f32) {
+    let viewport = window.viewport_size();
+    let max_w = (viewport.width.as_f32() * 0.96).max(320.0);
+    let max_h = (viewport.height.as_f32() * 0.94).max(240.0);
+    (width.min(max_w), height.min(max_h))
+}
 
 /// Quick, slightly springy response for hover/press feedback
 /// (SwiftUI `spring(response: 0.28, dampingFraction: 0.82)`).

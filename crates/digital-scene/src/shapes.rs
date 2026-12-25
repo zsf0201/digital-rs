@@ -158,9 +158,15 @@ pub(crate) fn rounded_rect_points(rect: Rect, radius: f32) -> Vec<Vec2> {
     let steps = 6;
     let mut pts = Vec::with_capacity(4 * (steps + 1));
     let corners = [
-        (Vec2::new(rect.right() - r, rect.y + r), -std::f32::consts::FRAC_PI_2),
+        (
+            Vec2::new(rect.right() - r, rect.y + r),
+            -std::f32::consts::FRAC_PI_2,
+        ),
         (Vec2::new(rect.right() - r, rect.bottom() - r), 0.0),
-        (Vec2::new(rect.x + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2),
+        (
+            Vec2::new(rect.x + r, rect.bottom() - r),
+            std::f32::consts::FRAC_PI_2,
+        ),
         (Vec2::new(rect.x + r, rect.y + r), std::f32::consts::PI),
     ];
     for (c, start) in corners {
