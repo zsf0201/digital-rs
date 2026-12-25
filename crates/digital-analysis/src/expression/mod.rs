@@ -8,6 +8,7 @@ pub mod format;
 pub mod modify;
 pub mod parser;
 pub mod text;
+pub mod truth;
 
 use crate::error::ExpressionError;
 use std::collections::BTreeSet;

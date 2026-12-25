@@ -1,7 +1,12 @@
 //! Truth tables (`analyse/TruthTable`, `BoolTable*`, `CSVImporter`).
 
 use crate::error::AnalysisError;
+use crate::expression::format::FormatToExpression;
+use crate::expression::text::format_latex_expression;
+use crate::expression::{ComplexityVisitor, Expression};
 use crate::info::{Bus, ModelAnalyserInfo};
+use crate::quinemc::primeselector::{PrimeSelector, PrimeSelectorDefault};
+use crate::quinemc::{QuineMcCluskey, QuineMcCluskeyExam};
 use digital_core::bits::remove_bit_from_value;
 use digital_formats::table_export::{self, Bus as ExportBus, BusInfo, ThreeState, TruthTableData};
 use digital_formats::xml::{XmlElement, XmlNode, parse_xml, write_xml};
@@ -400,6 +405,40 @@ impl TruthTable {
         self.results.remove(i);
     }
 
+    /// Removes the result column at `i`, returning `false` when out of range.
+    pub fn remove_result_checked(&mut self, i: usize) -> bool {
+        if i >= self.results.len() {
+            return false;
+        }
+        self.results.remove(i);
+        true
+    }
+
+    /// Removes the input variable at `index` by fixing it to `0` and dropping
+    /// the rows where it was `1` (the same reduction as deleting a variable in
+    /// the original table dialog). Returns `false` when out of range.
+    pub fn remove_variable(&mut self, index: usize) -> bool {
+        if index >= self.variables.len() {
+            return false;
+        }
+        let n = self.variables.len();
+        let bit = n - 1 - index;
+        let new_rows = 1usize << (n - 1);
+        for result in self.results.iter_mut() {
+            let old = result.values.to_byte_array();
+            let mut values = Vec::with_capacity(new_rows);
+            for row in 0..new_rows {
+                let lower = row & ((1usize << bit) - 1);
+                let upper = row >> bit;
+                let old_index = (upper << (bit + 1)) | lower;
+                values.push(old.get(old_index).copied().unwrap_or(0));
+            }
+            result.values = BoolTable::ByteArray(values);
+        }
+        self.variables.remove(index);
+        true
+    }
+
     pub fn get_column_name(&self, column_index: usize) -> &str {
         if column_index < self.variables.len() {
             &self.variables[column_index]
@@ -610,6 +649,112 @@ impl TruthTable {
         table_export::format_test_case_with_buses(&self.to_export_data(), buses)
     }
 
+    /// Test case export using the model analyser bus information when present.
+    pub fn format_test_case_auto(&self) -> String {
+        self.format_test_case_with_buses(&self.bus_info())
+    }
+
+    /// Minimises one result column with Quine–McCluskey.
+    pub fn minimize_result(&self, result: usize) -> Result<Expression, AnalysisError> {
+        let column = self
+            .results
+            .get(result)
+            .ok_or_else(|| AnalysisError::new("invalid result column"))?;
+        let mut q = QuineMcCluskey::new(self.variables.clone());
+        q.fill_table_with(&column.values)
+            .map_err(|e| AnalysisError::new(e.message))?;
+        q.simplify_default();
+        Ok(q.get_expression())
+    }
+
+    /// Returns every minimal solution for one result column. When the prime
+    /// selector cannot enumerate all solutions (too many primes) the single
+    /// default solution is returned.
+    ///
+    /// For up to four variables the exam variant is used (like the original
+    /// `MinimizerQuineMcCluskeyExam`) and the solutions are filtered to the
+    /// minimal complexity.
+    pub fn all_solutions(&self, result: usize) -> Result<Vec<Expression>, AnalysisError> {
+        let column = self
+            .results
+            .get(result)
+            .ok_or_else(|| AnalysisError::new("invalid result column"))?;
+        let vars = &self.variables;
+        let mut selector = PrimeSelectorDefault::new();
+        let fallback = if vars.len() <= 4 {
+            let mut q = QuineMcCluskeyExam::new(vars.clone());
+            q.fill_table_with(&column.values)
+                .map_err(|e| AnalysisError::new(e.message))?;
+            q.simplify_with(&mut selector);
+            q.get_expression()
+        } else {
+            let mut q = QuineMcCluskey::new(vars.clone());
+            q.fill_table_with(&column.values)
+                .map_err(|e| AnalysisError::new(e.message))?;
+            q.simplify_with(&mut selector);
+            q.get_expression()
+        };
+        if let Some(solutions) = selector.get_all_solutions() {
+            let mut expressions: Vec<Expression> = solutions
+                .into_iter()
+                .map(|rows| {
+                    QuineMcCluskey::add_and(None, rows.iter(), vars)
+                        .unwrap_or(Expression::Constant(false))
+                })
+                .collect();
+            if vars.len() <= 4 {
+                let complexity = |expr: &Expression| {
+                    let mut visitor = ComplexityVisitor::new();
+                    expr.traverse(&mut visitor);
+                    visitor.complexity()
+                };
+                if let Some(min) = expressions.iter().map(complexity).min() {
+                    expressions.retain(|expr| complexity(expr) == min);
+                }
+            }
+            if !expressions.is_empty() {
+                return Ok(expressions);
+            }
+        }
+        Ok(vec![fallback])
+    }
+
+    /// Java `PlainTextExpressionListener`: every result as `name = expression`
+    /// using the default (Unicode) expression format.
+    pub fn format_plain_text(&self) -> Result<String, AnalysisError> {
+        let mut out = String::new();
+        for result in 0..self.results.len() {
+            let name = self.results[result].name.clone();
+            for expression in self.all_solutions(result)? {
+                out.push_str(&name);
+                out.push_str(" = ");
+                out.push_str(&FormatToExpression::Unicode.format(&expression));
+                out.push('\n');
+            }
+        }
+        Ok(out)
+    }
+
+    /// Java `LaTeXExpressionListener`: the LaTeX table (for up to 256 rows)
+    /// followed by an `eqnarray*` of all minimal expressions.
+    pub fn format_latex_export(&self) -> Result<String, AnalysisError> {
+        let mut out = String::new();
+        if self.rows() <= 256 {
+            out.push_str(&self.format_latex());
+        }
+        out.push_str("\\begin{eqnarray*}\n");
+        for result in 0..self.results.len() {
+            let name = self.results[result].name.clone();
+            for expression in self.all_solutions(result)? {
+                let named = Expression::named(name.clone(), expression);
+                out.push_str(&format_latex_expression(&named));
+                out.push_str("\\\\\n");
+            }
+        }
+        out.push_str("\\end{eqnarray*}\n");
+        Ok(out)
+    }
+
     pub fn format_csv_condensed(&self) -> Result<String, AnalysisError> {
         table_export::format_csv_condensed(&self.to_export_data()).map_err(AnalysisError::from)
     }
@@ -800,5 +945,100 @@ impl TruthTable {
 impl std::fmt::Display for TruthTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.to_java_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xor_table() -> TruthTable {
+        let mut tt = TruthTable::with_vars(vec!["A".to_string(), "B".to_string()]);
+        tt.add_result_with_values("Y", BoolTable::ByteArray(vec![0, 1, 1, 0]));
+        tt
+    }
+
+    #[test]
+    fn remove_variable_fixes_it_to_zero() {
+        let mut tt = xor_table();
+        assert!(tt.remove_variable(0));
+        assert_eq!(tt.vars(), &["B".to_string()]);
+        assert_eq!(tt.rows(), 2);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1]);
+
+        let mut tt = xor_table();
+        assert!(tt.remove_variable(1));
+        assert_eq!(tt.vars(), &["A".to_string()]);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1]);
+
+        assert!(!tt.remove_variable(5));
+        let mut empty = TruthTable::with_vars(vec!["A".to_string()]);
+        empty.add_result_with_values("Y", BoolTable::ByteArray(vec![1, 0]));
+        assert!(empty.remove_variable(0));
+        assert!(empty.vars().is_empty());
+        assert_eq!(empty.rows(), 1);
+        assert_eq!(empty.get_result(0).to_byte_array(), vec![1]);
+    }
+
+    #[test]
+    fn remove_result_checked_reports_bounds() {
+        let mut tt = xor_table();
+        assert!(tt.remove_result_checked(0));
+        assert_eq!(tt.result_count(), 0);
+        assert!(!tt.remove_result_checked(0));
+    }
+
+    #[test]
+    fn all_solutions_enumerates_minimal_forms() {
+        let mut tt = TruthTable::with_vars(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
+        tt.add_result_with_values("Y", BoolTable::ByteArray(vec![0, 1, 1, 0, 0, 1, 1, 1]));
+        let solutions = tt.all_solutions(0).unwrap();
+        assert_eq!(solutions.len(), 2);
+        let expected = tt.get_result(0).to_byte_array();
+        for solution in &solutions {
+            let mut filler = crate::expression::ContextFiller::from_vars(tt.vars().to_vec());
+            let mut values = Vec::new();
+            for row in 0..filler.row_count() {
+                filler.set_context_to(row);
+                values.push(if solution.calculate(&filler).unwrap() {
+                    1
+                } else {
+                    0
+                });
+            }
+            assert_eq!(values, expected, "{solution}");
+        }
+        assert!(tt.all_solutions(3).is_err());
+    }
+
+    #[test]
+    fn plain_text_and_latex_exports_use_minimised_expressions() {
+        let tt = xor_table();
+        let plain = tt.format_plain_text().unwrap();
+        assert!(plain.starts_with("Y = "), "{plain}");
+        assert!(plain.contains('\u{00ac}'), "{plain}");
+        assert!(plain.contains('\u{2228}'), "{plain}");
+        assert!(plain.ends_with('\n'));
+
+        let latex = tt.format_latex_export().unwrap();
+        assert!(latex.starts_with("\\begin{center}\n"), "{latex}");
+        assert!(latex.contains("\\begin{eqnarray*}\n"), "{latex}");
+        assert!(latex.contains("Y &=& "), "{latex}");
+        assert!(latex.ends_with("\\end{eqnarray*}\n"), "{latex}");
+    }
+
+    #[test]
+    fn test_case_auto_matches_plain_export_without_bus_info() {
+        let tt = xor_table();
+        assert_eq!(tt.format_test_case_auto(), tt.format_test_case());
+    }
+
+    #[test]
+    fn minimize_result_matches_quine_mccluskey() {
+        let tt = xor_table();
+        let expr = tt.minimize_result(0).unwrap();
+        let text = FormatToExpression::Java.format(&expr);
+        assert!(text.contains('A') && text.contains('B'), "{text}");
+        assert!(tt.minimize_result(1).is_err());
     }
 }

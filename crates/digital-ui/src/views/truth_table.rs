@@ -1,8 +1,8 @@
 //! Truth table editor view with a companion Karnaugh-map grid (2–6 inputs).
 
 use gpui::{
-    Div, ElementId, FontWeight, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    div, prelude::*, px,
+    Div, ElementId, FontWeight, ParentElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, div, prelude::*, px, uniform_list,
 };
 
 use super::Handler;
@@ -108,6 +108,7 @@ pub struct TruthTableProps {
     pub outputs: Vec<String>,
     pub rows: Vec<TruthRow>,
     pub selected_row: Option<usize>,
+    pub selected_input: Option<usize>,
     pub selected_cell: Option<(usize, usize)>,
     pub selected_output: usize,
     pub show_karnaugh: bool,
@@ -122,12 +123,19 @@ impl Default for TruthTableProps {
             outputs: Vec::new(),
             rows: Vec::new(),
             selected_row: None,
+            selected_input: None,
             selected_cell: None,
             selected_output: 0,
             show_karnaugh: true,
             labels: TruthTableLabels::default(),
         }
     }
+}
+
+/// Emitted when an input-variable header is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputClicked {
+    pub index: usize,
 }
 
 /// Emitted when a truth-table row is clicked.
@@ -152,9 +160,19 @@ pub struct OutputSelected {
 /// Optional callbacks for the truth table view.
 #[derive(Clone, Default)]
 pub struct TruthTableHandlers {
+    pub on_input: Option<Handler<InputClicked>>,
     pub on_row: Option<Handler<RowClicked>>,
     pub on_cell: Option<Handler<CellClicked>>,
     pub on_output: Option<Handler<OutputSelected>>,
+}
+
+/// Optional scroll handles for the truth table list. Passing handles lets the
+/// caller read the scroll offsets (for example to map mouse positions to
+/// cells) while the list itself stays virtualised.
+#[derive(Clone, Default)]
+pub struct TruthTableScroll {
+    pub vertical: Option<UniformListScrollHandle>,
+    pub horizontal: Option<ScrollHandle>,
 }
 
 /// One cell of a Karnaugh map.
@@ -305,6 +323,11 @@ pub fn column_width(theme: &Theme) -> f32 {
     theme.layout.control * 2.0
 }
 
+/// Total width of the table header and rows for `columns` columns.
+pub fn table_content_width(theme: &Theme, columns: usize) -> f32 {
+    space::S2 * 2.0 + columns as f32 * column_width(theme)
+}
+
 /// Size of one Karnaugh-map cell.
 pub fn kmap_cell_size(theme: &Theme) -> f32 {
     theme.layout.control + space::S3
@@ -330,6 +353,16 @@ pub fn render_with_handlers(
     theme: &Theme,
     props: &TruthTableProps,
     handlers: TruthTableHandlers,
+) -> Div {
+    render_with_handlers_and_scroll(theme, props, handlers, &TruthTableScroll::default())
+}
+
+/// Renders the truth table + Karnaugh map with callbacks and scroll handles.
+pub fn render_with_handlers_and_scroll(
+    theme: &Theme,
+    props: &TruthTableProps,
+    handlers: TruthTableHandlers,
+    scroll: &TruthTableScroll,
 ) -> Div {
     let tokens = &theme.tokens;
     let root = div()
@@ -357,7 +390,7 @@ pub fn render_with_handlers(
         .flex_1()
         .min_h(px(0.))
         .p(px(space::S3))
-        .child(render_table(theme, props, &handlers));
+        .child(render_table(theme, props, &handlers, scroll));
     if !grids.is_empty() {
         body = body.child(render_karnaugh(theme, props, &grids, &handlers));
     }
@@ -436,15 +469,23 @@ fn render_header(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHa
         .child(right)
 }
 
-fn render_table(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHandlers) -> Div {
+fn render_table(
+    theme: &Theme,
+    props: &TruthTableProps,
+    handlers: &TruthTableHandlers,
+    scroll: &TruthTableScroll,
+) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
     let row_h = row_height(theme);
     let col_w = column_width(theme);
+    let content_w = table_content_width(theme, props.inputs.len() + props.outputs.len());
     let mut header = div()
         .flex()
         .flex_row()
         .items_center()
+        .flex_shrink_0()
+        .w(px(content_w))
         .h(px(row_h))
         .px(px(space::S2))
         .bg(tokens.raised)
@@ -452,16 +493,34 @@ fn render_table(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHan
         .border_color(tokens.line)
         .text_size(px(theme.sizes.xs))
         .text_color(tokens.ink2);
-    for input in &props.inputs {
-        header = header.child(
-            div()
-                .w(px(col_w))
-                .flex_shrink_0()
-                .text_center()
-                .font_family(theme.fonts.mono.clone())
-                .truncate()
-                .child(input.clone()),
-        );
+    for (input_index, input) in props.inputs.iter().enumerate() {
+        let selected = props.selected_input == Some(input_index);
+        let mut cell = div()
+            .id(ElementId::named_usize(
+                SharedString::from(format!("{}-input", props.id)),
+                input_index,
+            ))
+            .w(px(col_w))
+            .flex_shrink_0()
+            .text_center()
+            .rounded(px(theme.radii.xs))
+            .font_family(theme.fonts.mono.clone())
+            .truncate()
+            .text_color(if selected { tokens.accent } else { tokens.ink2 })
+            .bg(if selected {
+                tokens.accent_soft
+            } else {
+                transparent(tokens.raised)
+            })
+            .child(input.clone());
+        if let Some(callback) = &handlers.on_input {
+            let callback = callback.clone();
+            cell = cell.cursor_pointer().on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                callback(&InputClicked { index: input_index }, window, cx);
+            });
+        }
+        header = header.child(cell);
     }
     for output in &props.outputs {
         header = header.child(
@@ -475,120 +534,152 @@ fn render_table(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHan
         );
     }
 
-    let mut list = div()
+    let theme_rows = theme.clone();
+    let props_rows = props.clone();
+    let handlers_rows = handlers.clone();
+    let list = uniform_list(
+        ElementId::Name(SharedString::from(format!("{}-rows", props.id))),
+        props.rows.len(),
+        move |range, _window, _cx| {
+            let theme = &theme_rows;
+            let tokens = &theme.tokens;
+            let row_h = row_height(theme);
+            let col_w = column_width(theme);
+            let mut rows = Vec::with_capacity(range.len());
+            for row_index in range {
+                let row = &props_rows.rows[row_index];
+                let selected = props_rows.selected_row == Some(row_index);
+                let clear = transparent(tokens.surface);
+                let mut row_el = div()
+                    .id(ElementId::named_usize(
+                        SharedString::from(format!("{}-row", props_rows.id)),
+                        row_index,
+                    ))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h(px(row_h))
+                    .px(px(space::S2))
+                    .bg(if selected { tokens.accent_soft } else { clear })
+                    .border_l_2()
+                    .border_color(if selected { tokens.accent } else { clear })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(tokens.hover));
+                for bit in &row.inputs {
+                    row_el = row_el.child(
+                        div()
+                            .w(px(col_w))
+                            .flex_shrink_0()
+                            .text_center()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(px(theme.sizes.xs))
+                            .font_weight(if *bit == BitValue::One {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(bit.color(tokens))
+                            .child(bit.label().to_owned()),
+                    );
+                }
+                for (output_index, bit) in row.outputs.iter().enumerate() {
+                    let cell_selected = props_rows.selected_cell == Some((row_index, output_index));
+                    let mut cell = div()
+                        .id(ElementId::named_usize(
+                            SharedString::from(format!("{}-cell", props_rows.id)),
+                            row_index * props_rows.outputs.len().max(1) + output_index,
+                        ))
+                        .w(px(col_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .px(px(space::S1))
+                                .rounded(px(theme.radii.xs))
+                                .border_1()
+                                .border_color(if cell_selected {
+                                    tokens.accent
+                                } else {
+                                    transparent(tokens.surface)
+                                })
+                                .bg(if cell_selected {
+                                    tokens.accent_soft
+                                } else {
+                                    transparent(tokens.surface)
+                                })
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(px(theme.sizes.xs))
+                                .font_weight(if *bit == BitValue::One {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(bit.color(tokens))
+                                .child(bit.label().to_owned()),
+                        );
+                    if let Some(callback) = &handlers_rows.on_cell {
+                        let callback = callback.clone();
+                        cell = cell.on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            callback(
+                                &CellClicked {
+                                    row: row_index,
+                                    output: output_index,
+                                },
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                    row_el = row_el.child(cell);
+                }
+                if let Some(callback) = &handlers_rows.on_row {
+                    let callback = callback.clone();
+                    row_el = row_el.on_click(move |_, window, cx| {
+                        callback(&RowClicked { index: row_index }, window, cx);
+                    });
+                }
+                rows.push(div().border_b_1().border_color(tokens.line).child(row_el));
+            }
+            rows
+        },
+    )
+    .w(px(content_w))
+    .flex_1()
+    .min_h(px(0.));
+    let list = if let Some(handle) = &scroll.vertical {
+        list.track_scroll(handle)
+    } else {
+        list
+    };
+
+    let mut hscroll = div()
         .id(ElementId::Name(SharedString::from(format!(
-            "{}-rows",
+            "{}-hscroll",
             props.id
         ))))
         .flex()
         .flex_col()
         .flex_1()
         .min_h(px(0.))
-        .overflow_y_scroll();
-    for (row_index, row) in props.rows.iter().enumerate() {
-        let selected = props.selected_row == Some(row_index);
-        let clear = transparent(tokens.surface);
-        let mut row_el = div()
-            .id(ElementId::named_usize(
-                SharedString::from(format!("{}-row", props.id)),
-                row_index,
-            ))
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(px(row_h))
-            .px(px(space::S2))
-            .bg(if selected { tokens.accent_soft } else { clear })
-            .border_l_2()
-            .border_color(if selected { tokens.accent } else { clear })
-            .cursor_pointer()
-            .hover(|style| style.bg(tokens.hover));
-        for bit in &row.inputs {
-            row_el = row_el.child(
-                div()
-                    .w(px(col_w))
-                    .flex_shrink_0()
-                    .text_center()
-                    .font_family(theme.fonts.mono.clone())
-                    .text_size(px(theme.sizes.xs))
-                    .font_weight(if *bit == BitValue::One {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(bit.color(tokens))
-                    .child(bit.label().to_owned()),
-            );
-        }
-        for (output_index, bit) in row.outputs.iter().enumerate() {
-            let cell_selected = props.selected_cell == Some((row_index, output_index));
-            let mut cell = div()
-                .id(ElementId::named_usize(
-                    SharedString::from(format!("{}-cell", props.id)),
-                    row_index * props.outputs.len().max(1) + output_index,
-                ))
-                .w(px(col_w))
-                .flex_shrink_0()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(
-                    div()
-                        .px(px(space::S1))
-                        .rounded(px(theme.radii.xs))
-                        .border_1()
-                        .border_color(if cell_selected {
-                            tokens.accent
-                        } else {
-                            transparent(tokens.surface)
-                        })
-                        .bg(if cell_selected {
-                            tokens.accent_soft
-                        } else {
-                            transparent(tokens.surface)
-                        })
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(px(theme.sizes.xs))
-                        .font_weight(if *bit == BitValue::One {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(bit.color(tokens))
-                        .child(bit.label().to_owned()),
-                );
-            if let Some(callback) = &handlers.on_cell {
-                let callback = callback.clone();
-                cell = cell.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    callback(
-                        &CellClicked {
-                            row: row_index,
-                            output: output_index,
-                        },
-                        window,
-                        cx,
-                    );
-                });
-            }
-            row_el = row_el.child(cell);
-        }
-        if let Some(callback) = &handlers.on_row {
-            let callback = callback.clone();
-            row_el = row_el.on_click(move |_, window, cx| {
-                callback(&RowClicked { index: row_index }, window, cx);
-            });
-        }
-        list = list.child(div().border_b_1().border_color(tokens.line).child(row_el));
+        .min_w(px(0.))
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis();
+    if let Some(handle) = &scroll.horizontal {
+        hscroll = hscroll.track_scroll(handle);
     }
+    hscroll = hscroll.child(header).child(list);
 
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.))
+        .self_stretch()
         .bg(tokens.surface)
         .border_1()
         .border_color(tokens.line)
@@ -603,8 +694,7 @@ fn render_table(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHan
             },
             None,
         ))
-        .child(header)
-        .child(list)
+        .child(hscroll)
 }
 
 fn render_karnaugh(
@@ -998,6 +1088,10 @@ mod tests {
         assert_eq!(row_height(&t), t.layout.row);
         assert_eq!(column_width(&t), t.layout.control * 2.0);
         assert_eq!(kmap_cell_size(&t), t.layout.control + space::S3);
+        assert_eq!(
+            table_content_width(&t, 3),
+            space::S2 * 2.0 + 3.0 * column_width(&t)
+        );
         let inputs = vec!["A".to_owned(), "B".to_owned()];
         let grids = karnaugh_grids(&inputs, &and_rows(), 0);
         assert_eq!(kmap_grid_width(&t, &grids[0]), 3.0 * kmap_cell_size(&t));

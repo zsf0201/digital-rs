@@ -7,6 +7,7 @@ pub mod commands;
 pub mod data_view;
 pub mod dialogs;
 pub mod document;
+pub mod expr_view;
 pub mod fsm_view;
 pub mod hdl_view;
 pub mod help_view;

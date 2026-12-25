@@ -12,16 +12,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use digital_analysis::expression::format::FormatToExpression;
-use digital_analysis::{BoolTable, QuineMcCluskey, TruthTable};
+use digital_analysis::{BoolTable, Expression, QuineMcCluskey, TruthTable};
 use digital_ui::views::truth_table::{
-    BitValue, CellClicked, OutputSelected, RowClicked, TruthRow, TruthTableHandlers,
-    TruthTableLabels, TruthTableProps, column_width, render_with_handlers, row_height,
+    BitValue, CellClicked, InputClicked, OutputSelected, RowClicked, TruthRow, TruthTableHandlers,
+    TruthTableLabels, TruthTableProps, TruthTableScroll, column_width,
+    render_with_handlers_and_scroll, row_height,
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, space};
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    Bounds, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, Window, canvas, div, prelude::*, px,
+    App, Bounds, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
+    UniformListScrollHandle, Window, canvas, div, prelude::*, px,
 };
 
 use crate::skin;
@@ -30,10 +32,14 @@ use crate::skin;
 const TRUTH_WIDTH_SCALE: f32 = 1.9;
 /// Overlay maximum height in `layout.row` units.
 const TRUTH_HEIGHT_ROWS: f32 = 24.0;
-/// Maximum number of input variables (4 inputs = 16 rows fit the overlay).
-const MAX_INPUTS: usize = 4;
+/// Maximum number of input variables (10 inputs = 1024 rows, virtualised).
+const MAX_INPUTS: usize = 10;
 /// Maximum number of output columns.
 const MAX_OUTPUTS: usize = 8;
+/// Maximum number of undo snapshots kept in memory.
+const MAX_UNDO: usize = 100;
+/// Maximum height of the all-solutions panel in `layout.row` units.
+const SOLUTIONS_HEIGHT_ROWS: f32 = 5.0;
 /// Default input variable names.
 const DEFAULT_INPUTS: [&str; 2] = ["A", "B"];
 /// Default output variable name.
@@ -44,6 +50,45 @@ pub enum TruthViewEvent {
     Close,
     Toast(String),
     CreateCircuit(Box<TruthTable>),
+}
+
+/// Snapshot of the editable table state used for undo/redo and dirty tracking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TruthSnapshot {
+    inputs: Vec<String>,
+    outputs: Vec<String>,
+    rows: Vec<TruthRow>,
+    expression: String,
+}
+
+impl TruthSnapshot {
+    fn table_eq(&self, other: &Self) -> bool {
+        self.inputs == other.inputs && self.outputs == other.outputs && self.rows == other.rows
+    }
+}
+
+/// Export formats offered by the truth-table editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportKind {
+    PlainText,
+    Latex,
+    Hex,
+    Csv,
+    CsvCondensed,
+    TestCase,
+}
+
+impl ExportKind {
+    fn dialog_info(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            ExportKind::PlainText => ("Plain text", "txt", "table.txt"),
+            ExportKind::Latex => ("LaTeX", "tex", "table.tex"),
+            ExportKind::Hex => ("HEX", "hex", "table.hex"),
+            ExportKind::Csv => ("CSV", "csv", "table.csv"),
+            ExportKind::CsvCondensed => ("CSV", "csv", "table-condensed.csv"),
+            ExportKind::TestCase => ("Test case", "txt", "table-testcase.txt"),
+        }
+    }
 }
 
 /// Bounds of the truth-table view wrapper, captured by a probe canvas.
@@ -87,26 +132,45 @@ pub struct TruthView {
     outputs: Vec<String>,
     rows: Vec<TruthRow>,
     selected_row: Option<usize>,
+    selected_input: Option<usize>,
     selected_cell: Option<(usize, usize)>,
     selected_output: usize,
     show_karnaugh: bool,
     lang: Language,
     expression: String,
     path: Option<PathBuf>,
-    dirty: bool,
+    saved: TruthSnapshot,
+    undo_stack: Vec<TruthSnapshot>,
+    redo_stack: Vec<TruthSnapshot>,
+    solutions: Vec<String>,
+    show_solutions: bool,
+    scroll: TruthTableScroll,
+    focus_handle: Option<FocusHandle>,
 }
 
 impl EventEmitter<TruthViewEvent> for TruthView {}
 
+impl Focusable for TruthView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.focus_handle
+            .clone()
+            .unwrap_or_else(|| cx.focus_handle())
+    }
+}
+
 impl TruthView {
     /// Creates the default 2-input / 1-output truth table (A, B → Y).
-    pub fn new(lang: Language, _cx: &mut Context<Self>) -> Self {
-        Self::new_inner(lang)
+    pub fn new(lang: Language, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new_inner(lang);
+        view.focus_handle = Some(cx.focus_handle());
+        view
     }
 
     /// Builds a view from an existing analysis truth table.
-    pub fn from_table(table: &TruthTable, lang: Language, _cx: &mut Context<Self>) -> Self {
-        Self::from_table_inner(table, lang)
+    pub fn from_table(table: &TruthTable, lang: Language, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::from_table_inner(table, lang);
+        view.focus_handle = Some(cx.focus_handle());
+        view
     }
 
     /// Updates the UI language.
@@ -137,7 +201,7 @@ impl TruthView {
 
     /// True when there are unsaved edits.
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        !self.snapshot().table_eq(&self.saved)
     }
 
     /// Converts the editor state into an analysis [`TruthTable`].
@@ -167,29 +231,256 @@ impl TruthView {
         result
     }
 
-    /// Saves the truth table as `.tru` XML using an atomic tmp+rename write.
+    /// Saves the truth table as `.tru` XML (or CSV when the path ends in
+    /// `.csv`) using an atomic tmp+rename write.
     pub fn save_to(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
         let result = self.save_to_inner(path);
         cx.notify();
         result
     }
 
+    /// True when there is a snapshot to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// True when there is a snapshot to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Restores the previous table state (Ctrl+Z).
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.undo_inner() {
+            cx.notify();
+        }
+    }
+
+    /// Re-applies the last undone table state (Ctrl+Y / Ctrl+Shift+Z).
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.redo_inner() {
+            cx.notify();
+        }
+    }
+
+    fn undo_inner(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.redo_stack.push(current);
+        self.restore_snapshot(previous);
+        true
+    }
+
+    fn redo_inner(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.undo_stack.push(current);
+        self.restore_snapshot(next);
+        true
+    }
+
+    /// Adds an input variable (up to [`MAX_INPUTS`]).
+    pub fn add_input(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.add_input_inner() {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+        }
+        cx.notify();
+    }
+
+    /// Removes the input variable at `index`.
+    pub fn remove_input(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Err(err) = self.remove_input_inner(index) {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+        }
+        cx.notify();
+    }
+
+    /// Adds an output column (up to [`MAX_OUTPUTS`]).
+    pub fn add_output(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.add_output_inner() {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+        }
+        cx.notify();
+    }
+
+    /// Removes the output column at `index`.
+    pub fn remove_output(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Err(err) = self.remove_output_inner(index) {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+        }
+        cx.notify();
+    }
+
+    /// Sets every output cell to `value`.
+    pub fn set_all_outputs(&mut self, value: BitValue, cx: &mut Context<Self>) {
+        self.set_all_outputs_inner(value);
+        cx.notify();
+    }
+
+    /// Replaces all don't-care cells with `to` (0 or 1).
+    pub fn set_dont_cares(&mut self, to: BitValue, cx: &mut Context<Self>) {
+        self.set_dont_cares_inner(to);
+        cx.notify();
+    }
+
+    /// Inverts every 0/1 output cell; don't-cares stay unchanged.
+    pub fn invert_outputs(&mut self, cx: &mut Context<Self>) {
+        self.invert_outputs_inner();
+        cx.notify();
+    }
+
+    /// Exports the minimised expressions as plain text.
+    pub fn export_plain_text(&self) -> Result<String, String> {
+        self.to_truth_table()
+            .format_plain_text()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Exports the LaTeX table and minimised expressions.
+    pub fn export_latex(&self) -> Result<String, String> {
+        self.to_truth_table()
+            .format_latex_export()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Exports the truth table as a HEX file.
+    pub fn export_hex(&self) -> Result<String, String> {
+        self.to_truth_table()
+            .format_hex()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Exports the complete truth table as CSV.
+    pub fn export_csv(&self) -> String {
+        self.to_truth_table().format_csv()
+    }
+
+    /// Exports the prime implicants as condensed CSV.
+    pub fn export_csv_condensed(&self) -> Result<String, String> {
+        self.to_truth_table()
+            .format_csv_condensed()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Exports a test case (behaviour test) for the table.
+    pub fn export_test_case(&self) -> String {
+        self.to_truth_table().format_test_case_auto()
+    }
+
+    /// Returns every minimal solution for every output column, formatted as
+    /// `name = expression` lines.
+    pub fn all_solutions(&self) -> Result<Vec<String>, String> {
+        if self.outputs.is_empty() {
+            return Err(t(self.lang, "truth.no_outputs").to_string());
+        }
+        let table = self.to_truth_table();
+        let mut lines = Vec::new();
+        for result in 0..table.result_count() {
+            let name = table.get_result_name(result).to_string();
+            let solutions = table.all_solutions(result).map_err(|e| e.to_string())?;
+            for expression in solutions {
+                let named = Expression::named(name.clone(), expression);
+                lines.push(FormatToExpression::Unicode.format(&named));
+            }
+        }
+        Ok(lines)
+    }
+
+    /// Solutions shown in the all-solutions panel.
+    pub fn solutions(&self) -> &[String] {
+        &self.solutions
+    }
+
+    /// True while the all-solutions panel is visible.
+    pub fn show_solutions(&self) -> bool {
+        self.show_solutions
+    }
+
+    fn snapshot(&self) -> TruthSnapshot {
+        TruthSnapshot {
+            inputs: self.inputs.clone(),
+            outputs: self.outputs.clone(),
+            rows: self.rows.clone(),
+            expression: self.expression.clone(),
+        }
+    }
+
+    fn record_before(&mut self, before: TruthSnapshot) {
+        if before.table_eq(&self.snapshot()) {
+            return;
+        }
+        self.undo_stack.push(before);
+        if self.undo_stack.len() > MAX_UNDO {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    fn restore_snapshot(&mut self, snapshot: TruthSnapshot) {
+        self.inputs = snapshot.inputs;
+        self.outputs = snapshot.outputs;
+        self.rows = snapshot.rows;
+        self.expression = snapshot.expression;
+        self.selected_row = None;
+        self.selected_input = None;
+        self.selected_cell = None;
+        self.selected_output = if self.outputs.is_empty() {
+            0
+        } else {
+            self.selected_output.min(self.outputs.len() - 1)
+        };
+        self.solutions.clear();
+        self.show_solutions = false;
+    }
+
     fn new_inner(lang: Language) -> Self {
         let inputs: Vec<String> = DEFAULT_INPUTS.iter().map(|s| (*s).to_string()).collect();
         let outputs = vec![DEFAULT_OUTPUT.to_string()];
         let rows = default_rows(inputs.len(), outputs.len());
+        let saved = TruthSnapshot {
+            inputs: inputs.clone(),
+            outputs: outputs.clone(),
+            rows: rows.clone(),
+            expression: String::new(),
+        };
         Self {
             inputs,
             outputs,
             rows,
             selected_row: None,
+            selected_input: None,
             selected_cell: None,
             selected_output: 0,
             show_karnaugh: true,
             lang,
             expression: String::new(),
             path: None,
-            dirty: false,
+            saved,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            solutions: Vec::new(),
+            show_solutions: false,
+            scroll: TruthTableScroll {
+                vertical: Some(UniformListScrollHandle::new()),
+                horizontal: Some(ScrollHandle::new()),
+            },
+            focus_handle: None,
         }
     }
 
@@ -207,35 +498,62 @@ impl TruthView {
                 .collect();
             rows.push(TruthRow::new(input_bits, output_bits));
         }
+        let saved = TruthSnapshot {
+            inputs: inputs.clone(),
+            outputs: outputs.clone(),
+            rows: rows.clone(),
+            expression: String::new(),
+        };
         Self {
             inputs,
             outputs,
             rows,
             selected_row: None,
+            selected_input: None,
             selected_cell: None,
             selected_output: 0,
             show_karnaugh: true,
             lang,
             expression: String::new(),
             path: None,
-            dirty: false,
+            saved,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            solutions: Vec::new(),
+            show_solutions: false,
+            scroll: TruthTableScroll {
+                vertical: Some(UniformListScrollHandle::new()),
+                horizontal: Some(ScrollHandle::new()),
+            },
+            focus_handle: None,
         }
     }
 
     fn open_path_inner(&mut self, path: &Path) -> Result<(), String> {
         let table = TruthTable::read_from_file(path).map_err(|e| e.to_string())?;
         let lang = self.lang;
+        let focus = self.focus_handle.clone();
         *self = Self::from_table_inner(&table, lang);
+        self.focus_handle = focus;
         self.path = Some(path.to_path_buf());
-        self.dirty = false;
         Ok(())
     }
 
     fn save_to_inner(&mut self, path: &Path) -> Result<(), String> {
-        let xml = self.to_truth_table().to_xml();
-        atomic_write(path, &xml)?;
+        let table = self.to_truth_table();
+        let is_csv = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("csv"))
+            .unwrap_or(false);
+        let text = if is_csv {
+            table.format_csv()
+        } else {
+            table.to_xml()
+        };
+        atomic_write(path, &text)?;
         self.path = Some(path.to_path_buf());
-        self.dirty = false;
+        self.saved = self.snapshot();
         Ok(())
     }
 
@@ -277,6 +595,7 @@ impl TruthView {
         if self.inputs.len() >= MAX_INPUTS {
             return Err("too many inputs".to_string());
         }
+        let before = self.snapshot();
         let name = self.next_input_name();
         self.inputs.push(name);
         let mut rows = Vec::with_capacity(self.rows.len() * 2);
@@ -290,8 +609,9 @@ impl TruthView {
         }
         self.rows = rows;
         self.selected_row = None;
+        self.selected_input = Some(self.inputs.len() - 1);
         self.selected_cell = None;
-        self.dirty = true;
+        self.record_before(before);
         Ok(())
     }
 
@@ -299,12 +619,67 @@ impl TruthView {
         if self.outputs.len() >= MAX_OUTPUTS {
             return Err("too many outputs".to_string());
         }
+        let before = self.snapshot();
         let name = self.next_output_name();
         self.outputs.push(name);
         for row in &mut self.rows {
             row.outputs.push(BitValue::Zero);
         }
-        self.dirty = true;
+        self.record_before(before);
+        Ok(())
+    }
+
+    fn remove_input_inner(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.inputs.len() {
+            return Err("invalid input".to_string());
+        }
+        let before = self.snapshot();
+        self.inputs.remove(index);
+        let mut rows = Vec::with_capacity(self.rows.len() / 2);
+        for row in self.rows.drain(..) {
+            if row.inputs.get(index).copied() != Some(BitValue::One) {
+                let mut inputs = row.inputs;
+                if index < inputs.len() {
+                    inputs.remove(index);
+                }
+                rows.push(TruthRow::new(inputs, row.outputs));
+            }
+        }
+        self.rows = rows;
+        self.selected_row = None;
+        self.selected_input = None;
+        self.selected_cell = None;
+        self.selected_output = if self.outputs.is_empty() {
+            0
+        } else {
+            self.selected_output.min(self.outputs.len() - 1)
+        };
+        self.record_before(before);
+        Ok(())
+    }
+
+    fn remove_output_inner(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.outputs.len() {
+            return Err("invalid output".to_string());
+        }
+        let before = self.snapshot();
+        self.outputs.remove(index);
+        for row in &mut self.rows {
+            if index < row.outputs.len() {
+                row.outputs.remove(index);
+            }
+        }
+        if self.outputs.is_empty() {
+            self.selected_output = 0;
+            self.selected_cell = None;
+        } else {
+            let output = self.selected_output.min(self.outputs.len() - 1);
+            self.selected_output = output;
+            if let Some((row, _)) = self.selected_cell {
+                self.selected_cell = Some((row, output));
+            }
+        }
+        self.record_before(before);
         Ok(())
     }
 
@@ -334,26 +709,89 @@ impl TruthView {
     }
 
     fn toggle_cell_left_inner(&mut self, row: usize, output: usize) -> bool {
-        let Some(truth_row) = self.rows.get_mut(row) else {
+        if row >= self.rows.len() || output >= self.outputs.len() {
             return false;
-        };
-        let Some(bit) = truth_row.outputs.get_mut(output) else {
-            return false;
-        };
+        }
+        let before = self.snapshot();
+        let bit = &mut self.rows[row].outputs[output];
         *bit = toggle_left(*bit);
-        self.dirty = true;
+        self.record_before(before);
         true
     }
 
     fn cycle_cell_right_inner(&mut self, row: usize, output: usize) -> bool {
-        let Some(truth_row) = self.rows.get_mut(row) else {
+        if row >= self.rows.len() || output >= self.outputs.len() {
             return false;
-        };
-        let Some(bit) = truth_row.outputs.get_mut(output) else {
-            return false;
-        };
+        }
+        let before = self.snapshot();
+        let bit = &mut self.rows[row].outputs[output];
         *bit = cycle_right(*bit);
-        self.dirty = true;
+        self.record_before(before);
+        true
+    }
+
+    fn set_cell_and_advance_inner(&mut self, value: BitValue) -> bool {
+        if self.outputs.is_empty() || self.rows.is_empty() {
+            return false;
+        }
+        let (row, output) = self.selected_cell.unwrap_or((0, 0));
+        let row = row.min(self.rows.len() - 1);
+        let output = output.min(self.outputs.len() - 1);
+        let before = self.snapshot();
+        self.rows[row].outputs[output] = value;
+        let mut next_row = row;
+        let mut next_output = output + 1;
+        if next_output >= self.outputs.len() {
+            next_output = 0;
+            next_row += 1;
+            if next_row >= self.rows.len() {
+                next_row = 0;
+            }
+        }
+        self.selected_row = Some(next_row);
+        self.selected_cell = Some((next_row, next_output));
+        self.selected_output = next_output;
+        self.record_before(before);
+        true
+    }
+
+    fn set_all_outputs_inner(&mut self, value: BitValue) -> bool {
+        if self.outputs.is_empty() || self.rows.is_empty() {
+            return false;
+        }
+        let before = self.snapshot();
+        for row in &mut self.rows {
+            row.outputs.fill(value);
+        }
+        self.record_before(before);
+        true
+    }
+
+    fn set_dont_cares_inner(&mut self, to: BitValue) -> bool {
+        let before = self.snapshot();
+        for row in &mut self.rows {
+            for bit in &mut row.outputs {
+                if *bit == BitValue::DontCare {
+                    *bit = to;
+                }
+            }
+        }
+        self.record_before(before);
+        true
+    }
+
+    fn invert_outputs_inner(&mut self) -> bool {
+        let before = self.snapshot();
+        for row in &mut self.rows {
+            for bit in &mut row.outputs {
+                *bit = match *bit {
+                    BitValue::Zero => BitValue::One,
+                    BitValue::One => BitValue::Zero,
+                    BitValue::DontCare => BitValue::DontCare,
+                };
+            }
+        }
+        self.record_before(before);
         true
     }
 
@@ -397,11 +835,23 @@ impl TruthView {
         Ok(line)
     }
 
+    #[cfg(test)]
     fn cell_at(
         &self,
         pos: Point<Pixels>,
         bounds: TableBounds,
         metrics: TableMetrics,
+    ) -> Option<(usize, usize)> {
+        self.cell_at_scrolled(pos, bounds, metrics, 0.0, 0.0)
+    }
+
+    fn cell_at_scrolled(
+        &self,
+        pos: Point<Pixels>,
+        bounds: TableBounds,
+        metrics: TableMetrics,
+        scroll_y: f32,
+        scroll_x: f32,
     ) -> Option<(usize, usize)> {
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return None;
@@ -413,7 +863,7 @@ impl TruthView {
             + metrics.border
             + metrics.panel_header
             + metrics.row;
-        let local_y = pos.y.as_f32() - rows_top;
+        let local_y = pos.y.as_f32() - rows_top - scroll_y;
         if local_y < 0.0 {
             return None;
         }
@@ -421,7 +871,7 @@ impl TruthView {
         if row >= self.rows.len() {
             return None;
         }
-        let local_x = pos.x.as_f32() - (table_left + metrics.row_pad);
+        let local_x = pos.x.as_f32() - (table_left + metrics.row_pad) - scroll_x;
         if local_x < 0.0 {
             return None;
         }
@@ -465,6 +915,14 @@ impl TruthView {
         cx.notify();
     }
 
+    fn on_input_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.inputs.len() {
+            return;
+        }
+        self.selected_input = Some(index);
+        cx.notify();
+    }
+
     fn on_right_click(
         &mut self,
         pos: Point<Pixels>,
@@ -472,7 +930,20 @@ impl TruthView {
         metrics: TableMetrics,
         cx: &mut Context<Self>,
     ) {
-        let Some((row, output)) = self.cell_at(pos, bounds, metrics) else {
+        let scroll_y = self
+            .scroll
+            .vertical
+            .as_ref()
+            .map(|handle| handle.0.borrow().base_handle.offset().y.as_f32())
+            .unwrap_or(0.0);
+        let scroll_x = self
+            .scroll
+            .horizontal
+            .as_ref()
+            .map(|handle| handle.offset().x.as_f32())
+            .unwrap_or(0.0);
+        let Some((row, output)) = self.cell_at_scrolled(pos, bounds, metrics, scroll_y, scroll_x)
+        else {
             return;
         };
         self.select_cell_inner(row, output);
@@ -480,15 +951,92 @@ impl TruthView {
         cx.notify();
     }
 
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        let key = ks.key.as_str();
+        let modifiers = ks.modifiers;
+        let ctrl = modifiers.control || modifiers.platform;
+        if ctrl {
+            match key {
+                "z" if modifiers.shift => {
+                    self.redo(cx);
+                    cx.stop_propagation();
+                }
+                "z" => {
+                    self.undo(cx);
+                    cx.stop_propagation();
+                }
+                "y" => {
+                    self.redo(cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if modifiers.alt {
+            return;
+        }
+        let ch = ks.key_char.as_deref().and_then(|s| s.chars().next());
+        if key == "0" || ch == Some('0') {
+            if self.set_cell_and_advance_inner(BitValue::Zero) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if key == "1" || ch == Some('1') {
+            if self.set_cell_and_advance_inner(BitValue::One) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if key.eq_ignore_ascii_case("x") || ch.is_some_and(|c| c.eq_ignore_ascii_case(&'x')) {
+            if self.set_cell_and_advance_inner(BitValue::DontCare) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        let (drow, dout) = match key {
+            "left" => (0isize, -1isize),
+            "right" => (0, 1),
+            "up" => (-1, 0),
+            "down" => (1, 0),
+            _ => return,
+        };
+        if self.move_selection_inner(drow, dout) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    fn move_selection_inner(&mut self, drow: isize, dout: isize) -> bool {
+        if self.rows.is_empty() || self.outputs.is_empty() {
+            return false;
+        }
+        let (row, output) = self.selected_cell.unwrap_or((0, 0));
+        let row = (row as isize + drow).clamp(0, self.rows.len() as isize - 1) as usize;
+        let output = (output as isize + dout).clamp(0, self.outputs.len() as isize - 1) as usize;
+        self.selected_row = Some(row);
+        self.selected_cell = Some((row, output));
+        self.selected_output = output;
+        true
+    }
+
     fn new_document(&mut self, cx: &mut Context<Self>) {
         let lang = self.lang;
+        let focus = self.focus_handle.clone();
         *self = Self::new_inner(lang);
+        self.focus_handle = focus;
         cx.notify();
     }
 
     fn open_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Truth table", &["tru", "csv"])
+            .add_filter("Truth table", &["tru"])
+            .add_filter("CSV", &["csv"])
             .pick_file()
         else {
             return;
@@ -526,6 +1074,106 @@ impl TruthView {
         cx.notify();
     }
 
+    fn save_csv_dialog(&mut self, cx: &mut Context<Self>) {
+        let current_is_csv = self
+            .path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+        let path = if current_is_csv {
+            self.path.clone()
+        } else {
+            rfd::FileDialog::new()
+                .add_filter("CSV", &["csv"])
+                .set_file_name("table.csv")
+                .save_file()
+        };
+        let Some(path) = path else {
+            return;
+        };
+        match self.save_to_inner(&path) {
+            Ok(()) => cx.emit(TruthViewEvent::Toast(
+                t(self.lang, "truth.saved").to_string(),
+            )),
+            Err(err) => cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            ))),
+        }
+        cx.notify();
+    }
+
+    fn export_text(&self, kind: ExportKind) -> Result<String, String> {
+        match kind {
+            ExportKind::PlainText => self.export_plain_text(),
+            ExportKind::Latex => self.export_latex(),
+            ExportKind::Hex => self.export_hex(),
+            ExportKind::Csv => Ok(self.export_csv()),
+            ExportKind::CsvCondensed => self.export_csv_condensed(),
+            ExportKind::TestCase => Ok(self.export_test_case()),
+        }
+    }
+
+    fn export_dialog(&mut self, kind: ExportKind, cx: &mut Context<Self>) {
+        let text = match self.export_text(kind) {
+            Ok(text) => text,
+            Err(err) => {
+                cx.emit(TruthViewEvent::Toast(format!(
+                    "{}: {err}",
+                    t(self.lang, "truth.error")
+                )));
+                return;
+            }
+        };
+        let (filter, ext, default_name) = kind.dialog_info();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter, &[ext])
+            .set_file_name(default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match atomic_write(&path, &text) {
+            Ok(()) => cx.emit(TruthViewEvent::Toast(
+                t(self.lang, "truth.exported").to_string(),
+            )),
+            Err(err) => cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            ))),
+        }
+        cx.notify();
+    }
+
+    fn generate_behavior_test_action(&mut self, cx: &mut Context<Self>) {
+        let text = self.export_test_case();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        cx.emit(TruthViewEvent::Toast(
+            t(self.lang, "truth.testcase_copied").to_string(),
+        ));
+        cx.notify();
+    }
+
+    fn all_solutions_action(&mut self, cx: &mut Context<Self>) {
+        if self.show_solutions {
+            self.show_solutions = false;
+            cx.notify();
+            return;
+        }
+        match self.all_solutions() {
+            Ok(lines) => {
+                self.solutions = lines;
+                self.show_solutions = true;
+            }
+            Err(err) => cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            ))),
+        }
+        cx.notify();
+    }
+
     fn minimize_action(&mut self, cx: &mut Context<Self>) {
         match self.minimize_inner() {
             Ok(_) => cx.emit(TruthViewEvent::Toast(
@@ -545,23 +1193,42 @@ impl TruthView {
     }
 
     fn add_input_action(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = self.add_input_inner() {
-            cx.emit(TruthViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "truth.error")
-            )));
+        self.add_input(cx);
+    }
+
+    fn remove_input_action(&mut self, cx: &mut Context<Self>) {
+        if self.inputs.is_empty() {
+            return;
         }
-        cx.notify();
+        let index = self
+            .selected_input
+            .unwrap_or(self.inputs.len() - 1)
+            .min(self.inputs.len() - 1);
+        self.remove_input(index, cx);
     }
 
     fn add_output_action(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = self.add_output_inner() {
-            cx.emit(TruthViewEvent::Toast(format!(
-                "{}: {err}",
-                t(self.lang, "truth.error")
-            )));
+        self.add_output(cx);
+    }
+
+    fn remove_output_action(&mut self, cx: &mut Context<Self>) {
+        if self.outputs.is_empty() {
+            return;
         }
-        cx.notify();
+        let index = self.selected_output.min(self.outputs.len() - 1);
+        self.remove_output(index, cx);
+    }
+
+    fn set_dont_cares_action(&mut self, to: BitValue, cx: &mut Context<Self>) {
+        self.set_dont_cares(to, cx);
+    }
+
+    fn set_all_outputs_action(&mut self, value: BitValue, cx: &mut Context<Self>) {
+        self.set_all_outputs(value, cx);
+    }
+
+    fn invert_outputs_action(&mut self, cx: &mut Context<Self>) {
+        self.invert_outputs(cx);
     }
 
     fn toggle_karnaugh_action(&mut self, cx: &mut Context<Self>) {
@@ -632,16 +1299,24 @@ fn action_button(
     cx: &mut Context<TruthView>,
     action: impl Fn(&mut TruthView, &mut Context<TruthView>) + 'static,
 ) -> gpui::Stateful<Div> {
-    widgets::button(
-        theme,
-        id,
-        label,
-        variant,
-        ButtonSize::Sm,
-        ControlState::new(),
-        None,
-    )
-    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| action(this, cx)))
+    action_button_state(theme, id, label, variant, ControlState::new(), cx, action)
+}
+
+fn action_button_state(
+    theme: &Theme,
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    variant: ButtonVariant,
+    state: ControlState,
+    cx: &mut Context<TruthView>,
+    action: impl Fn(&mut TruthView, &mut Context<TruthView>) + 'static,
+) -> gpui::Stateful<Div> {
+    let button = widgets::button(theme, id, label, variant, ButtonSize::Sm, state, None);
+    if state.disabled {
+        button
+    } else {
+        button.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| action(this, cx)))
+    }
 }
 
 impl Render for TruthView {
@@ -708,6 +1383,8 @@ impl Render for TruthView {
         } else {
             ButtonVariant::Secondary
         };
+        let no_outputs = self.outputs.is_empty();
+        let no_rows = self.rows.is_empty();
         let toolbar = div()
             .flex()
             .flex_row()
@@ -745,19 +1422,29 @@ impl Render for TruthView {
             ))
             .child(action_button(
                 &theme,
-                "truth-minimize",
-                t(lang, "truth.minimize"),
+                "truth-save-csv",
+                t(lang, "truth.save_csv"),
                 ButtonVariant::Secondary,
                 cx,
-                |view, cx| view.minimize_action(cx),
+                |view, cx| view.save_csv_dialog(cx),
             ))
-            .child(action_button(
+            .child(action_button_state(
                 &theme,
-                "truth-generate",
-                t(lang, "truth.generate"),
+                "truth-undo",
+                t(lang, "menu.undo"),
                 ButtonVariant::Secondary,
+                ControlState::new().with_disabled(!self.can_undo()),
                 cx,
-                |view, cx| view.generate_circuit_action(cx),
+                |view, cx| view.undo(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-redo",
+                t(lang, "menu.redo"),
+                ButtonVariant::Secondary,
+                ControlState::new().with_disabled(!self.can_redo()),
+                cx,
+                |view, cx| view.redo(cx),
             ))
             .child(action_button(
                 &theme,
@@ -767,6 +1454,15 @@ impl Render for TruthView {
                 cx,
                 |view, cx| view.add_input_action(cx),
             ))
+            .child(action_button_state(
+                &theme,
+                "truth-remove-input",
+                t(lang, "truth.remove_input"),
+                ButtonVariant::Secondary,
+                ControlState::new().with_disabled(self.inputs.is_empty()),
+                cx,
+                |view, cx| view.remove_input_action(cx),
+            ))
             .child(action_button(
                 &theme,
                 "truth-add-output",
@@ -774,6 +1470,33 @@ impl Render for TruthView {
                 ButtonVariant::Secondary,
                 cx,
                 |view, cx| view.add_output_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-remove-output",
+                t(lang, "truth.remove_output"),
+                ButtonVariant::Secondary,
+                ControlState::new().with_disabled(no_outputs),
+                cx,
+                |view, cx| view.remove_output_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-minimize",
+                t(lang, "truth.minimize"),
+                ButtonVariant::Secondary,
+                ControlState::new().with_disabled(no_outputs),
+                cx,
+                |view, cx| view.minimize_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-generate",
+                t(lang, "truth.generate"),
+                ButtonVariant::Secondary,
+                ControlState::new().with_disabled(no_outputs),
+                cx,
+                |view, cx| view.generate_circuit_action(cx),
             ))
             .child(action_button(
                 &theme,
@@ -792,6 +1515,153 @@ impl Render for TruthView {
                 |view, cx| view.cycle_selected_cell_action(cx),
             ));
 
+        let export_disabled = ControlState::new().with_disabled(no_outputs);
+        let batch_disabled = ControlState::new().with_disabled(no_outputs || no_rows);
+        let toolbar2 = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::S1))
+            .px(px(space::S3))
+            .py(px(space::S1))
+            .bg(tokens.surface)
+            .border_b_1()
+            .border_color(tokens.line)
+            .child(
+                div()
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tokens.ink3)
+                    .child(t(lang, "view.export")),
+            )
+            .child(action_button_state(
+                &theme,
+                "truth-export-plain",
+                t(lang, "truth.export_plain"),
+                ButtonVariant::Secondary,
+                export_disabled,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::PlainText, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-export-latex",
+                t(lang, "truth.export_latex"),
+                ButtonVariant::Secondary,
+                export_disabled,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::Latex, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-export-hex",
+                t(lang, "truth.export_hex"),
+                ButtonVariant::Secondary,
+                export_disabled,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::Hex, cx),
+            ))
+            .child(action_button(
+                &theme,
+                "truth-export-csv",
+                t(lang, "truth.export_csv"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::Csv, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-export-condensed",
+                t(lang, "truth.export_csv_condensed"),
+                ButtonVariant::Secondary,
+                export_disabled,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::CsvCondensed, cx),
+            ))
+            .child(action_button(
+                &theme,
+                "truth-export-testcase",
+                t(lang, "truth.export_test_case"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.export_dialog(ExportKind::TestCase, cx),
+            ))
+            .child(action_button(
+                &theme,
+                "truth-behavior-test",
+                t(lang, "truth.test_case"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.generate_behavior_test_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-all-solutions",
+                t(lang, "truth.all_solutions"),
+                if self.show_solutions {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                export_disabled,
+                cx,
+                |view, cx| view.all_solutions_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-x-to-0",
+                t(lang, "truth.set_x0"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.set_dont_cares_action(BitValue::Zero, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-x-to-1",
+                t(lang, "truth.set_x1"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.set_dont_cares_action(BitValue::One, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-all-0",
+                t(lang, "truth.all_0"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.set_all_outputs_action(BitValue::Zero, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-all-1",
+                t(lang, "truth.all_1"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.set_all_outputs_action(BitValue::One, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-all-x",
+                t(lang, "truth.all_x"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.set_all_outputs_action(BitValue::DontCare, cx),
+            ))
+            .child(action_button_state(
+                &theme,
+                "truth-invert",
+                t(lang, "truth.invert"),
+                ButtonVariant::Secondary,
+                batch_disabled,
+                cx,
+                |view, cx| view.invert_outputs_action(cx),
+            ));
+
         let mut labels = TruthTableLabels::from_lang(lang);
         labels.empty = t(lang, "view.empty").to_owned();
         labels.truth_table = t(lang, "truth.title").to_owned();
@@ -805,15 +1675,21 @@ impl Render for TruthView {
             outputs: self.outputs.clone(),
             rows: self.rows.clone(),
             selected_row: self.selected_row,
+            selected_input: self.selected_input,
             selected_cell: self.selected_cell,
             selected_output: self.selected_output,
             show_karnaugh: self.show_karnaugh,
             labels,
         };
+        let this_input = cx.entity();
         let this_row = cx.entity();
         let this_cell = cx.entity();
         let this_output = cx.entity();
         let handlers = TruthTableHandlers {
+            on_input: Some(Rc::new(move |event: &InputClicked, _window, cx| {
+                let index = event.index;
+                this_input.update(cx, |view, cx| view.on_input_click(index, cx));
+            })),
             on_row: Some(Rc::new(move |event: &RowClicked, _window, cx| {
                 let index = event.index;
                 this_row.update(cx, |view, cx| view.on_row_click(index, cx));
@@ -853,14 +1729,9 @@ impl Render for TruthView {
             .flex_1()
             .min_h(px(0.))
             .child(probe)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .child(render_with_handlers(&theme, &props, handlers)),
-            )
+            .child(div().absolute().top_0().left_0().size_full().child(
+                render_with_handlers_and_scroll(&theme, &props, handlers, &self.scroll),
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
@@ -868,6 +1739,69 @@ impl Render for TruthView {
                     this.on_right_click(event.position, b, metrics, cx);
                 }),
             );
+
+        let solutions_panel = if self.show_solutions && !self.solutions.is_empty() {
+            let mut list = div()
+                .id("truth-solutions-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .px(px(space::S3))
+                .pb(px(space::S1));
+            for line in &self.solutions {
+                list = list.child(
+                    div()
+                        .font_family(theme.fonts.mono.clone())
+                        .text_size(px(theme.sizes.xs))
+                        .text_color(tokens.ink)
+                        .child(line.clone()),
+                );
+            }
+            let close_solutions = widgets::button(
+                &theme,
+                "truth-solutions-close",
+                t(lang, "view.close"),
+                ButtonVariant::Ghost,
+                ButtonSize::Sm,
+                ControlState::new(),
+                None,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.show_solutions = false;
+                cx.notify();
+            }));
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_h(px(theme.layout.row * SOLUTIONS_HEIGHT_ROWS))
+                    .bg(tokens.surface)
+                    .border_t_1()
+                    .border_color(tokens.line)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px(px(space::S3))
+                            .py(px(space::S1))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink)
+                                    .child(t(lang, "truth.solutions")),
+                            )
+                            .child(close_solutions),
+                    )
+                    .child(list),
+            )
+        } else {
+            None
+        };
 
         let expression_text = if self.expression.is_empty() {
             t(lang, "view.empty").to_owned()
@@ -906,16 +1840,33 @@ impl Render for TruthView {
                     .child(expression_text),
             );
 
-        skin::glass_overlay(&theme)
+        let mut root = skin::glass_overlay(&theme)
             .flex()
             .flex_col()
             .w(px(theme.layout.palette_width * TRUTH_WIDTH_SCALE))
             .h(px(theme.layout.row * TRUTH_HEIGHT_ROWS))
-            .overflow_hidden()
+            .overflow_hidden();
+        if let Some(handle) = &self.focus_handle {
+            root = root.track_focus(handle);
+        }
+        root = root
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if let Some(handle) = &this.focus_handle {
+                        window.focus(handle, cx);
+                    }
+                }),
+            )
             .child(header)
             .child(toolbar)
-            .child(table)
-            .child(expression_bar)
+            .child(toolbar2)
+            .child(table);
+        if let Some(panel) = solutions_panel {
+            root = root.child(panel);
+        }
+        root.child(expression_bar)
     }
 }
 
@@ -1047,7 +1998,7 @@ mod tests {
 
         assert!(!view.toggle_cell_left_inner(99, 0));
         assert!(!view.cycle_cell_right_inner(0, 99));
-        assert!(view.is_dirty());
+        assert!(!view.is_dirty());
     }
 
     #[test]
@@ -1106,8 +2057,12 @@ mod tests {
         view.add_input_inner().unwrap();
         assert_eq!(view.inputs.len(), 4);
         assert_eq!(view.rows.len(), 16);
+        while view.inputs.len() < MAX_INPUTS {
+            view.add_input_inner().unwrap();
+        }
+        assert_eq!(view.rows.len(), 1 << MAX_INPUTS);
         assert!(view.add_input_inner().is_err());
-        assert_eq!(view.inputs.len(), 4);
+        assert_eq!(view.inputs.len(), MAX_INPUTS);
     }
 
     #[test]
@@ -1212,5 +2167,219 @@ mod tests {
         assert_eq!(view.selected_cell, Some((1, 1)));
         assert!(!view.select_cell_inner(99, 0));
         assert!(!view.select_row_inner(99));
+    }
+
+    #[test]
+    fn undo_redo_restores_table_state() {
+        let mut view = TruthView::new_inner(Language::En);
+        assert!(!view.can_undo());
+        assert!(!view.can_redo());
+        assert!(!view.undo_inner());
+        assert!(!view.redo_inner());
+
+        view.toggle_cell_left_inner(1, 0);
+        assert!(view.can_undo());
+        assert_eq!(view.rows[1].outputs[0], BitValue::One);
+        view.add_input_inner().unwrap();
+        assert_eq!(view.inputs.len(), 3);
+        assert_eq!(view.rows.len(), 8);
+
+        assert!(view.undo_inner());
+        assert_eq!(view.inputs.len(), 2);
+        assert_eq!(view.rows.len(), 4);
+        assert_eq!(view.rows[1].outputs[0], BitValue::One);
+        assert!(view.can_redo());
+
+        assert!(view.undo_inner());
+        assert_eq!(view.rows[1].outputs[0], BitValue::Zero);
+        assert!(!view.can_undo());
+
+        assert!(view.redo_inner());
+        assert_eq!(view.rows[1].outputs[0], BitValue::One);
+        assert!(view.redo_inner());
+        assert_eq!(view.inputs.len(), 3);
+        assert_eq!(view.rows.len(), 8);
+        assert!(!view.can_redo());
+    }
+
+    #[test]
+    fn dirty_tracks_saved_snapshot() {
+        let dir = TempDirGuard::new("dirty");
+        let path = dir.0.join("table.tru");
+        let mut view = TruthView::new_inner(Language::En);
+        view.save_to_inner(&path).unwrap();
+        assert!(!view.is_dirty());
+        view.toggle_cell_left_inner(0, 0);
+        assert!(view.is_dirty());
+        assert!(view.undo_inner());
+        assert!(!view.is_dirty());
+    }
+
+    #[test]
+    fn remove_input_and_output_update_shape() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.rows[1].outputs[0] = BitValue::One;
+        view.rows[2].outputs[0] = BitValue::DontCare;
+        view.rows[3].outputs[0] = BitValue::One;
+        view.add_output_inner().unwrap();
+        view.rows[0].outputs[1] = BitValue::One;
+
+        view.remove_input_inner(0).unwrap();
+        assert_eq!(view.inputs(), vec!["B"]);
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(view.rows[0].inputs, vec![BitValue::Zero]);
+        assert_eq!(view.rows[1].inputs, vec![BitValue::One]);
+        assert_eq!(view.rows[0].outputs, vec![BitValue::Zero, BitValue::One]);
+        assert_eq!(view.rows[1].outputs, vec![BitValue::One, BitValue::Zero]);
+
+        view.remove_output_inner(0).unwrap();
+        assert_eq!(view.outputs(), vec!["X"]);
+        assert_eq!(view.rows[0].outputs, vec![BitValue::One]);
+        assert_eq!(view.rows[1].outputs, vec![BitValue::Zero]);
+
+        assert!(view.remove_input_inner(9).is_err());
+        assert!(view.remove_output_inner(9).is_err());
+    }
+
+    #[test]
+    fn batch_operations_and_cell_advance() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.add_output_inner().unwrap();
+        view.set_all_outputs_inner(BitValue::One);
+        assert!(
+            view.rows
+                .iter()
+                .all(|r| r.outputs == vec![BitValue::One; 2])
+        );
+        view.invert_outputs_inner();
+        assert!(
+            view.rows
+                .iter()
+                .all(|r| r.outputs == vec![BitValue::Zero; 2])
+        );
+        view.set_all_outputs_inner(BitValue::DontCare);
+        view.set_dont_cares_inner(BitValue::One);
+        assert!(
+            view.rows
+                .iter()
+                .all(|r| r.outputs == vec![BitValue::One; 2])
+        );
+
+        view.selected_cell = None;
+        assert!(view.set_cell_and_advance_inner(BitValue::Zero));
+        assert_eq!(view.rows[0].outputs[0], BitValue::Zero);
+        assert_eq!(view.selected_cell, Some((0, 1)));
+        assert!(view.set_cell_and_advance_inner(BitValue::Zero));
+        assert_eq!(view.selected_cell, Some((1, 0)));
+        view.selected_cell = Some((3, 1));
+        assert!(view.set_cell_and_advance_inner(BitValue::Zero));
+        assert_eq!(view.selected_cell, Some((0, 0)));
+    }
+
+    #[test]
+    fn export_formats_cover_all_targets() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.rows[0].outputs[0] = BitValue::Zero;
+        view.rows[1].outputs[0] = BitValue::One;
+        view.rows[2].outputs[0] = BitValue::One;
+        view.rows[3].outputs[0] = BitValue::Zero;
+
+        let plain = view.export_plain_text().unwrap();
+        assert!(plain.starts_with("Y = "), "{plain}");
+        assert!(plain.contains('\u{2228}'), "{plain}");
+
+        let latex = view.export_latex().unwrap();
+        assert!(latex.contains("\\begin{eqnarray*}"), "{latex}");
+        assert!(latex.contains("Y &=& "), "{latex}");
+
+        let hex = view.export_hex().unwrap();
+        assert_eq!(hex, "v2.0 raw\n0\n1\n1\n0\n");
+
+        let csv = view.export_csv();
+        assert_eq!(csv, "A,B,,Y\n0,0,,0\n0,1,,1\n1,0,,1\n1,1,,0\n");
+
+        let condensed = view.export_csv_condensed().unwrap();
+        assert!(condensed.starts_with("A,B,,Y\n"), "{condensed}");
+        assert!(condensed.contains("0,1,,1"), "{condensed}");
+        assert!(condensed.contains("1,0,,1"), "{condensed}");
+
+        let test_case = view.export_test_case();
+        assert!(test_case.contains("A B Y "), "{test_case}");
+        assert!(test_case.contains(" 0 0 0"), "{test_case}");
+    }
+
+    #[test]
+    fn all_solutions_lists_minimal_forms() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.add_input_inner().unwrap();
+        view.rows[0].outputs[0] = BitValue::Zero;
+        view.rows[1].outputs[0] = BitValue::One;
+        view.rows[2].outputs[0] = BitValue::One;
+        view.rows[3].outputs[0] = BitValue::Zero;
+        view.rows[4].outputs[0] = BitValue::Zero;
+        view.rows[5].outputs[0] = BitValue::One;
+        view.rows[6].outputs[0] = BitValue::One;
+        view.rows[7].outputs[0] = BitValue::One;
+        let lines = view.all_solutions().unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines.iter().all(|line| line.starts_with("Y = ")));
+    }
+
+    #[test]
+    fn save_and_open_csv_roundtrip() {
+        let dir = TempDirGuard::new("csv");
+        let path = dir.0.join("table.csv");
+        let mut view = TruthView::new_inner(Language::En);
+        view.rows[3].outputs[0] = BitValue::One;
+        view.save_to_inner(&path).unwrap();
+        assert!(!view.is_dirty());
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("A,B,,Y\n")
+        );
+
+        let mut reopened = TruthView::new_inner(Language::En);
+        reopened.open_path_inner(&path).unwrap();
+        assert_eq!(reopened.inputs(), view.inputs());
+        assert_eq!(reopened.outputs(), view.outputs());
+        assert_eq!(reopened.rows(), view.rows());
+        assert!(!reopened.is_dirty());
+    }
+
+    #[test]
+    fn right_click_maps_with_scroll_offsets() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.add_output_inner().unwrap();
+        let theme = Theme::from_id(digital_ui::ThemeId::ClearLight);
+        let metrics = TableMetrics::from_theme(&theme);
+        let bounds = TableBounds {
+            origin_x: 100.0,
+            origin_y: 50.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let rows_top = bounds.origin_y
+            + metrics.toolbar
+            + metrics.pad
+            + metrics.border
+            + metrics.panel_header
+            + metrics.row;
+        let table_left = bounds.origin_x + metrics.pad + metrics.border;
+        let x = table_left + metrics.row_pad + 2.5 * metrics.col_w;
+        let y = rows_top + 1.5 * metrics.row;
+        let pos = Point::new(px(x), px(y));
+        assert_eq!(
+            view.cell_at_scrolled(pos, bounds, metrics, 0.0, 0.0),
+            Some((1, 0))
+        );
+        assert_eq!(
+            view.cell_at_scrolled(pos, bounds, metrics, -metrics.row, 0.0),
+            Some((2, 0))
+        );
+        assert_eq!(
+            view.cell_at_scrolled(pos, bounds, metrics, 0.0, -metrics.col_w),
+            Some((1, 1))
+        );
     }
 }
