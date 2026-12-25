@@ -3,10 +3,10 @@
 //! All surfaces use the shared [`crate::skin`] glass primitives so the modern
 //! themes (Clear / Frost) and the classic themes stay visually consistent.
 
-use digital_ui::{Language, Theme, ThemeChoice, ThemeId, ThemeTokens, t, theme_spec};
+use digital_ui::{Language, Theme, ThemeChoice, ThemeId, ThemeTokens, icon, t, theme_spec};
 use gpui::{
-    Context, Div, EventEmitter, Focusable, KeyDownEvent, MouseButton, Rgba, SharedString, Stateful,
-    Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, EventEmitter, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::palette_state::{PaletteAction, PaletteGroup, PaletteRow};
@@ -96,14 +96,7 @@ fn style_button(
             t.accent,
         )
     } else {
-        (
-            t.raised,
-            t.ink,
-            t.line_control,
-            t.hover,
-            t.ink,
-            t.line_strong,
-        )
+        (t.raised, t.ink, t.line, t.hover, t.ink, t.line_strong)
     };
     let el = el
         .flex()
@@ -111,13 +104,15 @@ fn style_button(
         .justify_center()
         .flex_shrink_0()
         .h(px(theme.layout.control))
-        .px(px(theme.sizes.md))
-        .rounded(px(theme.radii.md))
+        .px(px(12.0))
+        .rounded(px(theme.radii.sm))
         .border_1()
         .bg(bg)
         .border_color(border)
         .text_color(fg)
         .text_size(px(theme.sizes.sm))
+        .font_weight(FontWeight::MEDIUM)
+        .shadow(skin::shadow_sm(theme))
         .cursor_pointer()
         .active(move |s| s.opacity(0.82));
     skin::spring_hover(
@@ -136,14 +131,14 @@ fn style_button(
 fn kbd_chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
     let t = &theme.tokens;
     div()
-        .px(px(theme.radii.sm))
-        .py(px(1.))
-        .rounded(px(theme.radii.sm))
-        .bg(skin::alpha(t.raised, 0.85))
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(theme.radii.xs))
+        .bg(skin::alpha(t.ink, 0.06))
         .border_1()
-        .border_color(t.line)
+        .border_color(skin::alpha(t.ink, 0.10))
         .font_family(theme.fonts.mono.clone())
-        .text_size(px(theme.sizes.xs))
+        .text_size(px(theme.sizes.xs - 1.0))
         .text_color(t.ink2)
         .child(text.into())
 }
@@ -157,7 +152,8 @@ fn dialog_header(title: impl Into<SharedString>, theme: &Theme, close: impl Into
         .gap(px(theme.radii.sm))
         .child(
             div()
-                .text_size(px(theme.sizes.lg))
+                .text_size(px(theme.sizes.md))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink)
                 .child(title.into()),
         )
@@ -189,7 +185,11 @@ impl EventEmitter<PaletteDialogEvent> for CommandPaletteDialog {}
 impl CommandPaletteDialog {
     pub fn new(lang: Language, cx: &mut Context<Self>) -> Self {
         let placeholder = t(lang, "palette.placeholder");
-        let input = cx.new(|cx| TextInput::new(placeholder, cx));
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(placeholder, cx);
+            input.set_frameless(true, cx);
+            input
+        });
         let subscription = cx.subscribe(&input, |this, _input, event, cx| match event {
             TextInputEvent::Changed(query) => {
                 this.query = query.clone();
@@ -294,20 +294,30 @@ impl CommandPaletteDialog {
         let key = skin::hover_key(&format!("palette-row-{index}"));
         let hovered = self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent_soft
+            tokens.accent
         } else {
             skin::alpha(tokens.raised, 0.0)
         };
         let base_border = if selected {
-            skin::alpha(tokens.accent, 0.35)
+            tokens.accent
         } else {
             skin::alpha(tokens.line, 0.0)
         };
-        let label_color = if selected { tokens.accent } else { tokens.ink };
+        let label_color = if selected {
+            tokens.accent_ink
+        } else {
+            tokens.ink
+        };
+        let detail_color = if selected {
+            skin::alpha(tokens.accent_ink, 0.78)
+        } else {
+            tokens.ink3
+        };
 
         let mut left = div().flex().flex_col().flex_1().min_w(px(0.)).child(
             div()
-                .text_size(px(theme.sizes.md))
+                .text_size(px(theme.sizes.sm))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(label_color)
                 .truncate()
                 .child(row.label.clone()),
@@ -316,7 +326,7 @@ impl CommandPaletteDialog {
             left = left.child(
                 div()
                     .text_size(px(theme.sizes.xs))
-                    .text_color(tokens.ink3)
+                    .text_color(detail_color)
                     .truncate()
                     .child(row.detail.clone()),
             );
@@ -324,7 +334,19 @@ impl CommandPaletteDialog {
 
         let mut right = div().flex().items_center().gap_2().flex_shrink_0();
         if !row.shortcut.is_empty() {
-            right = right.child(kbd_chip(row.shortcut.clone(), &theme));
+            right = right.child(if selected {
+                div()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(theme.radii.xs))
+                    .bg(skin::alpha(tokens.accent_ink, 0.22))
+                    .font_family(theme.fonts.mono.clone())
+                    .text_size(px(theme.sizes.xs - 1.0))
+                    .text_color(tokens.accent_ink)
+                    .child(row.shortcut.clone())
+            } else {
+                kbd_chip(row.shortcut.clone(), &theme)
+            });
         }
 
         let el = div()
@@ -335,10 +357,10 @@ impl CommandPaletteDialog {
             .items_center()
             .justify_between()
             .gap_2()
-            .px(px(theme.sizes.sm))
-            .py(px(theme.radii.xs + 2.0))
+            .px(px(10.0))
+            .py(px(4.0))
             .min_h(px(theme.layout.row))
-            .rounded(px(theme.radii.md))
+            .rounded(px(theme.radii.sm))
             .border_1()
             .bg(base_bg)
             .border_color(base_border)
@@ -359,11 +381,19 @@ impl CommandPaletteDialog {
             key,
             hovered,
             base_bg,
-            tokens.hover,
+            if selected {
+                tokens.accent
+            } else {
+                tokens.hover
+            },
             base_border,
-            tokens.line,
+            if selected {
+                tokens.accent
+            } else {
+                skin::alpha(tokens.line, 0.0)
+            },
             label_color,
-            if selected { tokens.accent } else { tokens.ink },
+            label_color,
         )
     }
 }
@@ -377,15 +407,15 @@ impl Render for CommandPaletteDialog {
             .id("palette-list")
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .p(px(theme.radii.xs))
+            .gap(px(1.0))
+            .p(px(6.0))
             .max_h(px(theme.layout.row * 14.))
             .overflow_y_scroll();
 
         if self.rows.is_empty() {
             list = list.child(
                 div()
-                    .px(px(theme.sizes.md))
+                    .px(px(10.0))
                     .py(px(theme.sizes.lg))
                     .text_size(px(theme.sizes.sm))
                     .text_color(tokens.ink3)
@@ -398,10 +428,11 @@ impl Render for CommandPaletteDialog {
                 if prev_group != Some(group) {
                     list = list.child(
                         div()
-                            .px(px(theme.sizes.sm))
-                            .pt(px(theme.radii.sm))
-                            .pb(px(2.))
-                            .text_size(px(theme.sizes.xs))
+                            .px(px(10.0))
+                            .pt(px(8.0))
+                            .pb(px(2.0))
+                            .text_size(px(theme.sizes.xs - 1.0))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tokens.ink3)
                             .child(group.label(self.lang)),
                     );
@@ -421,15 +452,10 @@ impl Render for CommandPaletteDialog {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(theme.radii.sm))
-                    .px(px(theme.sizes.md))
-                    .h(px(theme.layout.toolbar))
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.lg))
-                            .text_color(tokens.accent)
-                            .child("⌕"),
-                    )
+                    .gap(px(10.0))
+                    .px(px(16.0))
+                    .h(px(48.0))
+                    .child(icon("magnifyingglass", 16.0, tokens.ink3))
                     .child(div().flex_1().min_w(px(0.)).child(self.input.clone()))
                     .child(kbd_chip("Esc", &theme)),
             )
@@ -440,11 +466,10 @@ impl Render for CommandPaletteDialog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(theme.sizes.md))
-                    .py(px(theme.radii.xs + 2.0))
+                    .px(px(14.0))
+                    .py(px(6.0))
                     .border_t_1()
                     .border_color(tokens.line)
-                    .bg(skin::alpha(tokens.raised, 0.5))
                     .text_size(px(theme.sizes.xs))
                     .text_color(tokens.ink3)
                     .child(t(self.lang, "palette.hint"))
@@ -452,7 +477,7 @@ impl Render for CommandPaletteDialog {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(theme.radii.xs))
+                            .gap(px(4.0))
                             .child(kbd_chip("↑↓", &theme))
                             .child(kbd_chip("Enter", &theme)),
                     ),
@@ -540,11 +565,7 @@ impl SettingsDialog {
         } else {
             skin::alpha(tokens.raised, 0.75)
         };
-        let base_border = if selected {
-            tokens.accent
-        } else {
-            tokens.line_control
-        };
+        let base_border = if selected { tokens.accent } else { tokens.line };
         let base_fg = if selected { tokens.accent } else { tokens.ink };
 
         let preview = div()
@@ -605,9 +626,9 @@ impl SettingsDialog {
             .flex_col()
             .flex_1()
             .min_w(px(0.))
-            .gap(px(theme.radii.xs + 2.0))
-            .p(px(theme.radii.xs + 2.0))
-            .rounded(px(theme.radii.lg))
+            .gap(px(6.0))
+            .p(px(6.0))
+            .rounded(px(theme.radii.md))
             .border_1()
             .bg(base_bg)
             .border_color(base_border)
@@ -670,11 +691,7 @@ impl SettingsDialog {
         } else {
             skin::alpha(tokens.raised, 0.75)
         };
-        let base_border = if selected {
-            tokens.accent
-        } else {
-            tokens.line_control
-        };
+        let base_border = if selected { tokens.accent } else { tokens.line };
         let base_fg = if selected { tokens.accent } else { tokens.ink };
         let el = div()
             .id("theme-system")
@@ -730,11 +747,12 @@ impl SettingsDialog {
         let tokens = &theme.tokens;
         let key = skin::hover_key(id);
         let hovered = self.hovered == Some(key);
-        let track_w = theme.layout.control;
-        let knob = theme.sizes.md;
+        let track_w = 38.0;
+        let knob = 18.0;
         let pad = 2.0;
         let travel = track_w - knob - pad * 2.0;
         let target = if on { pad + travel } else { pad };
+        let off_track = skin::alpha(tokens.ink, 0.16);
         let knob_el = div()
             .absolute()
             .top(px(pad))
@@ -742,19 +760,16 @@ impl SettingsDialog {
             .w(px(knob))
             .h(px(knob))
             .rounded_full()
-            .bg(tokens.surface)
+            .bg(tokens.accent_ink)
             .shadow(skin::shadow_sm(&theme));
         let el = div()
             .id(id)
             .relative()
+            .flex_shrink_0()
             .w(px(track_w))
             .h(px(knob + pad * 2.0))
-            .rounded(px(theme.radii.lg))
-            .bg(if on {
-                tokens.accent
-            } else {
-                tokens.line_control
-            })
+            .rounded_full()
+            .bg(if on { tokens.accent } else { off_track })
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
             .on_mouse_down(
@@ -769,15 +784,11 @@ impl SettingsDialog {
             el,
             key,
             hovered,
-            if on {
-                tokens.accent
-            } else {
-                tokens.line_control
-            },
+            if on { tokens.accent } else { off_track },
             if on {
                 skin::mix(tokens.accent, tokens.ink, 0.1)
             } else {
-                tokens.line_strong
+                skin::alpha(tokens.ink, 0.24)
             },
             skin::alpha(tokens.line, 0.0),
             skin::alpha(tokens.line, 0.0),
@@ -802,7 +813,7 @@ impl SettingsDialog {
             .rounded(px(theme.radii.md))
             .border_1()
             .border_color(tokens.line)
-            .bg(skin::alpha(tokens.raised, 0.75))
+            .bg(tokens.raised)
             .child(
                 div()
                     .text_size(px(theme.sizes.sm))
@@ -831,7 +842,7 @@ impl SettingsDialog {
             .rounded(px(theme.radii.md))
             .border_1()
             .border_color(tokens.line)
-            .bg(skin::alpha(tokens.raised, 0.75))
+            .bg(tokens.raised)
             .child(
                 div()
                     .flex()
@@ -863,28 +874,29 @@ impl SettingsDialog {
             let key = skin::hover_key(id);
             let hovered = self.hovered == Some(key);
             let base_bg = if selected {
-                tokens.accent_soft
+                tokens.surface
             } else {
-                skin::alpha(tokens.raised, 0.75)
+                skin::alpha(tokens.ink, 0.0)
             };
             let base_border = if selected {
-                tokens.accent
+                tokens.line
             } else {
-                tokens.line_control
+                skin::alpha(tokens.line, 0.0)
             };
-            let base_fg = if selected { tokens.accent } else { tokens.ink };
+            let base_fg = if selected { tokens.ink } else { tokens.ink2 };
             let el = div()
                 .id(id)
                 .flex()
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .h(px(theme.layout.control))
-                .rounded(px(theme.radii.md))
+                .h(px(24.0))
+                .rounded(px(theme.radii.xs + 1.0))
                 .border_1()
                 .bg(base_bg)
                 .border_color(base_border)
                 .text_size(px(theme.sizes.sm))
+                .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .text_color(base_fg)
                 .cursor_pointer()
                 .on_hover(self.hover_listener(cx, key))
@@ -902,9 +914,13 @@ impl SettingsDialog {
                 key,
                 hovered,
                 base_bg,
-                tokens.hover,
+                if selected {
+                    tokens.surface
+                } else {
+                    tokens.hover
+                },
                 base_border,
-                tokens.line_strong,
+                tokens.line,
                 base_fg,
                 tokens.ink,
             )
@@ -913,7 +929,7 @@ impl SettingsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(theme.radii.xs + 2.0))
+            .gap(px(6.0))
             .child(
                 div()
                     .text_size(px(theme.sizes.xs))
@@ -924,7 +940,10 @@ impl SettingsDialog {
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(theme.radii.sm))
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .rounded(px(theme.radii.sm))
+                    .bg(skin::alpha(tokens.ink, 0.06))
                     .child(lang_button("lang-zh", Language::Zh, "settings.language_zh"))
                     .child(lang_button("lang-en", Language::En, "settings.language_en")),
             )
@@ -1073,9 +1092,10 @@ impl Render for ShortcutsDialog {
         for group in SHORTCUT_GROUPS {
             let mut group_div = div().flex().flex_col().gap(px(2.)).child(
                 div()
-                    .px(px(theme.radii.xs))
+                    .px(px(6.0))
                     .pb(px(2.))
-                    .text_size(px(theme.sizes.xs))
+                    .text_size(px(theme.sizes.xs - 1.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tokens.ink3)
                     .child(group.title(self.lang)),
             );
@@ -1088,17 +1108,17 @@ impl Render for ShortcutsDialog {
                         .justify_between()
                         .gap(px(theme.radii.md))
                         .min_h(px(theme.layout.row))
-                        .px(px(theme.radii.xs))
+                        .px(px(6.0))
                         .rounded(px(theme.radii.sm))
                         .hover(move |s| s.bg(skin::alpha(tokens.hover, 0.7)))
-                        .child(kbd_chip(row.keys, &theme))
                         .child(
                             div()
                                 .flex_1()
                                 .text_size(px(theme.sizes.sm))
-                                .text_color(tokens.ink2)
+                                .text_color(tokens.ink)
                                 .child(group.label(row, self.lang)),
-                        ),
+                        )
+                        .child(kbd_chip(row.keys, &theme)),
                 );
             }
             body = body.child(group_div);
@@ -1223,55 +1243,54 @@ impl Render for AboutDialog {
                     .flex_col()
                     .gap(px(theme.radii.md))
                     .p(px(theme.sizes.lg))
-                    .child(dialog_header(
-                        t(self.lang, "app.title"),
+                    .child(div().flex().justify_end().child(style_button(
+                        close,
+                        close_key,
                         &theme,
-                        style_button(close, close_key, &theme, false, close_hovered),
-                    ))
+                        false,
+                        close_hovered,
+                    )))
                     .child(
                         div()
                             .flex()
+                            .flex_col()
                             .items_center()
-                            .gap(px(theme.radii.md))
+                            .gap(px(6.0))
+                            .pt(px(4.0))
                             .child(
                                 div()
-                                    .w(px(theme.sizes.xxl * 1.5))
-                                    .h(px(theme.sizes.xxl * 1.5))
-                                    .rounded(px(theme.radii.xl))
-                                    .bg(linear_gradient(
-                                        135.0,
-                                        linear_color_stop(tokens.accent, 0.0),
-                                        linear_color_stop(
-                                            skin::mix(tokens.accent, tokens.info, 0.55),
-                                            1.0,
-                                        ),
-                                    ))
+                                    .w(px(64.0))
+                                    .h(px(64.0))
+                                    .rounded(px(theme.radii.lg))
+                                    .bg(tokens.accent)
                                     .shadow(skin::shadow_md(&theme))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .font_family(theme.fonts.display.clone())
                                     .text_size(px(theme.sizes.xl))
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tokens.accent_ink)
                                     .child("D"),
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(theme.sizes.md))
-                                            .text_color(tokens.accent)
-                                            .child(t(self.lang, "app.subtitle")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(theme.sizes.xs))
-                                            .text_color(tokens.ink3)
-                                            .child(t(self.lang, "settings.about_version")),
-                                    ),
+                                    .text_size(px(theme.sizes.lg))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink)
+                                    .child(t(self.lang, "app.title")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.sm))
+                                    .text_color(tokens.ink2)
+                                    .child(t(self.lang, "app.subtitle")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink3)
+                                    .child(t(self.lang, "settings.about_version")),
                             ),
                     )
                     .child(
@@ -1283,7 +1302,7 @@ impl Render for AboutDialog {
                     .child(
                         div()
                             .flex()
-                            .justify_end()
+                            .justify_center()
                             .child(style_button(ok, ok_key, &theme, true, ok_hovered)),
                     ),
             )
@@ -1297,28 +1316,28 @@ impl Render for AboutDialog {
 pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> impl IntoElement {
     let tokens = &theme.tokens;
     let tone = toast_tone_color(tokens, toast.tone);
+    let glyph = match toast.tone {
+        ToastTone::Info => "info.circle",
+        ToastTone::Ok => "checkmark.circle",
+        ToastTone::Warn => "exclamationmark.triangle",
+        ToastTone::Err => "xmark.octagon",
+    };
     let mut box_div = div()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .gap_2()
-        .w(px(theme.layout.left_panel))
-        .px(px(theme.sizes.md))
-        .py(px(theme.radii.sm))
+        .gap(px(10.0))
+        .w(px(300.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .bg(tokens.glass_strong)
         .border_1()
         .border_color(tokens.glass_border)
-        .rounded(px(theme.radii.lg))
-        .shadow(skin::shadow_md(theme))
+        .rounded(px(theme.radii.md))
+        .shadow(skin::shadow_lg(theme))
         .overflow_hidden()
-        .child(
-            div()
-                .w(px(3.))
-                .h(px(theme.sizes.lg))
-                .rounded(px(2.))
-                .bg(tone),
-        )
+        .child(icon(glyph, 16.0, tone))
         .child(
             div()
                 .flex_1()
@@ -1332,11 +1351,11 @@ pub fn toast_box(theme: &Theme, toast: &Toast, lang: Language) -> impl IntoEleme
         box_div = box_div.child(
             div()
                 .flex_shrink_0()
-                .px(px(theme.radii.sm))
-                .py(px(2.))
+                .px(px(8.0))
+                .py(px(3.0))
                 .rounded(px(theme.radii.sm))
-                .bg(tokens.accent_soft)
-                .text_size(px(theme.sizes.xs))
+                .text_size(px(theme.sizes.sm))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(tokens.accent)
                 .child(t(lang, "toast.undo")),
         );

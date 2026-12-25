@@ -10,6 +10,7 @@ pub mod config;
 pub(crate) static PORT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub mod help;
 pub mod i18n;
+pub mod icons;
 pub mod remote;
 pub mod theme;
 pub mod tokens;
@@ -28,6 +29,7 @@ pub use i18n::{
     LangCode, Language, STRINGS, format_placeholders, has_lang_key, lang_key_count, lang_keys,
     lang_table_lookup, lang_table_raw, t, t_lang, t_lang_fmt,
 };
+pub use icons::{icon, icon_count, icon_svg};
 pub use theme::Theme;
 pub use tokens::{
     CanvasPattern, DesignTokens, LayoutTokens, MotionTokens, Radii, Sizes, ThemeId, ThemeMeta,

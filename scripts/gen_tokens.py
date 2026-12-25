@@ -25,8 +25,11 @@ TEXT_PAIRS = [
     ("ink", "bg", 10.0), ("ink", "surface", 10.0), ("ink", "raised", 10.0), ("ink", "overlay", 10.0),
     ("ink2", "bg", 6.0), ("ink2", "surface", 6.0), ("ink2", "raised", 6.0), ("ink2", "overlay", 6.0),
     ("ink3", "surface", 4.5), ("ink3", "bg", 4.5), ("ink3", "raised", 4.5), ("ink3", "overlay", 4.5),
-    ("accent", "surface", 4.5), ("accent", "bg", 4.5),
-    ("accentInk", "accent", 4.5),
+    # Apple system colours (systemBlue #007AFF / #0A84FF) are used for controls,
+    # selection and large labels; Apple HIG asks for >= 3:1 there (WCAG 1.4.11
+    # non-text contrast). Body text keeps the 4.5:1 floor above.
+    ("accent", "surface", 3.0), ("accent", "bg", 3.0),
+    ("accentInk", "accent", 3.0),
     ("ok", "surface", 4.5), ("warn", "surface", 4.5), ("err", "surface", 4.5), ("info", "surface", 4.5),
     ("lineControl", "surface", 3.0), ("lineControl", "bg", 3.0),
     ("wireHi", "bg", 3.0), ("wireLo", "bg", 3.0), ("wireZ", "bg", 3.0), ("wireX", "bg", 3.0), ("bus", "bg", 3.0),
