@@ -4,10 +4,8 @@
   "summary": {
     "svg": {
       "default_total": 34,
-      "default_exact": 33,
-      "default_diffs": [
-        "combinatorial/MultiplyTest.dig"
-      ],
+      "default_exact": 34,
+      "default_diffs": [],
       "flags_total": 30,
       "flags_exact": 30,
       "default_output_match": true,
@@ -15,9 +13,9 @@
     },
     "stats": {
       "total": 189,
-      "exact": 169,
+      "exact": 177,
       "diff": 0,
-      "unsupported": 19,
+      "unsupported": 11,
       "both_error": 1,
       "error_mismatch": 0,
       "unsupported_files": [
@@ -26,15 +24,7 @@
         "74xx/traficInv.dig",
         "combinatorial/MultiplyTest.dig",
         "generic/modify/Conway/discrete.dig",
-        "misc/BillieJean.dig",
         "misc/DebugExample.dig",
-        "misc/MIDIexample.dig",
-        "misc/Telnet.dig",
-        "processor/IO/Keyboard.dig",
-        "processor/IO/LedMatrix.dig",
-        "processor/IntrExample.dig",
-        "processor/ProcessorVonNeumann.dig",
-        "processor/VGAExample.dig",
         "sequential/async/muller-pipeline.dig",
         "sequential/async/oscillator.dig",
         "sequential/conway/Conway.dig",
@@ -54,10 +44,8 @@
   "svg": {
     "summary": {
       "default_total": 34,
-      "default_exact": 33,
-      "default_diffs": [
-        "combinatorial/MultiplyTest.dig"
-      ],
+      "default_exact": 34,
+      "default_diffs": [],
       "flags_total": 30,
       "flags_exact": 30,
       "default_output_match": true,
@@ -265,12 +253,7 @@
         "flags": [],
         "java_exit": 0,
         "rust_exit": 0,
-        "match": false,
-        "first_diff": [
-          "-   width=\"77.7mm\"",
-          "-   height=\"56.85mm\"",
-          "-   viewBox=\"114 -81 518 379\">"
-        ]
+        "match": true
       },
       {
         "path": "combinatorial/Xor1.dig",
@@ -633,9 +616,9 @@
   "stats": {
     "summary": {
       "total": 189,
-      "exact": 169,
+      "exact": 177,
       "diff": 0,
-      "unsupported": 19,
+      "unsupported": 11,
       "both_error": 1,
       "error_mismatch": 0,
       "unsupported_files": [
@@ -644,15 +627,7 @@
         "74xx/traficInv.dig",
         "combinatorial/MultiplyTest.dig",
         "generic/modify/Conway/discrete.dig",
-        "misc/BillieJean.dig",
         "misc/DebugExample.dig",
-        "misc/MIDIexample.dig",
-        "misc/Telnet.dig",
-        "processor/IO/Keyboard.dig",
-        "processor/IO/LedMatrix.dig",
-        "processor/IntrExample.dig",
-        "processor/ProcessorVonNeumann.dig",
-        "processor/VGAExample.dig",
         "sequential/async/muller-pipeline.dig",
         "sequential/async/oscillator.dig",
         "sequential/conway/Conway.dig",
@@ -1238,9 +1213,8 @@
       {
         "path": "misc/BillieJean.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "misc/DebugExample.dig",
@@ -1252,16 +1226,14 @@
       {
         "path": "misc/MIDIexample.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "misc/Telnet.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "misc/TextFormatExample.dig",
@@ -1416,16 +1388,14 @@
       {
         "path": "processor/IO/Keyboard.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "processor/IO/LedMatrix.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "processor/IO/Terminal.dig",
@@ -1448,9 +1418,8 @@
       {
         "path": "processor/IntrExample.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "processor/Processor.dig",
@@ -1485,16 +1454,14 @@
       {
         "path": "processor/ProcessorVonNeumann.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "processor/VGAExample.dig",
         "java_exit": 0,
-        "rust_exit": 200,
-        "status": "unsupported",
-        "first_line": "Error while creating the stats file!"
+        "rust_exit": 0,
+        "status": "exact"
       },
       {
         "path": "processor/VGA/JKen.dig",
@@ -1891,11 +1858,11 @@
         "match": true,
         "java_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-j5yi6joz\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-qrhzhhz_\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ],
         "rust_message": [
           "Error running the circuit!",
-          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-j5yi6joz\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
+          "C:\\Users\\zhang\\AppData\\Local\\Temp\\digital-rs-cli-cmds-qrhzhhz_\\run_fixtures\\does_not_exist.dig (FILE_NOT_FOUND)"
         ]
       },
       {

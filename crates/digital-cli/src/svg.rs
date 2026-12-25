@@ -95,6 +95,22 @@ impl Xf {
         y = ry + self.origin.y;
         Pt::new(x, y)
     }
+    /// Java transforms `VectorFloat` polygon points with single precision
+    /// (`TransformTranslate`/`TransformRotate`/`TransformMatrix` on floats).
+    fn apply_f32(&self, p: Pt) -> Pt {
+        let (x, mut y) = (p.x as f32, p.y as f32);
+        if self.mirror {
+            y = -y;
+        }
+        let (ox, oy) = (self.origin.x as f32, self.origin.y as f32);
+        let (rx, ry) = match self.rot.rem_euclid(4) {
+            0 => (x + ox, y + oy),
+            1 => (y + ox, -x + oy),
+            2 => (-x + ox, -y + oy),
+            _ => (-y + ox, x + oy),
+        };
+        Pt::new(rx as f64, ry as f64)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +168,13 @@ impl Style {
     fn thin() -> Self {
         Style {
             thickness: 2.0,
+            ..Self::normal()
+        }
+    }
+    fn thin_filled() -> Self {
+        Style {
+            thickness: 2.0,
+            filled: true,
             ..Self::normal()
         }
     }
@@ -244,7 +267,7 @@ impl Style {
             Role::WireOut => (250, 165, 0, 255),
             Role::Pins => (128, 128, 128, 255),
             Role::Testcase => (180, 255, 180, 200),
-            Role::Disabled => (204, 204, 204, 255),
+            Role::Disabled => (192, 192, 192, 255),
         };
         if opts.monochrome {
             let c = ((r as u16 + g as u16 + b as u16) / 3) as u8;
@@ -425,13 +448,14 @@ impl Poly {
         p.even_odd = self.even_odd;
         for el in &self.els {
             match el {
-                PathEl::Move(pt) => p.els.push(PathEl::Move(xf.apply(*pt))),
-                PathEl::Line(pt) => p.els.push(PathEl::Line(xf.apply(*pt))),
-                PathEl::Curve(a, b, c) => {
-                    p.els
-                        .push(PathEl::Curve(xf.apply(*a), xf.apply(*b), xf.apply(*c)))
-                }
-                PathEl::Quad(a, b) => p.els.push(PathEl::Quad(xf.apply(*a), xf.apply(*b))),
+                PathEl::Move(pt) => p.els.push(PathEl::Move(xf.apply_f32(*pt))),
+                PathEl::Line(pt) => p.els.push(PathEl::Line(xf.apply_f32(*pt))),
+                PathEl::Curve(a, b, c) => p.els.push(PathEl::Curve(
+                    xf.apply_f32(*a),
+                    xf.apply_f32(*b),
+                    xf.apply_f32(*c),
+                )),
+                PathEl::Quad(a, b) => p.els.push(PathEl::Quad(xf.apply_f32(*a), xf.apply_f32(*b))),
             }
         }
         p
@@ -771,6 +795,8 @@ fn char_width(c: char, size: f32, italic: bool) -> i32 {
     let tables = metrics_tables(size, italic);
     if c.is_ascii_graphic() || c == ' ' {
         tables[(c as usize) - 32] as i32
+    } else if let Some(w) = unicode_char_width(c, size, italic) {
+        w
     } else if (c as u32) >= 0x2e80 {
         (size * 1.0).round() as i32
     } else {
@@ -834,8 +860,8 @@ fn fragment_width(t: &Txt, size: f32, italic: bool) -> i32 {
         }
         Txt::Index { var, sub, sup } => {
             let vw = fragment_width(var, size, italic);
-            // Java's IndexFragment measures sub/superscripts with the base
-            // sizer (same font size), only the SVG output scales them to 80%.
+            // GraphicMinMax's FontSizer measures every fragment with the base
+            // style font, so sub/superscripts use the base size here.
             let sw = sub
                 .as_ref()
                 .map(|s| fragment_width(s, size, italic))
@@ -1193,6 +1219,17 @@ impl GroupDraw {
             style,
         });
     }
+    fn text_dir(&mut self, p1: Pt, p2: Pt, text: &str, orient: Orient, style: Style) {
+        let p3 = p1.add(p2.sub(p1).orthogonal());
+        self.prims.push(Prim::Text {
+            p1: self.xf.apply(p1),
+            p2: self.xf.apply(p2),
+            p3: self.xf.apply(p3),
+            text: text.to_string(),
+            orient,
+            style,
+        });
+    }
 }
 
 struct CircuitDraw {
@@ -1215,18 +1252,23 @@ fn approx_text_minmax(
     let height = Pt::new(delta.y, -delta.x).mul(style.font_size as f64);
     let text_width = get_text_width(text, style) as f64;
     let width = delta.mul(text_width);
+    // Java's approxTextSize combines Vector (int) with VectorFloat offsets via
+    // Vector.add/sub, which round each offset with Math.round.
+    let r = |p: Pt| Pt::new((p.x + 0.5).floor(), (p.y + 0.5).floor());
     let (ox, _oy) = orient.xy();
     let mut p = p1;
     if ox != 0 {
-        p = p.sub(width.mul(ox as f64).div(2.0));
+        p = p.sub(r(width.mul(ox as f64).div(2.0)));
     }
     let oy = mirror_y_orientation(orient, p1, p2, p3);
     if oy != 0 {
-        p = p.sub(height.mul(oy as f64).div(2.0));
+        p = p.sub(r(height.mul(oy as f64).div(2.0)));
     } else {
-        p = p.sub(height.div(4.0));
+        p = p.sub(r(height.div(4.0)));
     }
-    for q in [p, p.add(width), p.add(width).add(height), p.add(height)] {
+    let w = r(width);
+    let h = r(height);
+    for q in [p, p.add(w), p.add(w).add(h), p.add(h)] {
         check_mm(minmax, q);
     }
 }
@@ -1415,6 +1457,7 @@ fn short_name(name: &str) -> &str {
         "RegisterFile" => "Register",
         "Counter" => "Counter",
         "CounterPreset" => "Counter",
+        "Comparator" => "",
         "Add" => "Add",
         "Sub" => "Sub",
         "Mul" => "Mul",
@@ -1448,31 +1491,38 @@ fn attr_label(a: &digital_core::attrs::Attrs) -> String {
 }
 
 fn is_clock_pin(el: &DigElement, pin_name: &str) -> bool {
-    if pin_name != "C" {
-        return false;
+    let name = el.element_name.as_str();
+    match pin_name {
+        "C" => matches!(
+            name,
+            "PRNG"
+                | "D_FF"
+                | "D_FF_AS"
+                | "JK_FF"
+                | "JK_FF_AS"
+                | "RS_FF"
+                | "T_FF"
+                | "Monoflop"
+                | "MIDI"
+                | "Telnet"
+                | "BlockRAMDualPort"
+                | "Counter"
+                | "CounterPreset"
+                | "EEPROMDualPort"
+                | "RAMDualAccess"
+                | "RAMDualPort"
+                | "RAMSinglePort"
+                | "Register"
+                | "RegisterFile"
+                | "GraphicCard"
+                | "VGA"
+                | "Keyboard"
+                | "Terminal"
+        ),
+        "WE" => name == "EEPROM",
+        "T" => name == "ScopeTrigger",
+        _ => false,
     }
-    matches!(
-        el.element_name.as_str(),
-        "D_FF"
-            | "D_FF_AS"
-            | "JK_FF"
-            | "JK_FF_AS"
-            | "T_FF"
-            | "Register"
-            | "Counter"
-            | "CounterPreset"
-            | "Monoflop"
-            | "RAMDualPort"
-            | "EEPROM"
-            | "EEPROMDualPort"
-            | "RAMSinglePort"
-            | "RAMSinglePortSel"
-            | "RAMAsync"
-            | "RAMDualAccess"
-            | "BlockRAMDualPort"
-            | "RegisterFile"
-            | "GraphicCard"
-    )
 }
 
 fn split_pins(el: &DigElement) -> (Vec<String>, Vec<String>) {
@@ -1560,6 +1610,7 @@ fn draw_generic_shape(
     inverter_config: &[String],
     top_bottom_border: i64,
     el: Option<&DigElement>,
+    clock_pins: &[String],
     background: Option<(u8, u8, u8, u8)>,
 ) {
     let (in_pins, out_pins, width) = generic_local_pins(
@@ -1616,17 +1667,16 @@ fn draw_generic_shape(
             if inverter_config.iter().any(|n| n == pname) {
                 dx += SIZE;
             }
-            match el {
-                Some(el) if is_clock_pin(el, pname) => {
-                    let triangle = SIZE2 / 2 + 2;
-                    let mut tri = Poly::new(false);
-                    tri.add(pos.x + (dx - 3) as f64, pos.y + triangle as f64)
-                        .add(pos.x + (dx + triangle - 3) as f64, pos.y)
-                        .add(pos.x + (dx - 3) as f64, pos.y - triangle as f64);
-                    g.poly(tri, Style::thin());
-                    dx += triangle;
-                }
-                _ => {}
+            let is_clock = clock_pins.iter().any(|n| n == pname)
+                || el.map(|e| is_clock_pin(e, pname)).unwrap_or(false);
+            if is_clock {
+                let triangle = SIZE2 / 2 + 2;
+                let mut tri = Poly::new(false);
+                tri.add(pos.x + (dx - 3) as f64, pos.y + triangle as f64)
+                    .add(pos.x + (dx + triangle - 3) as f64, pos.y)
+                    .add(pos.x + (dx - 3) as f64, pos.y - triangle as f64);
+                g.poly(tri, Style::thin());
+                dx += triangle;
             }
             g.text(
                 (pos.x + dx as f64, pos.y),
@@ -1702,6 +1752,7 @@ fn draw_gate(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
             &inv,
             if name == "Not" && wide { SIZE } else { SIZE2 },
             Some(el),
+            &[],
             None,
         );
     }
@@ -2013,7 +2064,7 @@ fn draw_ieee_gate(
 fn draw_input(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
     let a = &el.attributes;
     let mut label = attr_label(a);
-    let pn = a.string("PinNumber");
+    let pn = a.string("pinNumber");
     if !pn.is_empty() {
         label = format!("{label} ({pn})");
     }
@@ -2057,7 +2108,7 @@ fn draw_input(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
 fn draw_output(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
     let a = &el.attributes;
     let mut label = attr_label(a);
-    let pn = a.string("PinNumber");
+    let pn = a.string("pinNumber");
     if !pn.is_empty() {
         label = format!("{label} ({pn})");
     }
@@ -2097,11 +2148,13 @@ fn draw_output(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
 fn draw_clock(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
     let a = &el.attributes;
     let mut label = attr_label(a);
-    let pn = a.string("PinNumber");
+    let pn = a.string("pinNumber");
     if !pn.is_empty() {
         label = format!("{label} ({pn})");
     }
-    if opts.small_io {
+    let out_size = 15.0;
+    let wave_size = out_size / 3.0;
+    let wave_pos = if opts.small_io {
         let center = Pt::new(-4.0, 0.0);
         g.circle(
             center.sub(Pt::new(4.0, 4.0)),
@@ -2114,9 +2167,8 @@ fn draw_clock(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
             Orient::RightCenter,
             Style::inout(),
         );
+        center.sub(Pt::new(2.0 * wave_size, 4.0 + wave_size + 1.0))
     } else {
-        let out_size = 15.0;
-        let wave_size = out_size / 3.0;
         let mut p = Poly::new(true);
         p.add(-out_size * 2.0 - 1.0, -out_size)
             .add(-1.0, -out_size)
@@ -2129,17 +2181,142 @@ fn draw_clock(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
             Orient::RightCenter,
             Style::inout(),
         );
-        let wave_pos = Pt::new(-out_size - wave_size * 2.0, wave_size);
-        let mut wave = Poly::new(false);
-        wave.add_pt(wave_pos)
-            .add_pt(wave_pos.add(Pt::new(wave_size, 0.0)))
-            .add_pt(wave_pos.add(Pt::new(wave_size, -wave_size * 2.0)))
-            .add_pt(wave_pos.add(Pt::new(2.0 * wave_size, -wave_size * 2.0)))
-            .add_pt(wave_pos.add(Pt::new(2.0 * wave_size, 0.0)))
-            .add_pt(wave_pos.add(Pt::new(3.0 * wave_size, 0.0)))
-            .add_pt(wave_pos.add(Pt::new(3.0 * wave_size, -wave_size * 2.0)))
-            .add_pt(wave_pos.add(Pt::new(4.0 * wave_size, -wave_size * 2.0)));
-        g.poly(wave, Style::thin());
+        Pt::new(-out_size - wave_size * 2.0, wave_size)
+    };
+    let mut wave = Poly::new(false);
+    wave.add_pt(wave_pos)
+        .add_pt(wave_pos.add(Pt::new(wave_size, 0.0)))
+        .add_pt(wave_pos.add(Pt::new(wave_size, -wave_size * 2.0)))
+        .add_pt(wave_pos.add(Pt::new(2.0 * wave_size, -wave_size * 2.0)))
+        .add_pt(wave_pos.add(Pt::new(2.0 * wave_size, 0.0)))
+        .add_pt(wave_pos.add(Pt::new(3.0 * wave_size, 0.0)))
+        .add_pt(wave_pos.add(Pt::new(3.0 * wave_size, -wave_size * 2.0)))
+        .add_pt(wave_pos.add(Pt::new(4.0 * wave_size, -wave_size * 2.0)));
+    g.poly(wave, Style::thin());
+}
+
+fn to_short_hex(value: u64) -> String {
+    if value == 0 {
+        return "0".to_string();
+    }
+    let mut digits = Vec::new();
+    let mut v = value;
+    let mut was_char = false;
+    while v != 0 {
+        let d = (v & 0xf) as u8;
+        if d >= 10 {
+            was_char = true;
+        }
+        digits.push(char::from_digit(d as u32, 16).unwrap().to_ascii_uppercase());
+        v >>= 4;
+    }
+    digits.reverse();
+    let s: String = digits.into_iter().collect();
+    if was_char || s.len() == 1 {
+        s
+    } else {
+        format!("0x{s}")
+    }
+}
+
+fn format_const_value(a: &digital_core::attrs::Attrs, bits: u32, value: u64) -> String {
+    let fmt = a.string("intFormat");
+    match fmt.trim() {
+        "dec" => value.to_string(),
+        "decSigned" => {
+            let signed = if bits == 0 {
+                0i64
+            } else if bits < 64 {
+                let mask = (1u64 << bits) - 1;
+                let v = value & mask;
+                if (v & (1u64 << (bits - 1))) != 0 {
+                    (v | !mask) as i64
+                } else {
+                    v as i64
+                }
+            } else {
+                value as i64
+            };
+            signed.to_string()
+        }
+        "hex" => {
+            let num_chars = if bits == 0 {
+                1
+            } else {
+                ((bits - 1) / 4 + 1) as usize
+            };
+            let mut s = String::from("0x");
+            for i in (0..num_chars).rev() {
+                let d = ((value >> (i * 4)) & 0xf) as u32;
+                s.push(char::from_digit(d, 16).unwrap().to_ascii_uppercase());
+            }
+            s
+        }
+        "bin" => {
+            let mut s = String::from("0b");
+            for i in (0..bits).rev() {
+                s.push(if (value >> i) & 1 != 0 { '1' } else { '0' });
+            }
+            s
+        }
+        "oct" => {
+            let num_chars = if bits == 0 {
+                1
+            } else {
+                ((bits - 1) / 3 + 1) as usize
+            };
+            let mut s = String::from("0");
+            for i in (0..num_chars).rev() {
+                let d = ((value >> (i * 3)) & 0x7) as u32;
+                s.push(char::from_digit(d, 8).unwrap());
+            }
+            s
+        }
+        "ascii" => {
+            let c = char::from_u32((value & 0xffff) as u32).unwrap_or('\0');
+            format!("'{c}'")
+        }
+        "fixed" | "fixedSigned" => {
+            let fp = a.int_or("fixedPoint", 0).max(0) as u32;
+            let divisor = 2f64.powi(fp as i32);
+            let v = if fmt.trim() == "fixedSigned" {
+                let signed = if bits == 0 {
+                    0i64
+                } else if bits < 64 {
+                    let mask = (1u64 << bits) - 1;
+                    let x = value & mask;
+                    if (x & (1u64 << (bits - 1))) != 0 {
+                        (x | !mask) as i64
+                    } else {
+                        x as i64
+                    }
+                } else {
+                    value as i64
+                };
+                signed as f64
+            } else {
+                value as f64
+            };
+            format!("{}", v / divisor)
+        }
+        "floating" => match bits {
+            32 => format!("{}", f32::from_bits(value as u32)),
+            64 => format!("{}", f64::from_bits(value)),
+            _ => {
+                let num_chars = if bits == 0 {
+                    1
+                } else {
+                    ((bits - 1) / 4 + 1) as usize
+                };
+                let mut s = String::from("0x");
+                for i in (0..num_chars).rev() {
+                    let d = ((value >> (i * 4)) & 0xf) as u32;
+                    s.push(char::from_digit(d, 16).unwrap().to_ascii_uppercase());
+                }
+                s
+            }
+        },
+        _ => to_short_hex(value),
     }
 }
 
@@ -2153,11 +2330,7 @@ fn draw_const(g: &mut GroupDraw, el: &DigElement) {
         (1u64 << bits) - 1
     };
     let val = v & mask;
-    let text = if bits > 1 {
-        format!("{val:x}")
-    } else {
-        format!("{val}")
-    };
+    let text = format_const_value(a, bits, val);
     g.text((-3.0, 0.0), &text, Orient::RightCenter, Style::normal());
 }
 
@@ -2255,7 +2428,7 @@ fn draw_testcase(g: &mut GroupDraw, el: &DigElement, opts: &SvgOptions) {
     if opts.hide_test {
         return;
     }
-    let enabled = el.attributes.bool_or("Enabled", true);
+    let enabled = el.attributes.bool_or("enabled", true);
     let mut p = Poly::new(true);
     p.add(SIZE2 as f64, SIZE2 as f64)
         .add((SIZE2 + SIZE * 4) as f64, SIZE2 as f64)
@@ -2291,7 +2464,7 @@ fn draw_rect(g: &mut GroupDraw, el: &DigElement) {
     let label = match a.label() {
         s if s.is_empty() => "Text".to_string(),
         s if s == "-" => String::new(),
-        s => s,
+        s => eval_multilingual(&s),
     };
     let width = a.int_or("RectWidth", 3);
     let height = a.int_or("RectHeight", 3);
@@ -2333,22 +2506,46 @@ fn draw_rect(g: &mut GroupDraw, el: &DigElement) {
 }
 
 fn eval_multilingual(text: &str) -> String {
-    let mut out = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            // Skip the whole language block (English is the active language).
-            if let Some(rel) = text[i + 2..].find("}}") {
-                i += 2 + rel + 2;
-                continue;
+    let Some(mut pos) = text.find("{{") else {
+        return text.to_string();
+    };
+    let mut def = text[..pos].trim().to_string();
+    loop {
+        let bytes = text.as_bytes();
+        let mut p2 = pos + 1;
+        let mut count = 1i32;
+        while count > 0 {
+            if p2 >= bytes.len() {
+                p2 = 1;
+                break;
+            }
+            let c = bytes[p2];
+            if c == b'{' {
+                count += 1;
+            } else if c == b'}' {
+                count -= 1;
+            }
+            p2 += 1;
+            if p2 == bytes.len() && count > 0 {
+                p2 = 1;
+                break;
             }
         }
-        let ch = text[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        let p2 = p2.saturating_sub(2);
+        if p2 > pos + 3 {
+            let l = &text[pos + 2..pos + 4];
+            if l.eq_ignore_ascii_case("en") && def.is_empty() {
+                def = text[pos + 4..p2].trim().to_string();
+            }
+            match text[p2..].find("{{") {
+                Some(rel) => pos = p2 + rel,
+                None => break,
+            }
+        } else {
+            return def;
+        }
     }
-    out
+    def
 }
 
 fn draw_text(g: &mut GroupDraw, el: &DigElement) {
@@ -2362,8 +2559,8 @@ fn draw_text(g: &mut GroupDraw, el: &DigElement) {
     if text.is_empty() {
         text = "Text".into();
     }
-    let font_size = a.int_or("fontSize", 24) as f32;
-    let orient = match a.string("orientation").to_ascii_uppercase().as_str() {
+    let font_size = a.int_or("textFontSize", 24) as f32;
+    let orient = match a.string("textOrientation").to_ascii_uppercase().as_str() {
         "RIGHT" => Orient::RightCenter,
         "LEFT" => Orient::LeftCenter,
         "CENTER" => Orient::CenterCenter,
@@ -2376,7 +2573,7 @@ fn draw_text(g: &mut GroupDraw, el: &DigElement) {
         _ => Orient::LeftTop,
     };
     let style = Style::normal().derive_font(font_size, true);
-    let dy = (font_size * 20.0 / 16.0) as f64;
+    let dy = ((font_size as i64) * 20 / 16) as f64;
     let mut y = 0.0;
     let mut line = String::new();
     for c in text.chars() {
@@ -2609,6 +2806,161 @@ fn custom_shape_type(el: &DigElement, child: &CircuitData) -> String {
     }
 }
 
+fn navigate_attr<'a>(root: &'a AttrValue, path: &[usize]) -> Option<&'a AttrValue> {
+    let mut node = root;
+    for &idx in path {
+        node = node.children().get(idx)?;
+    }
+    Some(node)
+}
+
+fn resolve_drawable_ref<'a>(
+    shape: &'a AttrValue,
+    drawables_idx: usize,
+    drawable_idx: usize,
+    child_idx: usize,
+    reference: &str,
+) -> Option<&'a AttrValue> {
+    let mut path = vec![drawables_idx, drawable_idx, child_idx];
+    for seg in reference.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        if seg == ".." {
+            path.pop()?;
+            continue;
+        }
+        let (tag, occ) = match seg.find('[') {
+            Some(open) if seg.ends_with(']') => {
+                let idx = seg[open + 1..seg.len() - 1].parse::<usize>().ok()?;
+                (&seg[..open], idx.saturating_sub(1))
+            }
+            _ => (seg, 0),
+        };
+        let parent = navigate_attr(shape, &path)?;
+        let mut seen = 0usize;
+        let mut found = None;
+        for (i, c) in parent.children().iter().enumerate() {
+            if c.tag() == Some(tag) {
+                if seen == occ {
+                    found = Some(i);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        path.push(found?);
+    }
+    navigate_attr(shape, &path)
+}
+
+fn drawable_first_child<'a>(
+    shape: &'a AttrValue,
+    drawables_idx: usize,
+    drawable_idx: usize,
+    d: &'a AttrValue,
+) -> Option<&'a AttrValue> {
+    let first = d.children().first()?;
+    if let Some(r) = first.attr("reference") {
+        resolve_drawable_ref(shape, drawables_idx, drawable_idx, 0, r).or(Some(first))
+    } else {
+        Some(first)
+    }
+}
+
+fn raw_xml_navigate<'a>(
+    root: &'a digital_formats::xml::XmlElement,
+    path: &[String],
+) -> Option<&'a digital_formats::xml::XmlElement> {
+    let mut cur = root;
+    for seg in path {
+        let (name, nth) = match seg.find('[') {
+            Some(open) if seg.ends_with(']') => {
+                let n = seg[open + 1..seg.len() - 1].parse::<usize>().ok()?;
+                (&seg[..open], n)
+            }
+            _ => (seg.as_str(), 0),
+        };
+        let mut count = 0usize;
+        let mut found = None;
+        for c in cur.element_children() {
+            if c.name == name {
+                count += 1;
+                if nth == 0 || count == nth {
+                    found = Some(c);
+                    break;
+                }
+            }
+        }
+        cur = found?;
+    }
+    Some(cur)
+}
+
+/// Resolves an XStream `reference` on the first child of a custom shape
+/// drawable from the raw `.dig` XML. The parsed `AttrValue` tree drops the
+/// reference attribute when the reference path cannot be resolved there.
+fn raw_custom_shape_first_attr(
+    child: &CircuitData,
+    drawable_idx: usize,
+    attr_name: &str,
+) -> Option<String> {
+    let origin = child.origin.as_ref()?;
+    let file = digital_formats::DigFile::read(origin).ok()?;
+    let root = &file.root;
+    let attrs = root.child("attributes")?;
+    let mut entry_n = 0usize;
+    let mut entry = None;
+    for e in attrs.element_children() {
+        if e.name == "entry" {
+            entry_n += 1;
+            let is_custom = e
+                .element_children()
+                .next()
+                .map(|c| c.text().trim() == "customShape")
+                .unwrap_or(false);
+            if is_custom {
+                entry = Some(e);
+                break;
+            }
+        }
+    }
+    let entry = entry?;
+    let shape = entry.element_children().find(|c| c.name == "shape")?;
+    let drawables = shape.element_children().find(|c| c.name == "drawables")?;
+    let drawable = drawables.element_children().nth(drawable_idx)?;
+    let first = drawable.element_children().next()?;
+    let r = first.attr("reference")?;
+    let mut path = vec![
+        "attributes[1]".to_string(),
+        format!("entry[{entry_n}]"),
+        "shape[1]".to_string(),
+        "drawables[1]".to_string(),
+    ];
+    let mut dcount = 0usize;
+    for (i, c) in drawables.element_children().enumerate() {
+        if c.name == drawable.name {
+            dcount += 1;
+            if i == drawable_idx {
+                break;
+            }
+        }
+    }
+    path.push(format!("{}[{}]", drawable.name, dcount));
+    path.push(format!("{}[1]", first.name));
+    for seg in r.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            other => path.push(other.to_string()),
+        }
+    }
+    let target = raw_xml_navigate(root, &path)?;
+    target.attr(attr_name).map(|s| s.to_string())
+}
+
 fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
     let Some(shape) = child.attributes.get("customShape") else {
         return;
@@ -2616,15 +2968,30 @@ fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
     let Some(drawables) = find_child(shape, "drawables") else {
         return;
     };
-    for d in drawables.children() {
+    let drawables_idx = shape
+        .children()
+        .iter()
+        .position(|c| c.tag() == Some("drawables"))
+        .unwrap_or(0);
+    for (di, d) in drawables.children().iter().enumerate() {
         match d.tag() {
             Some("poly") => {
                 let kids = d.children();
-                let path = kids.first().and_then(|c| c.attr("path")).unwrap_or("");
-                let mut poly = parse_path_data(path);
-                if let Some(first) = kids.first() {
-                    poly.even_odd |= first.attr("evenOdd") == Some("true");
+                let first = drawable_first_child(shape, drawables_idx, di, d);
+                let mut path = first.and_then(|c| c.attr("path")).unwrap_or("").to_string();
+                let mut even_odd = first
+                    .map(|c| c.attr("evenOdd") == Some("true"))
+                    .unwrap_or(false);
+                if path.is_empty() {
+                    if let Some(p) = raw_custom_shape_first_attr(child, di, "path") {
+                        path = p;
+                    }
+                    if let Some(e) = raw_custom_shape_first_attr(child, di, "evenOdd") {
+                        even_odd |= e == "true";
+                    }
                 }
+                let mut poly = parse_path_data(&path);
+                poly.even_odd |= even_odd;
                 let thickness = kids
                     .get(1)
                     .and_then(|c| c.as_text().trim().parse::<f32>().ok())
@@ -2644,7 +3011,9 @@ fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
             }
             Some("line") => {
                 let kids = d.children();
-                let p1 = kids.first().map(parse_xy).unwrap_or_default();
+                let p1 = drawable_first_child(shape, drawables_idx, di, d)
+                    .map(parse_xy)
+                    .unwrap_or_default();
                 let p2 = kids.get(1).map(parse_xy).unwrap_or_default();
                 let thickness = kids
                     .get(2)
@@ -2661,17 +3030,19 @@ fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
             }
             Some("circle") => {
                 let kids = d.children();
-                let p1 = kids.first().map(parse_xy).unwrap_or_default();
+                let p1 = drawable_first_child(shape, drawables_idx, di, d)
+                    .map(parse_xy)
+                    .unwrap_or_default();
                 let p2 = kids.get(1).map(parse_xy).unwrap_or_default();
                 let thickness = kids
                     .get(2)
                     .and_then(|c| c.as_text().trim().parse::<f32>().ok())
                     .unwrap_or(4.0);
+                let color = kids.get(3).map(parse_color_value).unwrap_or((0, 0, 0, 255));
                 let filled = kids
-                    .get(3)
+                    .get(4)
                     .map(|c| c.as_text().trim() == "true")
                     .unwrap_or(false);
-                let color = kids.get(4).map(parse_color_value).unwrap_or((0, 0, 0, 255));
                 let style = Style {
                     thickness,
                     filled,
@@ -2682,7 +3053,9 @@ fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
             }
             Some("text") => {
                 let kids = d.children();
-                let p1 = kids.first().map(parse_xy).unwrap_or_default();
+                let p1 = drawable_first_child(shape, drawables_idx, di, d)
+                    .map(parse_xy)
+                    .unwrap_or_default();
                 let p2 = kids.get(1).map(parse_xy).unwrap_or_default();
                 let text = kids
                     .get(2)
@@ -2716,7 +3089,6 @@ fn draw_custom_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData) {
             _ => {}
         }
     }
-    // Custom shape label placeholder is drawn with the element label.
     let _ = el;
 }
 
@@ -2737,15 +3109,15 @@ fn draw_custom_shape_labels(
             let p1 = kids.first().map(parse_xy).unwrap_or_default();
             let p2 = kids.get(1).map(parse_xy).unwrap_or_default();
             let orient = kids
-                .get(2)
+                .get(3)
                 .map(|c| parse_orientation(c.as_text()))
                 .unwrap_or(Orient::CenterCenter);
             let size = kids
-                .get(3)
+                .get(4)
                 .and_then(|c| c.as_text().trim().parse::<f32>().ok())
                 .unwrap_or(18.0);
             let color = kids
-                .get(4)
+                .get(5)
                 .map(parse_color_value)
                 .unwrap_or((128, 128, 128, 255));
             let style = Style {
@@ -2765,32 +3137,52 @@ fn draw_custom_shape_labels(
         }
         _ => {}
     }
-    // Pin labels where showLabel is true.
+    // Pin labels where showLabel is true, in Java CustomShape.getPins order
+    // (outputs first, then inputs).
     let Some(pin_map) = find_child(shape, "pins") else {
         return;
     };
-    let is_input = |name: &str| -> bool {
-        ports
-            .map(|p| p.inputs.iter().any(|x| x.name == name))
-            .unwrap_or(false)
-    };
-    for entry in pin_map.children() {
-        let ch = entry.children();
-        if ch.len() < 2 {
-            continue;
+    let lookup = |name: &str| -> Option<(Pt, bool)> {
+        for entry in pin_map.children() {
+            let ch = entry.children();
+            if ch.len() < 2 || ch[0].as_text() != name {
+                continue;
+            }
+            let pin = &ch[1];
+            let show = pin
+                .children()
+                .get(1)
+                .map(|c| c.as_text().trim() == "true")
+                .unwrap_or(false);
+            let pos = find_child(pin, "pos").map(parse_xy).unwrap_or_default();
+            return Some((pos, show));
         }
-        let pname = ch[0].as_text().to_string();
-        let pin = &ch[1];
-        let show = pin
-            .children()
-            .get(1)
-            .map(|c| c.as_text().trim() == "true")
-            .unwrap_or(false);
+        None
+    };
+    let mut ordered: Vec<(String, bool)> = Vec::new();
+    if let Some(ports) = ports {
+        for p in &ports.outputs {
+            ordered.push((p.name.clone(), false));
+        }
+        for p in &ports.inputs {
+            ordered.push((p.name.clone(), true));
+        }
+    } else {
+        for entry in pin_map.children() {
+            let ch = entry.children();
+            if ch.len() >= 2 {
+                ordered.push((ch[0].as_text().to_string(), false));
+            }
+        }
+    }
+    for (pname, is_input) in ordered {
+        let Some((pos, show)) = lookup(&pname) else {
+            continue;
+        };
         if !show {
             continue;
         }
-        let pos = find_child(pin, "pos").map(parse_xy).unwrap_or_default();
-        if is_input(&pname) {
+        if is_input {
             g.text(
                 (pos.x + 4.0, pos.y),
                 &pname,
@@ -2805,6 +3197,713 @@ fn draw_custom_shape_labels(
                 Style::shape_pin(),
             );
         }
+    }
+}
+
+fn custom_short_name(el_name: &str, child: &CircuitData) -> String {
+    let label = child.attributes.label();
+    if !label.is_empty() {
+        return label;
+    }
+    let file = child
+        .origin
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| el_name.rsplit('/').next().unwrap_or(el_name).to_string());
+    if let Some(stem) = file.strip_suffix(".dig") {
+        stem.replace('_', "\\_")
+    } else {
+        file
+    }
+}
+
+const SEVEN_FRAME: &[(f64, f64)] = &[(-10.0, 1.0), (70.0, 1.0), (70.0, 139.0), (-10.0, 139.0)];
+
+const SEVEN_POLYS: [&[(f64, f64)]; 7] = [
+    &[
+        (12.04, 5.0),
+        (52.8, 5.0),
+        (58.15, 10.61),
+        (52.28, 16.22),
+        (11.52, 16.22),
+        (6.17, 10.61),
+    ],
+    &[
+        (59.49, 12.01),
+        (64.84, 17.62),
+        (62.74, 62.99),
+        (56.87, 68.6),
+        (51.52, 62.99),
+        (53.62, 17.62),
+    ],
+    &[
+        (56.74, 71.4),
+        (62.09, 77.01),
+        (60.0, 122.38),
+        (54.13, 127.99),
+        (48.78, 122.38),
+        (50.88, 77.01),
+    ],
+    &[
+        (6.55, 123.78),
+        (47.32, 123.78),
+        (52.67, 129.39),
+        (46.8, 135.0),
+        (6.04, 135.0),
+        (0.69, 129.39),
+    ],
+    &[
+        (1.96, 71.4),
+        (7.31, 77.01),
+        (5.22, 122.38),
+        (-0.64, 127.99),
+        (-5.99, 122.38),
+        (-3.9, 77.01),
+    ],
+    &[
+        (4.7, 12.01),
+        (10.05, 17.62),
+        (7.96, 62.99),
+        (2.09, 68.6),
+        (-3.25, 62.99),
+        (-1.15, 17.62),
+    ],
+    &[
+        (9.3, 64.39),
+        (50.06, 64.39),
+        (55.41, 70.0),
+        (49.54, 75.61),
+        (8.78, 75.61),
+        (3.43, 70.0),
+    ],
+];
+
+fn seven_seg_pt(p: (f64, f64), size: i64) -> Pt {
+    if size == 2 {
+        return Pt::new(p.0, p.1);
+    }
+    let s = (2 + size) as f32 / 4.0;
+    let xoff = 70.0f32 - 70.0f32 * s;
+    let yoff = 139.0f32 - 139.0f32 * s;
+    Pt::new(
+        (p.0 as f32 * s + p.1 as f32 * 0.0 + xoff) as f64,
+        (p.0 as f32 * 0.0 + p.1 as f32 * s + yoff) as f64,
+    )
+}
+
+fn seven_seg_int_pt(x: f32, y: f32, size: i64) -> Pt {
+    if size == 2 {
+        return Pt::new(x as f64, y as f64);
+    }
+    let s = (2 + size) as f32 / 4.0;
+    let xoff = 70.0f32 - 70.0f32 * s;
+    let yoff = 139.0f32 - 139.0f32 * s;
+    Pt::new(
+        (x * s + y * 0.0 + xoff) as i64 as f64,
+        (x * 0.0 + y * s + yoff) as i64 as f64,
+    )
+}
+
+fn draw_seven_seg(g: &mut GroupDraw, el: &DigElement, hex: bool) {
+    let a = &el.attributes;
+    let size = a.int_or("segSize", 2);
+    let color = color_attr(a, "Color").unwrap_or((255, 0, 0, 255));
+    let on = Style::fill_custom(color);
+    let mut frame = Poly::new(true);
+    for &p in SEVEN_FRAME {
+        let q = seven_seg_pt(p, size);
+        frame.add(q.x, q.y);
+    }
+    g.poly(frame, Style::normal());
+    for poly in SEVEN_POLYS {
+        let mut p = Poly::new(true);
+        for &q in poly {
+            let t = seven_seg_pt(q, size);
+            p.add(t.x, t.y);
+        }
+        g.poly(p, on);
+    }
+    let d1 = seven_seg_int_pt(58.0, 127.0, size);
+    let d2 = seven_seg_int_pt(66.0, 135.0, size);
+    g.circle(d1, d2, on);
+    if !hex && a.bool_or("commonCathode", false) {
+        g.line(70.0, 139.0, 80.0, 139.0, Style::normal());
+    }
+}
+
+fn draw_light_bulb(g: &mut GroupDraw, el: &DigElement) {
+    let a = &el.attributes;
+    let rad = ((SIZE - 2 * 2) * 707 / 1000) as f64;
+    g.line(-rad, 20.0 - rad, rad, 20.0 + rad, Style::normal());
+    g.line(-rad, 20.0 + rad, rad, 20.0 - rad, Style::normal());
+    let label = a.label();
+    g.text((30.0, 20.0), &label, Orient::LeftCenter, Style::normal());
+    g.circle(Pt::new(-18.0, 2.0), Pt::new(18.0, 38.0), Style::normal());
+}
+
+fn draw_led(g: &mut GroupDraw, el: &DigElement) {
+    let a = &el.attributes;
+    let s = a.int_or("Size", 1);
+    let size = if s > 0 { s * 15 } else { SIZE2 };
+    let color = color_attr(a, "Color").unwrap_or((255, 0, 0, 255));
+    let center = Pt::new((1 + size) as f64, 0.0);
+    let radl = Pt::new(size as f64, size as f64);
+    g.circle(center.sub(radl), center.add(radl), Style::filled());
+    let rad = Pt::new((size - 2) as f64, (size - 2) as f64);
+    g.circle(center.sub(rad), center.add(rad), Style::fill_custom(color));
+    let label = a.label();
+    g.text(
+        ((2 * size + 15) as f64, 0.0),
+        &label,
+        Orient::LeftCenter,
+        Style::normal(),
+    );
+}
+
+fn draw_diode(g: &mut GroupDraw, el: &DigElement, forward: bool) {
+    let a = &el.attributes;
+    let style = if a.bool_or("Blown", false) {
+        Style::dash()
+    } else {
+        Style::normal()
+    };
+    let mut p = Poly::new(true);
+    if forward {
+        p.add(-10.0, 1.0).add(10.0, 1.0).add(0.0, 19.0);
+        g.poly(p, style);
+        g.line(-10.0, 19.0, 10.0, 19.0, style);
+    } else {
+        p.add(-10.0, -19.0).add(10.0, -19.0).add(0.0, -1.0);
+        g.poly(p, style);
+        g.line(-10.0, -1.0, 10.0, -1.0, style);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FetKind {
+    N,
+    P,
+    FgN,
+    FgP,
+}
+
+fn draw_fet(g: &mut GroupDraw, el: &DigElement, kind: FetKind) {
+    let a = &el.attributes;
+    let fg = matches!(kind, FetKind::FgN | FetKind::FgP);
+    let x_offs = if fg { SIZE2 + 1 } else { SIZE2 - 2 };
+    let gap = SIZE2 / 2;
+    let mut p = Poly::new(false);
+    p.add(SIZE as f64, 0.0)
+        .add(x_offs as f64, 0.0)
+        .add(x_offs as f64, (SIZE2 - gap) as f64);
+    g.poly(p, Style::normal());
+    let mut p = Poly::new(false);
+    p.add(SIZE as f64, (SIZE * 2) as f64)
+        .add(x_offs as f64, (SIZE * 2) as f64)
+        .add(x_offs as f64, (SIZE * 2 - SIZE2 + gap) as f64);
+    g.poly(p, Style::normal());
+    g.line(
+        x_offs as f64,
+        (SIZE2 + gap) as f64,
+        x_offs as f64,
+        (SIZE + SIZE2 - gap) as f64,
+        Style::normal(),
+    );
+    g.line(1.0, 0.0, 1.0, (SIZE * 2) as f64, Style::normal());
+    let label = a.label();
+    if !label.is_empty() {
+        g.text(
+            ((SIZE + SIZE2) as f64, (SIZE * 2) as f64),
+            &label,
+            Orient::LeftBottom,
+            Style::shape_pin(),
+        );
+    }
+    if fg {
+        let style = if a.bool_or("Blown", false) {
+            Style {
+                thickness: 6.0,
+                filled: false,
+                custom: Some((255, 0, 0, 255)),
+                ..Style::normal()
+            }
+        } else {
+            Style::thin()
+        };
+        g.line(6.0, (2 * SIZE - 4) as f64, 6.0, 4.0, style);
+    }
+    match kind {
+        FetKind::N => {
+            g.line(
+                (SIZE2 + 5) as f64,
+                SIZE as f64,
+                SIZE as f64,
+                SIZE as f64,
+                Style::thin(),
+            );
+            let mut t = Poly::new(true);
+            t.add((SIZE2 + 2) as f64, SIZE as f64)
+                .add((SIZE - SIZE2 / 3) as f64, (SIZE - SIZE2 / 4) as f64)
+                .add((SIZE - SIZE2 / 3) as f64, (SIZE + SIZE2 / 4) as f64);
+            g.poly(t, Style::thin_filled());
+        }
+        FetKind::P => {
+            g.line(
+                (SIZE2 - 2) as f64,
+                SIZE as f64,
+                (SIZE2 + 4) as f64,
+                SIZE as f64,
+                Style::thin(),
+            );
+            let mut t = Poly::new(true);
+            t.add((SIZE - SIZE2 / 3 + 2) as f64, SIZE as f64)
+                .add((SIZE2 + 4) as f64, (SIZE - SIZE2 / 4) as f64)
+                .add((SIZE2 + 4) as f64, (SIZE + SIZE2 / 4) as f64);
+            g.poly(t, Style::thin_filled());
+        }
+        FetKind::FgN => {
+            g.line(
+                (SIZE2 + 8) as f64,
+                SIZE as f64,
+                (SIZE + 3) as f64,
+                SIZE as f64,
+                Style::thin(),
+            );
+            let mut t = Poly::new(true);
+            t.add((SIZE2 + 5) as f64, SIZE as f64)
+                .add((SIZE - SIZE2 / 3 + 3) as f64, (SIZE - SIZE2 / 4) as f64)
+                .add((SIZE - SIZE2 / 3 + 3) as f64, (SIZE + SIZE2 / 4) as f64);
+            g.poly(t, Style::thin_filled());
+        }
+        FetKind::FgP => {
+            g.line(
+                (SIZE2 + 1) as f64,
+                SIZE as f64,
+                (SIZE2 + 7) as f64,
+                SIZE as f64,
+                Style::thin(),
+            );
+            let mut t = Poly::new(true);
+            t.add((SIZE - SIZE2 / 3 + 5) as f64, SIZE as f64)
+                .add((SIZE2 + 7) as f64, (SIZE - SIZE2 / 4) as f64)
+                .add((SIZE2 + 7) as f64, (SIZE + SIZE2 / 4) as f64);
+            g.poly(t, Style::thin_filled());
+        }
+    }
+}
+
+fn draw_delay(g: &mut GroupDraw) {
+    let mut p = Poly::new(true);
+    p.add(1.0, -SIZE2 as f64)
+        .add((SIZE * 2 - 1) as f64, -SIZE2 as f64)
+        .add((SIZE * 2 - 1) as f64, SIZE2 as f64)
+        .add(1.0, SIZE2 as f64);
+    g.poly(p, Style::normal());
+    g.line(
+        SIZE2 as f64,
+        0.0,
+        (SIZE * 2 - SIZE2) as f64,
+        0.0,
+        Style::thin(),
+    );
+    let bar = SIZE2 / 2;
+    g.line(
+        SIZE2 as f64,
+        bar as f64,
+        SIZE2 as f64,
+        -bar as f64,
+        Style::thin(),
+    );
+    g.line(
+        (SIZE * 2 - SIZE2) as f64,
+        bar as f64,
+        (SIZE * 2 - SIZE2) as f64,
+        -bar as f64,
+        Style::thin(),
+    );
+}
+
+fn draw_driver(g: &mut GroupDraw, el: &DigElement, inverted_input: bool) {
+    let a = &el.attributes;
+    let bottom = a.bool_or("flipSelPos", false);
+    let inverted_output = a.bool_or("invertDriverOutput", false);
+    let mut p = Poly::new(true);
+    p.add((-SIZE + 1) as f64, (-SIZE2 - 2) as f64)
+        .add((SIZE - 1) as f64, 0.0)
+        .add((-SIZE + 1) as f64, (SIZE2 + 2) as f64);
+    g.poly(p, Style::normal());
+    if bottom {
+        if inverted_input {
+            g.circle(
+                Pt::new((-SIZE2 + 4) as f64, SIZE as f64),
+                Pt::new((SIZE2 - 4) as f64, 8.0),
+                Style::normal(),
+            );
+        } else {
+            g.line(0.0, SIZE as f64, 0.0, 7.0, Style::normal());
+        }
+    } else if inverted_input {
+        g.circle(
+            Pt::new((-SIZE2 + 4) as f64, -SIZE as f64),
+            Pt::new((SIZE2 - 4) as f64, -8.0),
+            Style::normal(),
+        );
+    } else {
+        g.line(0.0, -SIZE as f64, 0.0, -7.0, Style::normal());
+    }
+    if inverted_output {
+        g.circle(
+            Pt::new((SIZE + 1) as f64, (4 - SIZE2) as f64),
+            Pt::new((SIZE + 1 + (SIZE2 - 4) * 2) as f64, (SIZE2 - 4) as f64),
+            Style::normal(),
+        );
+        g.line(
+            (SIZE + 1 + (SIZE2 - 4) * 2) as f64,
+            0.0,
+            (SIZE * 2) as f64,
+            0.0,
+            Style::normal(),
+        );
+    }
+}
+
+fn draw_fuse(g: &mut GroupDraw, el: &DigElement) {
+    let blown = el.attributes.bool_or("Blown", false);
+    let bez = 3.0;
+    if blown {
+        let mut p = Poly::new(false);
+        p.add(0.0, 0.0)
+            .curve(Pt::new(0.0, -bez), Pt::new(2.0, -5.0), Pt::new(5.0, -5.0));
+        g.poly(p, Style::thin());
+        let mut p = Poly::new(false);
+        p.add(15.0, 5.0)
+            .curve(Pt::new(18.0, 5.0), Pt::new(20.0, 2.0), Pt::new(20.0, 0.0));
+        g.poly(p, Style::thin());
+    } else {
+        let mut p = Poly::new(false);
+        p.add(0.0, 0.0)
+            .curve(Pt::new(0.0, -bez), Pt::new(2.0, -5.0), Pt::new(5.0, -5.0))
+            .curve(Pt::new(8.0, -5.0), Pt::new(10.0, -2.0), Pt::new(10.0, 0.0))
+            .curve(Pt::new(10.0, 3.0), Pt::new(12.0, 5.0), Pt::new(15.0, 5.0))
+            .curve(Pt::new(18.0, 5.0), Pt::new(20.0, 2.0), Pt::new(20.0, 0.0));
+        g.poly(p, Style::thin());
+    }
+}
+
+fn draw_break(g: &mut GroupDraw, el: &DigElement) {
+    let a = &el.attributes;
+    let enabled = a.bool_or("enabled", true);
+    let style = if enabled {
+        Style::normal()
+    } else {
+        Style::disabled()
+    };
+    let center = Pt::new(17.0, 0.0);
+    let rad = Pt::new(15.0, 15.0);
+    g.circle(center.sub(rad), center.add(rad), style);
+    g.line(10.0, 7.0, 24.0, -7.0, style);
+    g.line(10.0, -7.0, 24.0, 7.0, style);
+    let label = a.label();
+    g.text((45.0, 0.0), &label, Orient::LeftCenter, style);
+}
+
+fn draw_reset(g: &mut GroupDraw, el: &DigElement) {
+    let a = &el.attributes;
+    let inv_out = a.bool_or("invertOutput", true);
+    let x = if inv_out { -19.0 } else { 0.0 };
+    if inv_out {
+        g.circle(Pt::new(-19.0, -9.0), Pt::new(-1.0, 9.0), Style::normal());
+    }
+    let mut p = Poly::new(true);
+    p.add(x - 32.0, -15.0)
+        .add(x - 2.0, -15.0)
+        .add(x - 2.0, 15.0)
+        .add(x - 32.0, 15.0);
+    g.poly(p, Style::normal());
+    g.text((x - 28.0, -13.0), "R", Orient::LeftTop, Style::shape_pin());
+    let label = a.label();
+    g.text(
+        (x - 45.0, 0.0),
+        &label,
+        Orient::RightCenter,
+        Style::normal(),
+    );
+}
+
+fn draw_trans_gate(g: &mut GroupDraw) {
+    let mut top = Poly::new(true);
+    top.add(0.0, 0.0)
+        .add(0.0, -SIZE as f64)
+        .add((SIZE * 2) as f64, 0.0)
+        .add((SIZE * 2) as f64, -SIZE as f64)
+        .add(0.0, 0.0);
+    g.poly(top, Style::normal());
+    let mut bottom = Poly::new(true);
+    bottom
+        .add(0.0, 0.0)
+        .add(0.0, SIZE as f64)
+        .add((SIZE * 2) as f64, 0.0)
+        .add((SIZE * 2) as f64, SIZE as f64)
+        .add(0.0, 0.0);
+    g.poly(bottom, Style::normal());
+    g.line(
+        SIZE as f64,
+        -SIZE as f64,
+        SIZE as f64,
+        -SIZE2 as f64,
+        Style::normal(),
+    );
+    g.circle(
+        Pt::new((SIZE - 4) as f64, (SIZE - 5 - 4) as f64),
+        Pt::new((SIZE + 4) as f64, (SIZE - 5 + 4) as f64),
+        Style::normal(),
+    );
+}
+
+fn draw_data(g: &mut GroupDraw) {
+    let text_width = 32i64;
+    let size = 25i64;
+    let sep = 10i64;
+    let border = 10i64;
+    let sep2 = 5i64;
+    let signals = 3i64;
+    let data_area_width = size * 2;
+    let y_text_offs = 12i64;
+    let mut y = border;
+    for name in ["A", "B", "C"] {
+        g.text(
+            ((text_width - 2) as f64, (y + y_text_offs) as f64),
+            name,
+            Orient::RightCenter,
+            Style::normal(),
+        );
+        g.line(
+            text_width as f64,
+            (y - sep2) as f64,
+            (text_width + data_area_width) as f64,
+            (y - sep2) as f64,
+            Style::dash(),
+        );
+        y += size + sep;
+    }
+    g.line(
+        text_width as f64,
+        (y - sep2) as f64,
+        (text_width + data_area_width) as f64,
+        (y - sep2) as f64,
+        Style::dash(),
+    );
+    let rows: [[i64; 3]; 2] = [[0, 0, 0], [0, 1, 0]];
+    let max = [0i64, 1, 0];
+    let mut last_y = [0i64; 3];
+    let mut last_value = [0i64; 3];
+    let mut first = true;
+    let mut pos = 0i64;
+    for row in rows {
+        let mut x1 = pos + text_width;
+        let mut x2 = pos + text_width + size;
+        if x2 > text_width && x1 < text_width + data_area_width {
+            if x1 < text_width {
+                x1 = text_width;
+            }
+            if x2 > text_width + data_area_width {
+                x2 = text_width + data_area_width;
+            }
+            g.line(
+                x1 as f64,
+                (border - sep2) as f64,
+                x1 as f64,
+                ((size + sep) * signals + border - sep2) as f64,
+                Style::dash(),
+            );
+            let mut y = border;
+            for i in 0..3 {
+                let width = if max[i] == 0 { 1 } else { max[i] };
+                let value = row[i];
+                let ry = size - (size * value) / width;
+                g.line(
+                    x1 as f64,
+                    (y + ry) as f64,
+                    x2 as f64,
+                    (y + ry) as f64,
+                    Style::normal(),
+                );
+                if !first && ry != last_y[i] {
+                    g.line(
+                        x1 as f64,
+                        (y + last_y[i]) as f64,
+                        x1 as f64,
+                        (y + ry) as f64,
+                        Style::normal(),
+                    );
+                }
+                if !first && value != last_value[i] && (ry - last_y[i]).abs() < sep2 {
+                    g.line(
+                        x1 as f64,
+                        (y + ry - sep2) as f64,
+                        x1 as f64,
+                        (y + ry + sep2) as f64,
+                        Style::normal(),
+                    );
+                }
+                last_y[i] = ry;
+                last_value[i] = value;
+                y += size + sep;
+            }
+            first = false;
+        }
+        pos += size;
+    }
+    g.line(
+        (text_width + data_area_width) as f64,
+        (border - sep2) as f64,
+        (text_width + data_area_width) as f64,
+        ((size + sep) * signals + border - sep2) as f64,
+        Style::dash(),
+    );
+}
+
+fn draw_dil_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData, ports: &pins::Ports) {
+    let info = pins::dil_info(child, ports);
+    let short = custom_short_name(el.element_name.as_str(), child);
+    let label = el.attributes.label();
+    let dp = 2 * SIZE;
+    let pin = dp / 4;
+    let x = info.width * SIZE;
+    let h = (info.pin_count / 2) * dp - SIZE;
+    let get_text = |i: i64| -> String { info.names.get(&i).cloned().unwrap_or_default() };
+    for i in 0..info.pin_count / 2 {
+        let y = i * dp;
+        let mut p = Poly::new(false);
+        p.add(pin as f64, (y - pin) as f64)
+            .add(2.0, (y - pin) as f64)
+            .add(2.0, (y + pin) as f64)
+            .add(pin as f64, (y + pin) as f64);
+        g.poly(p, Style::normal());
+        g.text(
+            ((pin + SIZE2 / 2) as f64, y as f64),
+            &get_text(i + 1),
+            Orient::LeftCenter,
+            Style::shape_pin(),
+        );
+        let mut p = Poly::new(false);
+        p.add((x - pin) as f64, (y - pin) as f64)
+            .add((x - 2) as f64, (y - pin) as f64)
+            .add((x - 2) as f64, (y + pin) as f64)
+            .add((x - pin) as f64, (y + pin) as f64);
+        g.poly(p, Style::normal());
+        g.text(
+            ((x - pin - SIZE2 / 2) as f64, y as f64),
+            &get_text(info.pin_count - i),
+            Orient::RightCenter,
+            Style::shape_pin(),
+        );
+    }
+    let rad = 10i64;
+    let bez = 6i64;
+    let mut body = Poly::new(true);
+    body.add(pin as f64, (-SIZE) as f64)
+        .add((x / 2 - rad) as f64, (-SIZE) as f64)
+        .curve(
+            Pt::new((x / 2 - rad) as f64, (-SIZE + bez) as f64),
+            Pt::new((x / 2 - bez) as f64, (-SIZE + rad) as f64),
+            Pt::new((x / 2) as f64, (-SIZE + rad) as f64),
+        )
+        .curve(
+            Pt::new((x / 2 + bez) as f64, (-SIZE + rad) as f64),
+            Pt::new((x / 2 + rad) as f64, (-SIZE + bez) as f64),
+            Pt::new((x / 2 + rad) as f64, (-SIZE) as f64),
+        )
+        .add((x - pin) as f64, (-SIZE) as f64)
+        .add((x - pin) as f64, h as f64)
+        .add(pin as f64, h as f64);
+    g.poly(body, Style::normal());
+    g.text_dir(
+        Pt::new((x / 2) as f64, SIZE2 as f64),
+        Pt::new((x / 2) as f64, (SIZE * 2) as f64),
+        &short,
+        Orient::LeftCenter,
+        Style::normal().derive_font(24.0, true),
+    );
+    if !label.is_empty() {
+        g.text(
+            ((x / 2) as f64, (h + SIZE2) as f64),
+            &label,
+            Orient::CenterTop,
+            Style::normal().derive_font(24.0, true),
+        );
+    }
+}
+
+fn draw_layout_shape(g: &mut GroupDraw, el: &DigElement, child: &CircuitData, ports: &pins::Ports) {
+    let Ok(info) = pins::layout_info(el, child, ports) else {
+        return;
+    };
+    let bg = color_attr(&child.attributes, "backgroundColor").unwrap_or((255, 255, 180, 200));
+    let mut poly = Poly::new(true);
+    poly.add(0.0, 0.0)
+        .add((info.width * SIZE) as f64, 0.0)
+        .add((info.width * SIZE) as f64, (info.height * SIZE) as f64)
+        .add(0.0, (info.height * SIZE) as f64);
+    g.poly(poly.clone(), Style::fill_custom(bg));
+    g.poly(poly, Style::normal());
+    let cx = (info.width * SIZE / 2) as f64;
+    if info.bottom.is_empty() {
+        g.text(
+            (cx, (info.height * SIZE + 4) as f64),
+            &info.name,
+            Orient::CenterTop,
+            Style::shape_pin(),
+        );
+    } else if info.top.is_empty() {
+        g.text(
+            (cx, -4.0),
+            &info.name,
+            Orient::CenterBottom,
+            Style::shape_pin(),
+        );
+    } else {
+        g.text(
+            (cx, (info.height * SIZE / 2) as f64),
+            &info.name,
+            Orient::CenterCenter,
+            Style::shape_pin(),
+        );
+    }
+    for p in &info.left {
+        g.text(
+            ((p.pos.0 + 4) as f64, p.pos.1 as f64),
+            &p.label,
+            Orient::LeftCenter,
+            Style::shape_pin(),
+        );
+    }
+    for p in &info.right {
+        g.text(
+            ((p.pos.0 - 4) as f64, p.pos.1 as f64),
+            &p.label,
+            Orient::RightCenter,
+            Style::shape_pin(),
+        );
+    }
+    for p in &info.top {
+        g.text_dir(
+            Pt::new(p.pos.0 as f64, (p.pos.1 + 4) as f64),
+            Pt::new(p.pos.0 as f64, (p.pos.1 + 3) as f64),
+            &p.label,
+            Orient::RightCenter,
+            Style::shape_pin(),
+        );
+    }
+    for p in &info.bottom {
+        g.text_dir(
+            Pt::new(p.pos.0 as f64, (p.pos.1 - 4) as f64),
+            Pt::new(p.pos.0 as f64, (p.pos.1 - 3) as f64),
+            &p.label,
+            Orient::RightCenter,
+            Style::shape_pin(),
+        );
     }
 }
 
@@ -2864,7 +3963,25 @@ fn draw_element(el: &DigElement, opts: &SvgOptions, lib: &Library) -> Vec<Prim> 
     match name {
         "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" | "Not" => draw_gate(&mut g, el, opts),
         "In" => draw_input(&mut g, el, opts),
-        "Out" | "LED" => draw_output(&mut g, el, opts),
+        "Out" => draw_output(&mut g, el, opts),
+        "LED" => draw_led(&mut g, el),
+        "LightBulb" => draw_light_bulb(&mut g, el),
+        "Seven-Seg" => draw_seven_seg(&mut g, el, false),
+        "Seven-Seg-Hex" => draw_seven_seg(&mut g, el, true),
+        "Diode" | "DiodeBackward" => draw_diode(&mut g, el, false),
+        "DiodeForward" => draw_diode(&mut g, el, true),
+        "NFET" => draw_fet(&mut g, el, FetKind::N),
+        "PFET" => draw_fet(&mut g, el, FetKind::P),
+        "FGNFET" => draw_fet(&mut g, el, FetKind::FgN),
+        "FGPFET" => draw_fet(&mut g, el, FetKind::FgP),
+        "Delay" => draw_delay(&mut g),
+        "Data" => draw_data(&mut g),
+        "Driver" => draw_driver(&mut g, el, false),
+        "DriverInvSel" => draw_driver(&mut g, el, true),
+        "Fuse" => draw_fuse(&mut g, el),
+        "Break" => draw_break(&mut g, el),
+        "Reset" => draw_reset(&mut g, el),
+        "TransGate" => draw_trans_gate(&mut g),
         "Clock" => draw_clock(&mut g, el, opts),
         "Const" => draw_const(&mut g, el),
         "Ground" => draw_ground(&mut g, el),
@@ -2901,15 +4018,34 @@ fn draw_element(el: &DigElement, opts: &SvgOptions, lib: &Library) -> Vec<Prim> 
                     .and_then(|s| find_child(s, "drawables"))
                     .map(|d| !d.children().is_empty())
                     .unwrap_or(false);
-                if st == "CUSTOM" && has_custom_drawables {
+                let has_custom_pins = child
+                    .attributes
+                    .get("customShape")
+                    .and_then(|s| find_child(s, "pins"))
+                    .map(|p| !p.children().is_empty())
+                    .unwrap_or(false);
+                if st == "CUSTOM" && (has_custom_drawables || has_custom_pins) {
                     draw_custom_shape(&mut g, el, &child);
                     draw_custom_shape_labels(&mut g, el, &child, ports.as_ref());
+                } else if st == "DIL" {
+                    if let Some(ports) = ports.as_ref() {
+                        draw_dil_shape(&mut g, el, &child, ports);
+                        if let Some(sp) = sub_pins.as_mut() {
+                            let info = pins::dil_info(&child, ports);
+                            let mut num_of: std::collections::HashMap<&str, i64> =
+                                std::collections::HashMap::new();
+                            for (n, pname) in &info.names {
+                                num_of.insert(pname.as_str(), *n);
+                            }
+                            sp.sort_by_key(|p| num_of.get(p.name.as_str()).copied().unwrap_or(0));
+                        }
+                    }
+                } else if st == "LAYOUT" {
+                    if let Some(ports) = ports.as_ref() {
+                        draw_layout_shape(&mut g, el, &child, ports);
+                    }
                 } else {
-                    let short = name
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(name)
-                        .trim_end_matches(".dig");
+                    let short = custom_short_name(name, &child);
                     let bg = color_attr(&child.attributes, "backgroundColor")
                         .unwrap_or((255, 255, 180, 200));
                     let sub_width = child.attributes.int_or("Width", 3);
@@ -2920,9 +4056,19 @@ fn draw_element(el: &DigElement, opts: &SvgOptions, lib: &Library) -> Vec<Prim> 
                         ),
                         None => split_pins(el),
                     };
+                    let clock_pins: Vec<String> = ports
+                        .as_ref()
+                        .map(|p| {
+                            p.inputs
+                                .iter()
+                                .filter(|x| x.is_clock)
+                                .map(|x| x.name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     draw_generic_shape(
                         &mut g,
-                        short,
+                        &short,
                         &inputs,
                         &outputs,
                         &label,
@@ -2932,7 +4078,8 @@ fn draw_element(el: &DigElement, opts: &SvgOptions, lib: &Library) -> Vec<Prim> 
                         false,
                         &inv,
                         SIZE2 + MAXLINETHICK as i64,
-                        Some(el),
+                        None,
+                        &clock_pins,
                         Some(bg),
                     );
                 }
@@ -2952,6 +4099,7 @@ fn draw_element(el: &DigElement, opts: &SvgOptions, lib: &Library) -> Vec<Prim> 
                     &inv,
                     SIZE2,
                     Some(el),
+                    &[],
                     None,
                 );
             }
@@ -3069,7 +4217,13 @@ fn java_float64(f: f64) -> String {
 }
 
 fn hex_color(c: (u8, u8, u8, u8)) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
+    let argb = ((c.3 as u32) << 24) | ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32;
+    let s = format!("{argb:x}");
+    if s.len() >= 2 {
+        format!("#{}", &s[2..])
+    } else {
+        format!("#{s}")
+    }
 }
 
 fn stroke_width(style: &Style, opts: &SvgOptions) -> f64 {
