@@ -18,8 +18,8 @@ use digital_rs::dialogs::{
 };
 use digital_rs::document::{ClipboardFragment, SchematicDocument};
 use digital_rs::library::{
-    DefaultAttr, LibraryCircuit, default_attributes, default_library_dirs, scan_library_dirs,
-    search_builtins, search_circuits,
+    Category, DefaultAttr, LibraryCircuit, default_attributes, default_library_dirs,
+    scan_library_dirs, search_builtins, search_circuits,
 };
 use digital_rs::palette_state::{PaletteAction, build_rows};
 use digital_rs::simulation::{Simulation, level_u8};
@@ -376,6 +376,7 @@ pub struct Shell {
     search_input: Entity<TextInput>,
     library_query: String,
     library_circuits: Vec<LibraryCircuit>,
+    collapsed_cats: [bool; 10],
     extra_lib_dirs: Vec<PathBuf>,
     view_mode: ViewMode,
     left_visible: bool,
@@ -497,6 +498,7 @@ impl Shell {
             search_input,
             library_query: String::new(),
             library_circuits,
+            collapsed_cats: [false; 10],
             extra_lib_dirs,
             view_mode: ViewMode::Schematic,
             left_visible,
@@ -1573,15 +1575,8 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(2.))
-            .pr(px(6.))
-            .child(self.traffic_light(
-                "win-close",
-                skin::traffic_red(),
-                "\u{00d7}",
-                WinAction::Close,
-                cx,
-            ))
+            .pl(px(6.))
+            .pr(px(2.))
             .child(self.traffic_light(
                 "win-min",
                 skin::traffic_yellow(),
@@ -1589,7 +1584,14 @@ impl Shell {
                 WinAction::Minimize,
                 cx,
             ))
-            .child(self.traffic_light("win-zoom", skin::traffic_green(), "+", WinAction::Zoom, cx));
+            .child(self.traffic_light("win-zoom", skin::traffic_green(), "+", WinAction::Zoom, cx))
+            .child(self.traffic_light(
+                "win-close",
+                skin::traffic_red(),
+                "\u{00d7}",
+                WinAction::Close,
+                cx,
+            ));
 
         let mut menus = div().flex().items_center().gap(px(1.)).flex_shrink_0();
         let menu_bounds = self.menu_bounds.clone();
@@ -1748,7 +1750,6 @@ impl Shell {
                     .items_center()
                     .gap(px(theme.radii.sm))
                     .flex_shrink_0()
-                    .child(lights)
                     .child(menus),
             )
             .child(
@@ -1799,6 +1800,7 @@ impl Shell {
                     ))
                     .child(switcher)
                     .child(lang_btn)
+                    .child(lights)
                     .on_children_prepainted(move |bounds, _window, _cx| {
                         *theme_btn_bounds.borrow_mut() = bounds.get(2).copied();
                     })
@@ -2297,76 +2299,155 @@ impl Shell {
             .child(right)
     }
 
+    fn render_library_section(
+        &self,
+        label: String,
+        count: usize,
+        collapsed: bool,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        let key = hover_key(&format!("lib-sec-{index}"));
+        let hovered = self.hovered == Some(key);
+        let base_bg = skin::alpha(tk.ink, 0.0);
+        let el = div()
+            .id(("lib-sec", index))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(26.))
+            .px(px(6.))
+            .mt(px(4.))
+            .rounded(px(theme.radii.sm))
+            .bg(base_bg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this: &mut Self, _, _, cx| {
+                    this.collapsed_cats[index] = !this.collapsed_cats[index];
+                    cx.notify();
+                }),
+            )
+            .child(icon(
+                if collapsed {
+                    "chevron.right"
+                } else {
+                    "chevron.down"
+                },
+                10.0,
+                tk.ink3,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(theme.sizes.xs - 1.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.ink3)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(theme.sizes.xs - 1.0))
+                    .text_color(tk.ink3)
+                    .child(count.to_string()),
+            );
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            skin::alpha(tk.ink, 0.05),
+            skin::alpha(tk.line, 0.0),
+            skin::alpha(tk.line, 0.0),
+            tk.ink3,
+            tk.ink2,
+        )
+    }
+
     fn render_left_panel(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
-        let tk = &theme.tokens;
-        let mut list = div().flex().flex_col().gap(px(2.)).p(px(theme.radii.xs));
-
         let query = self.library_query.trim();
+        let searching = !query.is_empty();
         let builtin_hits = search_builtins(query);
         let circuit_hits = search_circuits(query, &self.library_circuits);
-        let shown_builtins = builtin_hits
-            .len()
-            .min(if query.is_empty() { 18 } else { 24 });
+        let total = builtin_hits.len() + circuit_hits.len();
 
-        list = list.child(
-            div()
-                .text_size(px(theme.sizes.xs))
-                .text_color(tk.ink3)
-                .px(px(theme.sizes.sm))
-                .py(px(theme.radii.xs))
-                .child(format!(
-                    "{} ({})",
-                    t(lang, "panel.library_builtin"),
-                    builtin_hits.len()
-                )),
-        );
-        for (_, b) in builtin_hits.into_iter().take(shown_builtins) {
-            let name = b.element_name;
-            let selected = matches!(&self.tool, CanvasTool::Place(p) if p == name);
-            let hkey = hover_key(&format!("lib-{name}"));
-            list = list.child(library_row(
-                b.label.to_string(),
-                b.category.label(lang).to_string(),
-                &theme,
-                selected,
-                name.to_string(),
-                self.hovered == Some(hkey),
+        let mut list = div()
+            .id("library-list")
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .p(px(6.))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll();
+
+        for cat in Category::ALL {
+            let hits: Vec<&'static digital_rs::library::Builtin> = builtin_hits
+                .iter()
+                .filter(|(_, b)| b.category == cat)
+                .map(|(_, b)| *b)
+                .collect();
+            if hits.is_empty() {
+                continue;
+            }
+            let index = cat as usize;
+            let collapsed = !searching && self.collapsed_cats[index];
+            list = list.child(self.render_library_section(
+                cat.label(lang).to_string(),
+                hits.len(),
+                collapsed,
+                index,
                 cx,
             ));
-        }
-
-        if !circuit_hits.is_empty() {
-            list = list.child(
-                div()
-                    .text_size(px(theme.sizes.xs))
-                    .text_color(tk.ink3)
-                    .px(px(theme.sizes.sm))
-                    .py(px(theme.radii.xs))
-                    .mt(px(theme.radii.xs))
-                    .child(format!(
-                        "{} ({})",
-                        t(lang, "panel.library_circuits"),
-                        circuit_hits.len()
-                    )),
-            );
-            for (_, idx) in circuit_hits.into_iter().take(16) {
-                let Some(c) = self.library_circuits.get(idx) else {
-                    continue;
-                };
-                let name = c.element_name.clone();
-                let selected = matches!(&self.tool, CanvasTool::Place(p) if *p == name);
+            if collapsed {
+                continue;
+            }
+            for b in hits {
+                let name = b.element_name;
+                let selected = matches!(&self.tool, CanvasTool::Place(p) if p == name);
                 let hkey = hover_key(&format!("lib-{name}"));
                 list = list.child(library_row(
-                    c.display_name.clone(),
-                    c.element_name.clone(),
+                    b.label.to_string(),
                     &theme,
                     selected,
-                    name,
+                    name.to_string(),
                     self.hovered == Some(hkey),
                     cx,
                 ));
+            }
+        }
+
+        if !circuit_hits.is_empty() {
+            let collapsed = !searching && self.collapsed_cats[9];
+            list = list.child(self.render_library_section(
+                t(lang, "panel.library_circuits").to_string(),
+                circuit_hits.len(),
+                collapsed,
+                9,
+                cx,
+            ));
+            if !collapsed {
+                for (_, idx) in circuit_hits.iter().take(24) {
+                    let Some(c) = self.library_circuits.get(*idx) else {
+                        continue;
+                    };
+                    let name = c.element_name.clone();
+                    let selected = matches!(&self.tool, CanvasTool::Place(p) if *p == name);
+                    let hkey = hover_key(&format!("lib-{name}"));
+                    list = list.child(library_row(
+                        c.display_name.clone(),
+                        &theme,
+                        selected,
+                        name,
+                        self.hovered == Some(hkey),
+                        cx,
+                    ));
+                }
             }
         }
 
@@ -2379,16 +2460,16 @@ impl Shell {
             .overflow_hidden()
             .child(section_header(
                 t(lang, "panel.library").to_string(),
-                String::new(),
+                total.to_string(),
                 &theme,
             ))
             .child(
                 div()
-                    .px(px(theme.radii.xs + 2.0))
-                    .pb(px(theme.radii.xs))
+                    .px(px(6.0))
+                    .pb(px(6.0))
                     .child(self.search_input.clone()),
             )
-            .child(div().flex_1().min_h(px(0.)).overflow_hidden().child(list));
+            .child(list);
         let target = if self.left_visible {
             theme.layout.left_panel
         } else {
@@ -2885,7 +2966,6 @@ fn theme_key_for(id: ThemeId) -> &'static str {
 
 fn library_row(
     title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
     theme: &Theme,
     selected: bool,
     element_name: String,
@@ -2893,7 +2973,6 @@ fn library_row(
     cx: &mut Context<Shell>,
 ) -> gpui::SpringAnimationElement<Stateful<Div>> {
     let title: SharedString = title.into();
-    let detail: SharedString = detail.into();
     let tk = &theme.tokens;
     let key = hover_key(&format!("lib-{element_name}"));
     let base_bg = if selected {
@@ -2906,10 +2985,9 @@ fn library_row(
     let el = div()
         .id(SharedString::from(format!("lib-{element_name}")))
         .flex()
-        .flex_col()
-        .gap(px(1.))
+        .items_center()
+        .h(px(theme.layout.row))
         .px(px(8.))
-        .py(px(5.))
         .rounded(px(theme.radii.sm))
         .bg(base_bg)
         .cursor_pointer()
@@ -2935,11 +3013,11 @@ fn library_row(
         .child(
             div()
                 .text_size(px(theme.sizes.sm))
-                .font_weight(FontWeight::MEDIUM)
+                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                 .text_color(base_fg)
+                .truncate()
                 .child(title),
-        )
-        .child(div().text_size(px(11.0)).text_color(tk.ink3).child(detail));
+        );
     skin::spring_hover(
         el,
         key,
