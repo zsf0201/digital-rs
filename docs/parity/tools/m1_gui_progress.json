@@ -1,7 +1,7 @@
 {
   "updated": "2026-12-25",
   "phase": "round5-s24-s29-parallel + apple-hig-ui-merge + 146-id acceptance audit",
-  "head_commit": "119b0b8",
+  "head_commit": "e72d0c1",
   "overall": "Round 5 (S24-S29) landed on top of the merged Apple HIG UI (54f7018): S24 Karnaugh map grouping/drag/invert + AnalysisView (speed test/max path/dependency/cycles) wired into the shell; S25 HDL generic export gaps fixed (125/125 corpus, 14 generic files byte-identical to Java v0.31), AsyncSeq async info + Model async API, ATF fitter helpers, GHDL/iverilog toolchain helpers; S26 SUP-03/04/07/08/09/11 headless verification (sup_bench 6, sup_samples 3, HGS multi-error diagnostics 7, CLI --diagnostics=json 6, sup_kill_test 200 kills 0 corrupt); S27 real-machine GUI verification of the new UI + 9 new views + 7 overlays + multi-window/demo/lock/favorites/close-confirm/update-check/peripherals; S28 146-ID acceptance audit (65 implemented-pending-acceptance / 74 partial / 5 not implemented / 2 deferred / 0 accepted); S29 NFR benchmarks (nfr_5000, nfr_startup, nfr_bench.py, DPI contract + IME guard tests); main agent: merged digital-rs-theme Apple HIG UI and deleted the old theme repo, fixed reset_zoom centering, wired AsyncSeq async mode/clock into simulation.rs, cached compute_pin_names subcircuit loads (Conway headless open 968 -> ~400 ms), instantiated 9 missing elements (Div/BarrelShifter/ROMDualPort/SwitchDT/Button/DipSwitch/RGBLED/PolarityAwareLED/ButtonLED), aligned BitSelector pin order with Java (BitSelect/BitSelect2 HDL byte-identical), loadHex trailing-zero trim, clipboard wires by pin coordinates + ClipboardFragment::from_xml/to_xml, .fsm/.tru startup args, AnalysisView wiring + 34 i18n keys, 12px minimum font sizes; 1041 workspace tests pass (3 ignored); examples 98/98, dig/test exit parity 180/180, svg 34/34, stats 188/189 exact, run 6/6",
   "slices": {
     "G1": {
@@ -273,7 +273,7 @@
       "C:/digital-rs-plat old clone not deleted (pending user confirmation)"
     ],
     "commit": "62e09b5",
-    "head_commit": "119b0b8"
+    "head_commit": "e72d0c1"
   },
   "round5_gui_verification": {
     "status": "landed",
@@ -335,6 +335,8 @@
         "edits_10k_undo_p95": 0.062
       },
       "all_targets_met": true
-    }
+    },
+    "ci_fix_commit": "e72d0c1",
+    "ci_fix": "nfr_startup embedded SAMPLE_XML fixed (XOr output wire + unconnected inputs); CI runner has no D:/digital-ref corpus"
   }
 }
