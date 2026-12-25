@@ -13,6 +13,7 @@ use digital_core::model::{
     CoreError, CoreResult, Model, Node, Signal, SignalId, WriteCtx, wrong_bits_message,
 };
 use digital_formats::DigElement;
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
@@ -242,6 +243,30 @@ impl TerminalOutput {
             TerminalOutput::Console(c) => c.text.clear(),
         }
     }
+
+    /// Snapshot of the visible terminal state.
+    pub fn snapshot(&self) -> TerminalSnapshot {
+        match self {
+            TerminalOutput::Screen(s) => TerminalSnapshot {
+                text: s.text(),
+                width: s.width(),
+                height: s.height(),
+                cursor_line: s.cursor_line(),
+                cursor_col: s.cursor_col(),
+                pos: s.pos(),
+                screen: true,
+            },
+            TerminalOutput::Console(c) => TerminalSnapshot {
+                text: c.text(),
+                width: 0,
+                height: 0,
+                cursor_line: 0,
+                cursor_col: 0,
+                pos: 0,
+                screen: false,
+            },
+        }
+    }
 }
 
 /// Shared handle to a terminal's output, used by the GUI and tests.
@@ -257,12 +282,25 @@ impl TerminalHandle {
         lock(&self.0).add_char(value);
     }
 
+    /// Appends every UTF-16 code unit of `text` to the terminal output.
+    pub fn input_str(&self, text: &str) {
+        let mut out = lock(&self.0);
+        for unit in text.encode_utf16() {
+            out.add_char(unit);
+        }
+    }
+
     pub fn text(&self) -> String {
         lock(&self.0).text()
     }
 
     pub fn clear(&self) {
         lock(&self.0).clear();
+    }
+
+    /// Snapshot of the visible terminal state.
+    pub fn snapshot(&self) -> TerminalSnapshot {
+        lock(&self.0).snapshot()
     }
 
     pub fn screen(&self) -> Option<TerminalScreen> {
@@ -471,6 +509,18 @@ impl Keyboard {
             available: c != 0,
         }
     }
+
+    /// Snapshot of the queued UTF-16 code units and current outputs.
+    pub fn snapshot(&self) -> KeyboardSnapshot {
+        let out = self.outputs();
+        let queue: Vec<u16> = self.queue.iter().collect();
+        KeyboardSnapshot {
+            text: String::from_utf16_lossy(&queue),
+            queue,
+            data: out.data,
+            available: out.available,
+        }
+    }
 }
 
 /// Shared handle to a keyboard queue.
@@ -509,12 +559,109 @@ impl KeyboardHandle {
     pub fn snapshot(&self) -> Vec<u16> {
         lock(&self.0).queue().iter().collect()
     }
+
+    /// Full snapshot of the queue and current outputs.
+    pub fn state(&self) -> KeyboardSnapshot {
+        lock(&self.0).snapshot()
+    }
 }
 
 impl Default for KeyboardHandle {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// One key of the on-screen keyboard matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyboardKey {
+    pub label: &'static str,
+    pub code: u16,
+    pub wide: bool,
+}
+
+impl KeyboardKey {
+    const fn new(label: &'static str, code: u16) -> Self {
+        Self {
+            label,
+            code,
+            wide: false,
+        }
+    }
+
+    const fn wide(label: &'static str, code: u16) -> Self {
+        Self {
+            label,
+            code,
+            wide: true,
+        }
+    }
+}
+
+/// Rows of the virtual keyboard.  Arrow keys use the control codes
+/// `17..=20` like Java `KeyboardDialog`; Enter is `13` and Backspace `8`.
+pub fn keyboard_matrix() -> &'static [&'static [KeyboardKey]] {
+    static ROWS: &[&[KeyboardKey]] = &[
+        &[
+            KeyboardKey::new("1", b'1' as u16),
+            KeyboardKey::new("2", b'2' as u16),
+            KeyboardKey::new("3", b'3' as u16),
+            KeyboardKey::new("4", b'4' as u16),
+            KeyboardKey::new("5", b'5' as u16),
+            KeyboardKey::new("6", b'6' as u16),
+            KeyboardKey::new("7", b'7' as u16),
+            KeyboardKey::new("8", b'8' as u16),
+            KeyboardKey::new("9", b'9' as u16),
+            KeyboardKey::new("0", b'0' as u16),
+            KeyboardKey::wide("Bksp", 8),
+        ],
+        &[
+            KeyboardKey::new("Q", b'Q' as u16),
+            KeyboardKey::new("W", b'W' as u16),
+            KeyboardKey::new("E", b'E' as u16),
+            KeyboardKey::new("R", b'R' as u16),
+            KeyboardKey::new("T", b'T' as u16),
+            KeyboardKey::new("Y", b'Y' as u16),
+            KeyboardKey::new("U", b'U' as u16),
+            KeyboardKey::new("I", b'I' as u16),
+            KeyboardKey::new("O", b'O' as u16),
+            KeyboardKey::new("P", b'P' as u16),
+        ],
+        &[
+            KeyboardKey::new("A", b'A' as u16),
+            KeyboardKey::new("S", b'S' as u16),
+            KeyboardKey::new("D", b'D' as u16),
+            KeyboardKey::new("F", b'F' as u16),
+            KeyboardKey::new("G", b'G' as u16),
+            KeyboardKey::new("H", b'H' as u16),
+            KeyboardKey::new("J", b'J' as u16),
+            KeyboardKey::new("K", b'K' as u16),
+            KeyboardKey::new("L", b'L' as u16),
+            KeyboardKey::wide("Enter", 13),
+        ],
+        &[
+            KeyboardKey::new("Z", b'Z' as u16),
+            KeyboardKey::new("X", b'X' as u16),
+            KeyboardKey::new("C", b'C' as u16),
+            KeyboardKey::new("V", b'V' as u16),
+            KeyboardKey::new("B", b'B' as u16),
+            KeyboardKey::new("N", b'N' as u16),
+            KeyboardKey::new("M", b'M' as u16),
+            KeyboardKey::new(",", b',' as u16),
+            KeyboardKey::new(".", b'.' as u16),
+            KeyboardKey::new("/", b'/' as u16),
+        ],
+        &[
+            KeyboardKey::new("\u{2190}", 19),
+            KeyboardKey::new("\u{2191}", 17),
+            KeyboardKey::new("\u{2193}", 18),
+            KeyboardKey::new("\u{2192}", 20),
+            KeyboardKey::wide("Space", 32),
+            KeyboardKey::new("Tab", 9),
+            KeyboardKey::new("Esc", 27),
+        ],
+    ];
+    ROWS
 }
 
 /// Java `Keyboard`: inputs `C`, `en` (and optional host `clr`), outputs
@@ -1770,6 +1917,7 @@ pub struct Vga {
     h_sync_detection: SyncDetector,
     v_sync_detection: SyncDetector,
     last_clock: bool,
+    pixel_writes: u64,
 }
 
 impl Vga {
@@ -1788,6 +1936,7 @@ impl Vga {
             h_sync_detection: SyncDetector::new(),
             v_sync_detection: SyncDetector::new(),
             last_clock: false,
+            pixel_writes: 0,
         }
     }
 
@@ -1829,6 +1978,36 @@ impl Vga {
 
     pub fn frame_buffer_mut(&mut self) -> Option<&mut FrameBuffer> {
         self.image.as_mut()
+    }
+
+    /// Number of pixels written so far (monotonic; used by the GUI to skip
+    /// re-converting an unchanged frame buffer).
+    pub fn pixel_writes(&self) -> u64 {
+        self.pixel_writes
+    }
+
+    /// Snapshot of the decoded frame buffer and timing state.
+    pub fn snapshot(&self) -> VgaSnapshot {
+        let (width, height, rgba) = match (&self.mode, &self.image) {
+            (Some(mode), Some(image)) => (
+                mode.h_display.max(0) as usize,
+                mode.v_display.max(0) as usize,
+                image.to_rgba8(),
+            ),
+            _ => (0, 0, Vec::new()),
+        };
+        VgaSnapshot {
+            mode: self.mode_name(),
+            width,
+            height,
+            x_pos: self.x_pos,
+            y_pos: self.y_pos,
+            line_len: self.line_len,
+            line_count: self.line_count,
+            r_bits: self.r_bits,
+            pixel_writes: self.pixel_writes,
+            rgba: Arc::new(rgba),
+        }
     }
 
     fn col(&self, value: u64) -> u8 {
@@ -1878,6 +2057,7 @@ impl Vga {
         }
         if let (Some(mode), Some(image)) = (self.mode, self.image.as_mut()) {
             mode.set_pixel(image, x_pos, y_pos, color);
+            self.pixel_writes = self.pixel_writes.wrapping_add(1);
         }
         Ok(())
     }
@@ -2284,6 +2464,32 @@ impl GraphicCard {
     pub fn frame_rgb24(&self, bank: bool) -> Vec<u32> {
         self.frame(bank).into_iter().map(Rgb::to_rgb24).collect()
     }
+
+    /// Snapshot of the bank that was written last (Java `lastGraphicBank`).
+    pub fn snapshot(&self) -> GraphicCardSnapshot {
+        let bank = self.last_graphic_bank.unwrap_or(false);
+        self.snapshot_for_bank(bank)
+    }
+
+    /// Snapshot of an explicit bank (`false` = bank 0, `true` = bank 1).
+    pub fn snapshot_for_bank(&self, bank: bool) -> GraphicCardSnapshot {
+        let frame = self.frame(bank);
+        let mut rgba = Vec::with_capacity(frame.len() * 4);
+        for c in &frame {
+            rgba.extend_from_slice(&[c.r, c.g, c.b, 0xFF]);
+        }
+        GraphicCardSnapshot {
+            width: self.width,
+            height: self.height,
+            bits: self.bits,
+            bank,
+            addr: self.addr,
+            ld: self.ld,
+            update_count: self.graphic_update_count,
+            memory_len: self.memory.len(),
+            rgba: Arc::new(rgba),
+        }
+    }
 }
 
 /// Java `GraphicCard` node adapter.
@@ -2496,6 +2702,27 @@ impl LedMatrix {
         }
         out
     }
+
+    /// Snapshot of the matrix data and lit pixels.
+    pub fn snapshot(&self) -> LedMatrixSnapshot {
+        let mut lit = Vec::with_capacity(self.width * self.height);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                lit.push(self.is_lit(x, y));
+            }
+        }
+        LedMatrixSnapshot {
+            width: self.width,
+            height: self.height,
+            row_data_bits: self.row_data_bits,
+            col_addr_bits: self.col_addr_bits,
+            color: self.color,
+            persist: self.persist,
+            last_col: self.last_col,
+            data: self.data.clone(),
+            lit,
+        }
+    }
 }
 
 /// Java `LedMatrix` node adapter.
@@ -2564,6 +2791,24 @@ impl Node for LedMatrixNode {
 pub const TELNET_BUFFER_SIZE: usize = 1024;
 /// Default telnet port (`Keys.PORT`).
 pub const TELNET_DEFAULT_PORT: u16 = 23;
+/// Maximum number of entries kept in the GUI traffic log.
+pub const TELNET_LOG_LIMIT: usize = 256;
+/// Maximum bytes coalesced into one traffic log entry.
+pub const TELNET_LOG_CHUNK: usize = 64;
+
+/// Direction of one telnet traffic log entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TelnetDirection {
+    Sent,
+    Received,
+}
+
+/// One (coalesced) chunk of bytes sent to or received from a telnet client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelnetLogEntry {
+    pub direction: TelnetDirection,
+    pub bytes: Vec<u8>,
+}
 
 /// Ring buffer ported from `core/io/telnet/ByteBuffer.java`.
 #[derive(Clone, Debug)]
@@ -2667,6 +2912,7 @@ pub struct TelnetServer {
     port: u16,
     buffer: Arc<Mutex<ByteRingBuffer>>,
     client: Arc<Mutex<Option<TcpStream>>>,
+    log: Arc<Mutex<VecDeque<TelnetLogEntry>>>,
     shutdown: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     telnet_escape: AtomicBool,
@@ -2703,6 +2949,7 @@ impl TelnetServer {
             port: actual_port,
             buffer: Arc::new(Mutex::new(ByteRingBuffer::new(TELNET_BUFFER_SIZE))),
             client: Arc::new(Mutex::new(None)),
+            log: Arc::new(Mutex::new(VecDeque::new())),
             shutdown: Arc::new(AtomicBool::new(false)),
             alive: Arc::new(AtomicBool::new(true)),
             telnet_escape: AtomicBool::new(false),
@@ -2740,6 +2987,60 @@ impl TelnetServer {
         {
             *guard = None;
         }
+        drop(guard);
+        self.push_log(TelnetDirection::Sent, value);
+    }
+
+    /// Sends a byte slice to the connected client (no-op without a client)
+    /// and records it in the traffic log.
+    pub fn send_bytes(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut guard = lock(&self.client);
+        if let Some(stream) = guard.as_mut()
+            && stream
+                .write_all(bytes)
+                .and_then(|_| stream.flush())
+                .is_err()
+        {
+            *guard = None;
+        }
+        drop(guard);
+        for &byte in bytes {
+            self.push_log(TelnetDirection::Sent, byte);
+        }
+    }
+
+    /// Sends UTF-8 text to the connected client.
+    pub fn send_text(&self, text: &str) {
+        self.send_bytes(text.as_bytes());
+    }
+
+    /// True while a telnet client is connected.
+    pub fn is_connected(&self) -> bool {
+        lock(&self.client).is_some()
+    }
+
+    /// Copy of the bounded traffic log (oldest first).
+    pub fn log(&self) -> Vec<TelnetLogEntry> {
+        lock(&self.log).iter().cloned().collect()
+    }
+
+    pub fn clear_log(&self) {
+        lock(&self.log).clear();
+    }
+
+    /// Snapshot of the server state and traffic log.
+    pub fn snapshot(&self) -> TelnetSnapshot {
+        TelnetSnapshot {
+            port: self.port,
+            alive: self.is_alive(),
+            telnet_escape: self.telnet_escape(),
+            buffered_len: self.buffered_len(),
+            connected: self.is_connected(),
+            log: self.log(),
+        }
     }
 
     pub fn peek(&self) -> Option<u8> {
@@ -2771,6 +3072,25 @@ impl TelnetServer {
 
     fn push_byte(&self, value: u8) {
         lock(&self.buffer).put(value);
+        self.push_log(TelnetDirection::Received, value);
+    }
+
+    fn push_log(&self, direction: TelnetDirection, byte: u8) {
+        let mut log = lock(&self.log);
+        if let Some(last) = log.back_mut()
+            && last.direction == direction
+            && last.bytes.len() < TELNET_LOG_CHUNK
+        {
+            last.bytes.push(byte);
+            return;
+        }
+        if log.len() >= TELNET_LOG_LIMIT {
+            log.pop_front();
+        }
+        log.push_back(TelnetLogEntry {
+            direction,
+            bytes: vec![byte],
+        });
     }
 
     fn accept_loop(self: Arc<Self>, listener: TcpListener) {
@@ -3004,6 +3324,50 @@ pub enum MidiEvent {
 
 /// Shared event log used by [`MidiNode`] and [`NullMidiBackend`].
 pub type MidiEventLog = Arc<Mutex<Vec<MidiEvent>>>;
+
+/// Runtime handle to a MIDI component's event log and configuration.
+#[derive(Clone, Debug)]
+pub struct MidiHandle {
+    log: MidiEventLog,
+    available: bool,
+    config: MidiConfig,
+}
+
+impl MidiHandle {
+    pub fn new(log: MidiEventLog, available: bool, config: MidiConfig) -> Self {
+        Self {
+            log,
+            available,
+            config,
+        }
+    }
+
+    pub fn events(&self) -> Vec<MidiEvent> {
+        lock(&self.log).clone()
+    }
+
+    pub fn clear(&self) {
+        lock(&self.log).clear();
+    }
+
+    pub fn is_available(&self) -> bool {
+        self.available
+    }
+
+    pub fn config(&self) -> &MidiConfig {
+        &self.config
+    }
+
+    pub fn snapshot(&self) -> MidiSnapshot {
+        MidiSnapshot {
+            available: self.available,
+            channel: self.config.channel,
+            instrument: self.config.instrument.clone(),
+            prog_change: self.config.prog_change,
+            events: self.events(),
+        }
+    }
+}
 
 /// MIDI configuration / runtime errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3308,6 +3672,35 @@ impl MidiNode {
         Ok((node, log))
     }
 
+    /// Like [`MidiNode::null`] but returns a [`MidiHandle`] carrying the
+    /// event log, availability flag and configuration for the GUI.
+    #[allow(clippy::too_many_arguments)]
+    pub fn null_with_handle(
+        config: MidiConfig,
+        note: SignalId,
+        volume: SignalId,
+        on_off: SignalId,
+        prog_change: Option<SignalId>,
+        en: SignalId,
+        clock: SignalId,
+    ) -> Result<(Self, MidiHandle), MidiError> {
+        let backend = NullMidiBackend::new();
+        let log = backend.log();
+        let available = backend.is_available();
+        let handle = MidiHandle::new(log, available, config.clone());
+        let node = Self::with_pins(
+            config,
+            Box::new(backend),
+            note,
+            volume,
+            on_off,
+            prog_change,
+            en,
+            clock,
+        )?;
+        Ok((node, handle))
+    }
+
     pub fn is_available(&self) -> bool {
         self.backend.is_available()
     }
@@ -3405,6 +3798,16 @@ impl RotEncoder {
     pub fn button_pressed(&self) -> bool {
         self.button
     }
+
+    /// Snapshot of the encoder state, outputs and button.
+    pub fn snapshot(&self) -> RotEncoderSnapshot {
+        RotEncoderSnapshot {
+            state: self.state,
+            outputs: self.outputs(),
+            button: self.button,
+            angle_degrees: self.angle_degrees(),
+        }
+    }
 }
 
 /// Decodes a quadrature `A`/`B` signal pair into direction steps.
@@ -3459,45 +3862,105 @@ impl QuadratureDecoder {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RotEncoderSignals {
+    a: SignalId,
+    b: SignalId,
+    button: Option<SignalId>,
+}
+
 /// Shared handle to a [`RotEncoder`].
+///
+/// Java's `RotEncoder` element has no input pins: its shape directly sets the
+/// `A`/`B` output `ObservableValue`s inside `modelSync.modify(...)`.  The
+/// handle mirrors that by remembering the attached output signals so the GUI
+/// can call [`RotEncoderHandle::drive_model`] after rotating.
 #[derive(Clone, Debug, Default)]
-pub struct RotEncoderHandle(Arc<Mutex<RotEncoder>>);
+pub struct RotEncoderHandle {
+    encoder: Arc<Mutex<RotEncoder>>,
+    signals: Arc<Mutex<Option<RotEncoderSignals>>>,
+}
 
 impl RotEncoderHandle {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            encoder: Arc::new(Mutex::new(RotEncoder::new())),
+            signals: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn with_signals(a: SignalId, b: SignalId, button: Option<SignalId>) -> Self {
+        let handle = Self::new();
+        handle.attach_signals(a, b, button);
+        handle
+    }
+
+    fn attach_signals(&self, a: SignalId, b: SignalId, button: Option<SignalId>) {
+        *lock(&self.signals) = Some(RotEncoderSignals { a, b, button });
+    }
+
+    /// Output signals `(A, B)` when this handle is attached to a node.
+    pub fn output_signals(&self) -> Option<(SignalId, SignalId)> {
+        lock(&self.signals).map(|s| (s.a, s.b))
     }
 
     pub fn rotate(&self, delta: i32) {
-        lock(&self.0).rotate(delta);
+        lock(&self.encoder).rotate(delta);
     }
 
     pub fn set_state(&self, state: i32) {
-        lock(&self.0).set_state(state);
+        lock(&self.encoder).set_state(state);
     }
 
     pub fn state(&self) -> i32 {
-        lock(&self.0).state()
+        lock(&self.encoder).state()
     }
 
     pub fn outputs(&self) -> (bool, bool) {
-        lock(&self.0).outputs()
+        lock(&self.encoder).outputs()
     }
 
     pub fn press(&self) {
-        lock(&self.0).press();
+        lock(&self.encoder).press();
     }
 
     pub fn release(&self) {
-        lock(&self.0).release();
+        lock(&self.encoder).release();
     }
 
     pub fn button_pressed(&self) -> bool {
-        lock(&self.0).button_pressed()
+        lock(&self.encoder).button_pressed()
     }
 
     pub fn angle_degrees(&self) -> f64 {
-        lock(&self.0).angle_degrees()
+        lock(&self.encoder).angle_degrees()
+    }
+
+    pub fn snapshot(&self) -> RotEncoderSnapshot {
+        lock(&self.encoder).snapshot()
+    }
+
+    /// Drives the attached model output signals directly (the Rust equivalent
+    /// of Java `RotEncoderShape` calling `ioState.getOutput(i).setBool(...)`
+    /// inside `modelSync.modify`).  Because the element has no input pins the
+    /// node is only stepped once during `init`; this method publishes later
+    /// rotations to the model.  Returns `Ok(false)` when the handle is not
+    /// attached to a node.
+    pub fn drive_model(&self, model: &mut Model) -> CoreResult<bool> {
+        let Some(signals) = *lock(&self.signals) else {
+            return Ok(false);
+        };
+        let (a, b, button) = {
+            let enc = lock(&self.encoder);
+            let (a, b) = enc.outputs();
+            (a, b, enc.button_pressed())
+        };
+        model.drive(signals.a, u64::from(a), 0)?;
+        model.drive(signals.b, u64::from(b), 0)?;
+        if let Some(id) = signals.button {
+            model.drive(id, u64::from(button), 0)?;
+        }
+        Ok(true)
     }
 }
 
@@ -3512,7 +3975,7 @@ pub struct RotEncoderNode {
 
 impl RotEncoderNode {
     pub fn new(a: SignalId, b: SignalId, button: Option<SignalId>) -> (Self, RotEncoderHandle) {
-        let handle = RotEncoderHandle::new();
+        let handle = RotEncoderHandle::with_signals(a, b, button);
         (
             Self {
                 a,
@@ -3530,6 +3993,7 @@ impl RotEncoderNode {
         button: Option<SignalId>,
         encoder: RotEncoderHandle,
     ) -> Self {
+        encoder.attach_signals(a, b, button);
         Self {
             a,
             b,
@@ -3550,7 +4014,7 @@ impl Node for RotEncoderNode {
 
     fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
         let (a, b, button) = {
-            let enc = lock(&self.encoder.0);
+            let enc = lock(&self.encoder.encoder);
             let (a, b) = enc.outputs();
             (a, b, enc.button_pressed())
         };
@@ -3573,6 +4037,13 @@ impl Node for RotEncoderNode {
 
 /// Steps for a full revolution (Java `StepperMotorUnipolar.STEPS`).
 pub const STEPPER_STEPS: i32 = 72;
+
+/// Variant of a stepper motor snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepperKind {
+    Unipolar,
+    Bipolar,
+}
 const SWITCH_SIZE: i32 = 2;
 
 const STATE_VALID: [bool; 16] = [
@@ -3796,6 +4267,24 @@ impl StepperMotorUnipolar {
         [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0]
     }
 
+    /// Snapshot of the motor position, outputs and energised coils.
+    pub fn snapshot(&self) -> StepperSnapshot {
+        StepperSnapshot {
+            kind: StepperKind::Unipolar,
+            pos: self.pos(),
+            angle_degrees: self.angle_degrees(),
+            outputs: self.outputs(),
+            error: self.is_error(),
+            sequence_error: self.state.sequence_error(),
+            state_error: self.state.state_error(),
+            last_state: self.state.last_state(),
+            invert_out: self.state.invert_out(),
+            coil_bits: self.coil_state_bits(),
+            coil_states: self.coil_states(),
+            coil_state: CoilState::default(),
+        }
+    }
+
     pub fn read_inputs(
         &mut self,
         p0: BitValue,
@@ -3899,6 +4388,24 @@ impl StepperMotorBipolar {
             state |= 8;
         }
         state
+    }
+
+    /// Snapshot of the motor position, outputs and winding polarities.
+    pub fn snapshot(&self) -> StepperSnapshot {
+        StepperSnapshot {
+            kind: StepperKind::Bipolar,
+            pos: self.pos(),
+            angle_degrees: self.angle_degrees(),
+            outputs: self.outputs(),
+            error: self.is_error(),
+            sequence_error: self.state.sequence_error(),
+            state_error: self.state.state_error(),
+            last_state: self.state.last_state(),
+            invert_out: self.state.invert_out(),
+            coil_bits: self.coil_state_bits(),
+            coil_states: [false; 4],
+            coil_state: self.coil_state(),
+        }
     }
 
     pub fn read_inputs(
@@ -4052,6 +4559,425 @@ impl Node for StepperMotorBipolarNode {
 }
 
 // ---------------------------------------------------------------------------
+// Runtime handles and snapshots for the GUI
+// ---------------------------------------------------------------------------
+
+/// Kind of a peripheral element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PeripheralKind {
+    Terminal,
+    Keyboard,
+    Vga,
+    GraphicCard,
+    LedMatrix,
+    Telnet,
+    Midi,
+    RotEncoder,
+    StepperMotorUnipolar,
+    StepperMotorBipolar,
+}
+
+impl PeripheralKind {
+    pub const ALL: [PeripheralKind; 10] = [
+        PeripheralKind::Terminal,
+        PeripheralKind::Keyboard,
+        PeripheralKind::Vga,
+        PeripheralKind::GraphicCard,
+        PeripheralKind::LedMatrix,
+        PeripheralKind::Telnet,
+        PeripheralKind::Midi,
+        PeripheralKind::RotEncoder,
+        PeripheralKind::StepperMotorUnipolar,
+        PeripheralKind::StepperMotorBipolar,
+    ];
+
+    /// Java element name (`Terminal`, `Keyboard`, ...).
+    pub fn element_name(self) -> &'static str {
+        match self {
+            PeripheralKind::Terminal => "Terminal",
+            PeripheralKind::Keyboard => "Keyboard",
+            PeripheralKind::Vga => "VGA",
+            PeripheralKind::GraphicCard => "GraphicCard",
+            PeripheralKind::LedMatrix => "LedMatrix",
+            PeripheralKind::Telnet => "Telnet",
+            PeripheralKind::Midi => "MIDI",
+            PeripheralKind::RotEncoder => "RotEncoder",
+            PeripheralKind::StepperMotorUnipolar => "StepperMotorUnipolar",
+            PeripheralKind::StepperMotorBipolar => "StepperMotorBipolar",
+        }
+    }
+
+    pub fn from_element_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.element_name() == name)
+    }
+}
+
+/// Snapshot of a terminal's visible state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalSnapshot {
+    pub text: String,
+    pub width: usize,
+    pub height: usize,
+    pub cursor_line: usize,
+    pub cursor_col: usize,
+    pub pos: i32,
+    /// `true` for `TerminalScreen`, `false` for `ConsoleTerminal`.
+    pub screen: bool,
+}
+
+/// Snapshot of a keyboard's queue and current outputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardSnapshot {
+    pub queue: Vec<u16>,
+    pub text: String,
+    pub data: Option<u16>,
+    pub available: bool,
+}
+
+/// Snapshot of a VGA frame buffer and timing state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VgaSnapshot {
+    pub mode: Option<String>,
+    pub width: usize,
+    pub height: usize,
+    pub x_pos: i32,
+    pub y_pos: i32,
+    pub line_len: i32,
+    pub line_count: i32,
+    pub r_bits: u32,
+    /// Monotonic pixel write counter (used to skip unchanged frames).
+    pub pixel_writes: u64,
+    /// RGBA8 pixels (`width * height * 4`), empty until a mode is detected.
+    pub rgba: Arc<Vec<u8>>,
+}
+
+/// Snapshot of a graphic card's frame buffer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphicCardSnapshot {
+    pub width: usize,
+    pub height: usize,
+    pub bits: u32,
+    /// Bank shown in the snapshot (`false` = bank 0, `true` = bank 1).
+    pub bank: bool,
+    pub addr: usize,
+    pub ld: bool,
+    pub update_count: u64,
+    pub memory_len: usize,
+    /// RGBA8 pixels of the selected bank (`width * height * 4`).
+    pub rgba: Arc<Vec<u8>>,
+}
+
+/// Snapshot of an LED matrix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LedMatrixSnapshot {
+    pub width: usize,
+    pub height: usize,
+    pub row_data_bits: u32,
+    pub col_addr_bits: u32,
+    pub color: Rgb,
+    pub persist: bool,
+    pub last_col: Option<usize>,
+    pub data: Vec<u64>,
+    /// Row-major lit flags (`y * width + x`).
+    pub lit: Vec<bool>,
+}
+
+/// Snapshot of a telnet server and its traffic log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelnetSnapshot {
+    pub port: u16,
+    pub alive: bool,
+    pub telnet_escape: bool,
+    pub buffered_len: usize,
+    pub connected: bool,
+    pub log: Vec<TelnetLogEntry>,
+}
+
+/// Snapshot of a MIDI component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MidiSnapshot {
+    pub available: bool,
+    pub channel: u8,
+    pub instrument: String,
+    pub prog_change: bool,
+    pub events: Vec<MidiEvent>,
+}
+
+/// Snapshot of a rotary encoder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RotEncoderSnapshot {
+    pub state: i32,
+    pub outputs: (bool, bool),
+    pub button: bool,
+    pub angle_degrees: f64,
+}
+
+/// Snapshot of a stepper motor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepperSnapshot {
+    pub kind: StepperKind,
+    pub pos: i32,
+    pub angle_degrees: f64,
+    pub outputs: (bool, bool),
+    pub error: bool,
+    pub sequence_error: i32,
+    pub state_error: bool,
+    pub last_state: u8,
+    pub invert_out: bool,
+    pub coil_bits: u8,
+    /// Energised phases of a unipolar motor (`P0..P3`).
+    pub coil_states: [bool; 4],
+    /// Winding polarities of a bipolar motor.
+    pub coil_state: CoilState,
+}
+
+/// Snapshot of any peripheral's runtime state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PeripheralState {
+    Terminal(TerminalSnapshot),
+    Keyboard(KeyboardSnapshot),
+    Vga(VgaSnapshot),
+    GraphicCard(GraphicCardSnapshot),
+    LedMatrix(LedMatrixSnapshot),
+    Telnet(TelnetSnapshot),
+    Midi(MidiSnapshot),
+    RotEncoder(RotEncoderSnapshot),
+    StepperMotorUnipolar(StepperSnapshot),
+    StepperMotorBipolar(StepperSnapshot),
+}
+
+impl PeripheralState {
+    pub fn kind(&self) -> PeripheralKind {
+        match self {
+            PeripheralState::Terminal(_) => PeripheralKind::Terminal,
+            PeripheralState::Keyboard(_) => PeripheralKind::Keyboard,
+            PeripheralState::Vga(_) => PeripheralKind::Vga,
+            PeripheralState::GraphicCard(_) => PeripheralKind::GraphicCard,
+            PeripheralState::LedMatrix(_) => PeripheralKind::LedMatrix,
+            PeripheralState::Telnet(_) => PeripheralKind::Telnet,
+            PeripheralState::Midi(_) => PeripheralKind::Midi,
+            PeripheralState::RotEncoder(_) => PeripheralKind::RotEncoder,
+            PeripheralState::StepperMotorUnipolar(_) => PeripheralKind::StepperMotorUnipolar,
+            PeripheralState::StepperMotorBipolar(_) => PeripheralKind::StepperMotorBipolar,
+        }
+    }
+}
+
+/// Input sent from a GUI peripheral window back into a peripheral.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeripheralInput {
+    /// Append text to a terminal's display buffer.
+    Terminal { label: String, text: String },
+    /// Push one UTF-16 code unit into a keyboard queue.
+    Keyboard { label: String, code: u16 },
+    /// Push text into a keyboard queue.
+    KeyboardText { label: String, text: String },
+    /// Send bytes to the connected telnet client.
+    Telnet { label: String, bytes: Vec<u8> },
+    /// Rotate a rotary encoder by `delta` steps.
+    RotEncoder { label: String, delta: i32 },
+    /// Press or release the rotary encoder push button.
+    RotEncoderButton { label: String, pressed: bool },
+    /// Write a probe/signal value (`high_z` mask; `?`/`z` sets all bits high-Z).
+    Probe {
+        name: String,
+        value: u64,
+        high_z: u64,
+    },
+}
+
+/// Shared runtime handle to a peripheral instance.
+#[derive(Clone)]
+pub enum PeripheralHandle {
+    Terminal(TerminalHandle),
+    Keyboard(KeyboardHandle),
+    Vga(Arc<Mutex<Vga>>),
+    GraphicCard(Arc<Mutex<GraphicCard>>),
+    LedMatrix(Arc<Mutex<LedMatrix>>),
+    Telnet(Arc<TelnetServer>),
+    Midi(MidiHandle),
+    RotEncoder(RotEncoderHandle),
+    StepperMotorUnipolar(Arc<Mutex<StepperMotorUnipolar>>),
+    StepperMotorBipolar(Arc<Mutex<StepperMotorBipolar>>),
+}
+
+impl fmt::Debug for PeripheralHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("PeripheralHandle")
+            .field(&self.kind())
+            .finish()
+    }
+}
+
+impl PeripheralHandle {
+    pub fn kind(&self) -> PeripheralKind {
+        match self {
+            PeripheralHandle::Terminal(_) => PeripheralKind::Terminal,
+            PeripheralHandle::Keyboard(_) => PeripheralKind::Keyboard,
+            PeripheralHandle::Vga(_) => PeripheralKind::Vga,
+            PeripheralHandle::GraphicCard(_) => PeripheralKind::GraphicCard,
+            PeripheralHandle::LedMatrix(_) => PeripheralKind::LedMatrix,
+            PeripheralHandle::Telnet(_) => PeripheralKind::Telnet,
+            PeripheralHandle::Midi(_) => PeripheralKind::Midi,
+            PeripheralHandle::RotEncoder(_) => PeripheralKind::RotEncoder,
+            PeripheralHandle::StepperMotorUnipolar(_) => PeripheralKind::StepperMotorUnipolar,
+            PeripheralHandle::StepperMotorBipolar(_) => PeripheralKind::StepperMotorBipolar,
+        }
+    }
+
+    /// Reads the current runtime state of the peripheral.
+    pub fn snapshot(&self) -> PeripheralState {
+        match self {
+            PeripheralHandle::Terminal(h) => PeripheralState::Terminal(h.snapshot()),
+            PeripheralHandle::Keyboard(h) => PeripheralState::Keyboard(h.state()),
+            PeripheralHandle::Vga(h) => PeripheralState::Vga(lock(h).snapshot()),
+            PeripheralHandle::GraphicCard(h) => PeripheralState::GraphicCard(lock(h).snapshot()),
+            PeripheralHandle::LedMatrix(h) => PeripheralState::LedMatrix(lock(h).snapshot()),
+            PeripheralHandle::Telnet(h) => PeripheralState::Telnet(h.snapshot()),
+            PeripheralHandle::Midi(h) => PeripheralState::Midi(h.snapshot()),
+            PeripheralHandle::RotEncoder(h) => PeripheralState::RotEncoder(h.snapshot()),
+            PeripheralHandle::StepperMotorUnipolar(h) => {
+                PeripheralState::StepperMotorUnipolar(lock(h).snapshot())
+            }
+            PeripheralHandle::StepperMotorBipolar(h) => {
+                PeripheralState::StepperMotorBipolar(lock(h).snapshot())
+            }
+        }
+    }
+
+    /// Applies a GUI input to this handle.  Returns `true` when the input
+    /// matches the handle's kind.  RotEncoder inputs only update the handle;
+    /// call [`PeripheralHandle::drive_model`] afterwards to publish them to
+    /// the model.
+    pub fn apply_input(&self, input: &PeripheralInput) -> bool {
+        match (self, input) {
+            (PeripheralHandle::Terminal(h), PeripheralInput::Terminal { text, .. }) => {
+                h.input_str(text);
+                true
+            }
+            (PeripheralHandle::Keyboard(h), PeripheralInput::Keyboard { code, .. }) => {
+                h.push(*code);
+                true
+            }
+            (PeripheralHandle::Keyboard(h), PeripheralInput::KeyboardText { text, .. }) => {
+                h.push_str(text);
+                true
+            }
+            (PeripheralHandle::Telnet(h), PeripheralInput::Telnet { bytes, .. }) => {
+                h.send_bytes(bytes);
+                true
+            }
+            (PeripheralHandle::RotEncoder(h), PeripheralInput::RotEncoder { delta, .. }) => {
+                h.rotate(*delta);
+                true
+            }
+            (
+                PeripheralHandle::RotEncoder(h),
+                PeripheralInput::RotEncoderButton { pressed, .. },
+            ) => {
+                if *pressed {
+                    h.press();
+                } else {
+                    h.release();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Publishes directly-driven peripheral state to the model (currently
+    /// only the input-less `RotEncoder`).  Returns `Ok(true)` when signals
+    /// were driven.
+    pub fn drive_model(&self, model: &mut Model) -> CoreResult<bool> {
+        match self {
+            PeripheralHandle::RotEncoder(h) => h.drive_model(model),
+            _ => Ok(false),
+        }
+    }
+}
+
+/// A peripheral instance discovered while building a model.
+#[derive(Clone, Debug)]
+pub struct PeripheralInstance {
+    pub kind: PeripheralKind,
+    pub label: String,
+    pub handle: PeripheralHandle,
+}
+
+impl PeripheralInstance {
+    pub fn new(kind: PeripheralKind, label: impl Into<String>, handle: PeripheralHandle) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            handle,
+        }
+    }
+
+    pub fn snapshot(&self) -> PeripheralState {
+        self.handle.snapshot()
+    }
+
+    pub fn apply_input(&self, input: &PeripheralInput) -> bool {
+        self.handle.apply_input(input)
+    }
+
+    pub fn drive_model(&self, model: &mut Model) -> CoreResult<bool> {
+        self.handle.drive_model(model)
+    }
+
+    /// The element label, or the Java element name when the label is empty.
+    pub fn display_label(&self) -> String {
+        if self.label.trim().is_empty() {
+            self.kind.element_name().to_string()
+        } else {
+            self.label.clone()
+        }
+    }
+}
+
+thread_local! {
+    static PERIPHERAL_COLLECTOR: RefCell<Option<Vec<PeripheralInstance>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` while collecting every peripheral instantiated by
+/// [`instantiate_peripheral`] on the current thread.  The GUI uses this to
+/// wrap model construction and obtain the runtime handles of all peripherals
+/// in the circuit.
+pub fn collect_peripherals<R>(f: impl FnOnce() -> R) -> (R, Vec<PeripheralInstance>) {
+    struct Restore(Option<Vec<PeripheralInstance>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            PERIPHERAL_COLLECTOR.with(|cell| {
+                *cell.borrow_mut() = previous;
+            });
+        }
+    }
+    let previous = PERIPHERAL_COLLECTOR.with(|cell| cell.borrow_mut().replace(Vec::new()));
+    let _restore = Restore(previous);
+    let result = f();
+    let collected = PERIPHERAL_COLLECTOR
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default();
+    (result, collected)
+}
+
+fn record_peripheral(kind: PeripheralKind, label: &str, handle: PeripheralHandle) {
+    PERIPHERAL_COLLECTOR.with(|cell| {
+        if let Some(list) = cell.borrow_mut().as_mut() {
+            list.push(PeripheralInstance {
+                kind,
+                label: label.to_string(),
+                handle,
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Element instantiation
 // ---------------------------------------------------------------------------
 
@@ -4108,31 +5034,43 @@ pub fn instantiate_peripheral(
     model: &mut Model,
 ) -> Option<CoreResult<()>> {
     let a = &el.attributes;
+    let label = a.label();
     let result = match el.element_name.as_str() {
         "Terminal" => (|| {
             need_inputs(inputs, 3)?;
             let width = a.int_or("termWidth", 50).max(1) as usize;
             let height = a.int_or("termHeight", 25).max(1) as usize;
-            let (node, _handle) =
+            let (node, handle) =
                 TerminalNode::screen(inputs[0], inputs[1], inputs[2], width, height);
             model.add_node(&[inputs[1], inputs[2]], Box::new(node));
+            record_peripheral(
+                PeripheralKind::Terminal,
+                &label,
+                PeripheralHandle::Terminal(handle),
+            );
             Ok(())
         })(),
         "Keyboard" => (|| {
             need_inputs(inputs, 2)?;
             need_outputs(outputs, 2)?;
-            let (node, _handle) =
+            let (node, handle) =
                 KeyboardNode::new(inputs[0], inputs[1], None, outputs[0], outputs[1]);
             model.add_node(&[inputs[0], inputs[1]], Box::new(node));
+            record_peripheral(
+                PeripheralKind::Keyboard,
+                &label,
+                PeripheralHandle::Keyboard(handle),
+            );
             Ok(())
         })(),
         "VGA" => (|| {
             need_inputs(inputs, 6)?;
             let r_bits = model.signals[inputs[0]].bits;
-            let (node, _handle) = VgaNode::new(
+            let (node, handle) = VgaNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5], r_bits,
             );
             model.add_node(&[inputs[5]], Box::new(node));
+            record_peripheral(PeripheralKind::Vga, &label, PeripheralHandle::Vga(handle));
             Ok(())
         })(),
         "GraphicCard" => (|| {
@@ -4141,12 +5079,17 @@ pub fn instantiate_peripheral(
             let width = a.int_or("graphicWidth", 160).max(1) as usize;
             let height = a.int_or("graphicHeight", 100).max(1) as usize;
             let bits = a.int_or("Bits", 1).clamp(1, 64) as u32;
-            let (node, _handle) = GraphicCardNode::new(
+            let (node, handle) = GraphicCardNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5], outputs[0],
                 width, height, bits,
             );
             let node = node.with_label(a.label());
             model.add_node(&inputs[0..6], Box::new(node));
+            record_peripheral(
+                PeripheralKind::GraphicCard,
+                &label,
+                PeripheralHandle::GraphicCard(handle),
+            );
             Ok(())
         })(),
         "LedMatrix" => (|| {
@@ -4155,9 +5098,14 @@ pub fn instantiate_peripheral(
             let col_bits = a.int_or("colAddrBits", 3).clamp(1, 16) as u32;
             let color = attr_color(a, "Color", Rgb::RED);
             let persist = a.bool_or("ledPersistence", false);
-            let (node, _handle) =
+            let (node, handle) =
                 LedMatrixNode::new(inputs[0], inputs[1], row_bits, col_bits, color, persist);
             model.add_node(&[inputs[0], inputs[1]], Box::new(node));
+            record_peripheral(
+                PeripheralKind::LedMatrix,
+                &label,
+                PeripheralHandle::LedMatrix(handle),
+            );
             Ok(())
         })(),
         "Telnet" => (|| {
@@ -4173,6 +5121,11 @@ pub fn instantiate_peripheral(
                 Ok((node, server)) => {
                     server.set_telnet_escape(escape);
                     model.add_node(&[inputs[1], inputs[3]], Box::new(node));
+                    record_peripheral(
+                        PeripheralKind::Telnet,
+                        &label,
+                        PeripheralHandle::Telnet(server),
+                    );
                     Ok(())
                 }
                 Err(e) => Err(CoreError::new(format!("Could not create server: {e}"))),
@@ -4198,36 +5151,53 @@ pub fn instantiate_peripheral(
                 need_inputs(inputs, 5)?;
                 (inputs[0], inputs[1], inputs[2], None, inputs[3], inputs[4])
             };
-            let (node, _log) = MidiNode::null(config, note, volume, on_off, pc, en, clock)
-                .map_err(|e| CoreError::new(e.to_string()))?;
+            let (node, handle) =
+                MidiNode::null_with_handle(config, note, volume, on_off, pc, en, clock)
+                    .map_err(|e| CoreError::new(e.to_string()))?;
             model.add_node(&[clock], Box::new(node));
+            record_peripheral(PeripheralKind::Midi, &label, PeripheralHandle::Midi(handle));
             Ok(())
         })(),
         "RotEncoder" => (|| {
             need_outputs(outputs, 2)?;
-            let (node, _handle) = RotEncoderNode::new(outputs[0], outputs[1], None);
+            let (node, handle) = RotEncoderNode::new(outputs[0], outputs[1], None);
             model.add_node(&[], Box::new(node));
+            record_peripheral(
+                PeripheralKind::RotEncoder,
+                &label,
+                PeripheralHandle::RotEncoder(handle),
+            );
             Ok(())
         })(),
         "StepperMotorUnipolar" => (|| {
             need_inputs(inputs, 5)?;
             need_outputs(outputs, 2)?;
             let invert = a.bool_or("invertOutput", true);
-            let (node, _handle) = StepperMotorUnipolarNode::new(
+            let (node, handle) = StepperMotorUnipolarNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], outputs[0], outputs[1],
                 invert,
             );
             model.add_node(&inputs[0..5], Box::new(node));
+            record_peripheral(
+                PeripheralKind::StepperMotorUnipolar,
+                &label,
+                PeripheralHandle::StepperMotorUnipolar(handle),
+            );
             Ok(())
         })(),
         "StepperMotorBipolar" => (|| {
             need_inputs(inputs, 4)?;
             need_outputs(outputs, 2)?;
             let invert = a.bool_or("invertOutput", true);
-            let (node, _handle) = StepperMotorBipolarNode::new(
+            let (node, handle) = StepperMotorBipolarNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], outputs[0], outputs[1], invert,
             );
             model.add_node(&inputs[0..4], Box::new(node));
+            record_peripheral(
+                PeripheralKind::StepperMotorBipolar,
+                &label,
+                PeripheralHandle::StepperMotorBipolar(handle),
+            );
             Ok(())
         })(),
         _ => return None,

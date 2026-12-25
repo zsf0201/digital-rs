@@ -2,7 +2,10 @@
 //! `create_model` (the builder path used by the CLI and app).
 
 use digital_components::create_model;
-use digital_components::pins::{ElemPin, element_pins};
+use digital_components::peripherals::{
+    PeripheralHandle, PeripheralInput, PeripheralKind, collect_peripherals,
+};
+use digital_components::pins::{ElemPin, PinDir, element_pins};
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::model::{Model, SignalId};
 use digital_formats::{DigElement, DigFile};
@@ -547,5 +550,54 @@ fn led_matrix_vga_midi_and_telnet_build_through_builder() {
     let clk = input_id(&model, "C");
     drive(&mut model, clk, 1);
     model.do_step();
+    assert!(model.error().is_none());
+}
+
+#[test]
+fn rot_encoder_has_no_inputs_and_drives_outputs_through_builder() {
+    let mut c = C::default();
+    let r = c.add("RotEncoder", (200, 200), vec![("Label", "string", "enc")]);
+    let pins = element_pins(&DigElement {
+        element_name: "RotEncoder".into(),
+        attributes: Attrs::new(),
+        pos: (200, 200),
+    })
+    .unwrap();
+    assert_eq!(pins.len(), 2);
+    assert!(pins.iter().all(|p| p.dir == PinDir::Output));
+    assert_eq!(pins[0].name, "A");
+    assert_eq!(pins[1].name, "B");
+    c.out_at("A", c.p(r, "A"), None);
+    c.out_at("B", c.p(r, "B"), None);
+
+    let (mut model, instances) = collect_peripherals(|| c.model());
+    model.init_noise(false);
+    let a = output_id(&model, "A");
+    let b = output_id(&model, "B");
+    assert_eq!((model.signals[a].value, model.signals[b].value), (0, 0));
+    assert_eq!(instances.len(), 1);
+    assert_eq!(instances[0].kind, PeripheralKind::RotEncoder);
+    assert_eq!(instances[0].label, "enc");
+    assert!(matches!(
+        instances[0].handle,
+        PeripheralHandle::RotEncoder(_)
+    ));
+
+    // Java's shape sets the output values directly; `drive_model` mirrors it.
+    assert!(instances[0].apply_input(&PeripheralInput::RotEncoder {
+        label: "enc".into(),
+        delta: 1,
+    }));
+    assert!(instances[0].drive_model(&mut model).unwrap());
+    model.do_step();
+    assert_eq!((model.signals[a].value, model.signals[b].value), (0, 1));
+
+    assert!(instances[0].apply_input(&PeripheralInput::RotEncoder {
+        label: "enc".into(),
+        delta: 1,
+    }));
+    assert!(instances[0].drive_model(&mut model).unwrap());
+    model.do_step();
+    assert_eq!((model.signals[a].value, model.signals[b].value), (1, 1));
     assert!(model.error().is_none());
 }

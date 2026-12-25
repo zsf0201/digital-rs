@@ -1592,3 +1592,437 @@ fn instantiate_peripheral_handles_all_supported_elements() {
     let res = instantiate_peripheral(&element("Terminal", &[]), &[d], &[], &mut model);
     assert!(matches!(res, Some(Err(_))));
 }
+
+// ---------------------------------------------------------------------------
+// Runtime handles / snapshots for the GUI
+// ---------------------------------------------------------------------------
+
+#[test]
+fn peripheral_collector_records_handles_and_snapshots() {
+    let mut model = Model::new();
+    let term_data = signal(&mut model, "term_d", 8);
+    let term_clk = signal(&mut model, "term_c", 1);
+    let term_en = signal(&mut model, "term_en", 1);
+    let kb_clk = signal(&mut model, "kb_c", 1);
+    let kb_en = signal(&mut model, "kb_en", 1);
+    let kb_data = signal(&mut model, "kb_d", 16);
+    let kb_av = signal(&mut model, "kb_av", 1);
+    let vga_r = signal(&mut model, "vga_r", 3);
+    let vga_g = signal(&mut model, "vga_g", 3);
+    let vga_b = signal(&mut model, "vga_b", 3);
+    let vga_h = signal(&mut model, "vga_h", 1);
+    let vga_v = signal(&mut model, "vga_v", 1);
+    let vga_c = signal(&mut model, "vga_c", 1);
+    let gc_addr = signal(&mut model, "gc_a", 3);
+    let gc_str = signal(&mut model, "gc_str", 1);
+    let gc_clk = signal(&mut model, "gc_c", 1);
+    let gc_ld = signal(&mut model, "gc_ld", 1);
+    let gc_bank = signal(&mut model, "gc_b", 1);
+    let gc_din = signal(&mut model, "gc_din", 8);
+    let gc_out = signal(&mut model, "gc_d", 8);
+    let led_row = signal(&mut model, "led_row", 8);
+    let led_col = signal(&mut model, "led_col", 3);
+    let midi_n = signal(&mut model, "midi_n", 7);
+    let midi_v = signal(&mut model, "midi_v", 7);
+    let midi_on = signal(&mut model, "midi_on", 1);
+    let midi_en = signal(&mut model, "midi_en", 1);
+    let midi_c = signal(&mut model, "midi_c", 1);
+    let rot_a = signal(&mut model, "rot_a", 1);
+    let rot_b = signal(&mut model, "rot_b", 1);
+    let st_p0 = signal(&mut model, "st_p0", 1);
+    let st_p1 = signal(&mut model, "st_p1", 1);
+    let st_p2 = signal(&mut model, "st_p2", 1);
+    let st_p3 = signal(&mut model, "st_p3", 1);
+    let st_com = signal(&mut model, "st_com", 1);
+    let st_s0 = signal(&mut model, "st_s0", 1);
+    let st_s1 = signal(&mut model, "st_s1", 1);
+    let bi_ap = signal(&mut model, "bi_ap", 1);
+    let bi_am = signal(&mut model, "bi_am", 1);
+    let bi_bp = signal(&mut model, "bi_bp", 1);
+    let bi_bm = signal(&mut model, "bi_bm", 1);
+    let bi_s0 = signal(&mut model, "bi_s0", 1);
+    let bi_s1 = signal(&mut model, "bi_s1", 1);
+
+    let (result, instances) = collect_peripherals(|| {
+        vec![
+            instantiate_peripheral(
+                &element("Terminal", &[("Label", AttrValue::text("term1"))]),
+                &[term_data, term_clk, term_en],
+                &[],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("Keyboard", &[("Label", AttrValue::text("kb1"))]),
+                &[kb_clk, kb_en],
+                &[kb_data, kb_av],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("VGA", &[]),
+                &[vga_r, vga_g, vga_b, vga_h, vga_v, vga_c],
+                &[],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element(
+                    "GraphicCard",
+                    &[
+                        ("graphicWidth", AttrValue::text("4")),
+                        ("graphicHeight", AttrValue::text("3")),
+                        ("Bits", AttrValue::text("8")),
+                    ],
+                ),
+                &[gc_addr, gc_str, gc_clk, gc_ld, gc_bank, gc_din],
+                &[gc_out],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("LedMatrix", &[]),
+                &[led_row, led_col],
+                &[],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("MIDI", &[("midiChannel", AttrValue::text("3"))]),
+                &[midi_n, midi_v, midi_on, midi_en, midi_c],
+                &[],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("RotEncoder", &[("Label", AttrValue::text("rot1"))]),
+                &[],
+                &[rot_a, rot_b],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("StepperMotorUnipolar", &[]),
+                &[st_p0, st_p1, st_p2, st_p3, st_com],
+                &[st_s0, st_s1],
+                &mut model,
+            ),
+            instantiate_peripheral(
+                &element("StepperMotorBipolar", &[]),
+                &[bi_ap, bi_am, bi_bp, bi_bm],
+                &[bi_s0, bi_s1],
+                &mut model,
+            ),
+        ]
+    });
+    assert!(result.iter().all(|r| matches!(r, Some(Ok(())))));
+    assert_eq!(instances.len(), 9);
+
+    let kinds: Vec<PeripheralKind> = instances.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            PeripheralKind::Terminal,
+            PeripheralKind::Keyboard,
+            PeripheralKind::Vga,
+            PeripheralKind::GraphicCard,
+            PeripheralKind::LedMatrix,
+            PeripheralKind::Midi,
+            PeripheralKind::RotEncoder,
+            PeripheralKind::StepperMotorUnipolar,
+            PeripheralKind::StepperMotorBipolar,
+        ]
+    );
+    assert_eq!(instances[0].label, "term1");
+    assert_eq!(instances[0].display_label(), "term1");
+    assert_eq!(instances[2].display_label(), "VGA");
+    for kind in PeripheralKind::ALL {
+        assert_eq!(
+            PeripheralKind::from_element_name(kind.element_name()),
+            Some(kind)
+        );
+    }
+
+    // Terminal: input appends to the display buffer.
+    let term = &instances[0];
+    assert!(matches!(term.snapshot(), PeripheralState::Terminal(_)));
+    assert!(term.apply_input(&PeripheralInput::Terminal {
+        label: "term1".into(),
+        text: "hi".into(),
+    }));
+    match term.snapshot() {
+        PeripheralState::Terminal(s) => {
+            assert_eq!(s.text, "hi");
+            assert!(s.screen);
+            assert_eq!(s.width, 50);
+            assert_eq!(s.height, 25);
+            assert_eq!(s.cursor_col, 2);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // Keyboard: key presses enter the queue.
+    let kb = &instances[1];
+    assert!(kb.apply_input(&PeripheralInput::Keyboard {
+        label: "kb1".into(),
+        code: 65,
+    }));
+    assert!(kb.apply_input(&PeripheralInput::KeyboardText {
+        label: "kb1".into(),
+        text: "BC".into(),
+    }));
+    match kb.snapshot() {
+        PeripheralState::Keyboard(s) => {
+            assert_eq!(s.queue, vec![65, 66, 67]);
+            assert_eq!(s.text, "ABC");
+            assert!(s.available);
+            assert_eq!(s.data, None);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // VGA: no mode yet, empty frame buffer.
+    match instances[2].snapshot() {
+        PeripheralState::Vga(s) => {
+            assert!(s.mode.is_none());
+            assert_eq!((s.width, s.height), (0, 0));
+            assert!(s.rgba.is_empty());
+            assert_eq!(s.r_bits, 3);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // GraphicCard: 4x3 RGBA frame buffer.
+    match instances[3].snapshot() {
+        PeripheralState::GraphicCard(s) => {
+            assert_eq!((s.width, s.height), (4, 3));
+            assert_eq!(s.bits, 8);
+            assert_eq!(s.rgba.len(), 4 * 3 * 4);
+            assert_eq!(s.memory_len, 24);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // LedMatrix: 8x8 default matrix.
+    match instances[4].snapshot() {
+        PeripheralState::LedMatrix(s) => {
+            assert_eq!((s.width, s.height), (8, 8));
+            assert_eq!(s.lit.len(), 64);
+            assert_eq!(s.data.len(), 8);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // MIDI: configuration and empty event log.
+    match instances[5].snapshot() {
+        PeripheralState::Midi(s) => {
+            assert_eq!(s.channel, 3);
+            assert!(!s.available);
+            assert!(s.events.is_empty());
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // RotEncoder: rotation and button inputs update the snapshot.
+    let rot = &instances[6];
+    assert!(rot.apply_input(&PeripheralInput::RotEncoder {
+        label: "rot1".into(),
+        delta: 1,
+    }));
+    assert!(rot.apply_input(&PeripheralInput::RotEncoderButton {
+        label: "rot1".into(),
+        pressed: true,
+    }));
+    match rot.snapshot() {
+        PeripheralState::RotEncoder(s) => {
+            assert_eq!(s.state, 1);
+            assert_eq!(s.outputs, (false, true));
+            assert!(s.button);
+            assert!((s.angle_degrees - 11.25).abs() < 1e-9);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // Stepper motors.
+    match instances[7].snapshot() {
+        PeripheralState::StepperMotorUnipolar(s) => {
+            assert_eq!(s.kind, StepperKind::Unipolar);
+            assert_eq!(s.pos, 0);
+            assert!(s.invert_out);
+            assert_eq!(s.coil_states, [false; 4]);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+    match instances[8].snapshot() {
+        PeripheralState::StepperMotorBipolar(s) => {
+            assert_eq!(s.kind, StepperKind::Bipolar);
+            assert_eq!(s.pos, 0);
+            assert_eq!(s.coil_state, CoilState::default());
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // Mismatched inputs are rejected.
+    assert!(!instances[0].apply_input(&PeripheralInput::Keyboard {
+        label: "term1".into(),
+        code: 65,
+    }));
+}
+
+#[test]
+fn rot_encoder_handle_drives_model_without_input_pins() {
+    let mut model = Model::new();
+    let a = signal(&mut model, "A", 1);
+    let b = signal(&mut model, "B", 1);
+    let button = signal(&mut model, "btn", 1);
+    let (node, handle) = RotEncoderNode::new(a, b, Some(button));
+    model.add_node(&[], Box::new(node));
+    model.init_noise(false);
+    assert_eq!((model.signals[a].value, model.signals[b].value), (0, 0));
+    assert_eq!(handle.output_signals(), Some((a, b)));
+
+    // The node has no input pins, so rotating alone does not schedule it.
+    handle.rotate(1);
+    model.do_step();
+    assert_eq!((model.signals[a].value, model.signals[b].value), (0, 0));
+
+    // `drive_model` mirrors Java's shape setting the output values directly.
+    assert!(handle.drive_model(&mut model).unwrap());
+    model.do_step();
+    assert_eq!((model.signals[a].value, model.signals[b].value), (0, 1));
+
+    handle.rotate(1);
+    handle.press();
+    assert!(handle.drive_model(&mut model).unwrap());
+    model.do_step();
+    assert_eq!((model.signals[a].value, model.signals[b].value), (1, 1));
+    assert_eq!(model.signals[button].value, 1);
+
+    // A detached handle cannot drive a model.
+    let detached = RotEncoderHandle::new();
+    assert!(!detached.drive_model(&mut model).unwrap());
+    assert_eq!(detached.output_signals(), None);
+}
+
+#[test]
+fn telnet_handle_logs_traffic_and_sends_bytes() {
+    let server = TelnetServer::bind(0).unwrap();
+    let handle = PeripheralHandle::Telnet(server.clone());
+    match handle.snapshot() {
+        PeripheralState::Telnet(s) => {
+            assert_eq!(s.port, server.port());
+            assert!(s.alive);
+            assert!(!s.connected);
+            assert!(s.log.is_empty());
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+
+    // Sending without a client is a no-op for the socket but still logged.
+    assert!(handle.apply_input(&PeripheralInput::Telnet {
+        label: "telnet".into(),
+        bytes: b"hi".to_vec(),
+    }));
+    let log = server.log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].direction, TelnetDirection::Sent);
+    assert_eq!(log[0].bytes, b"hi");
+
+    let mut client = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+    assert!(wait_until(|| server.is_connected(), Duration::from_secs(2)));
+    client.write_all(b"ab").unwrap();
+    client.flush().unwrap();
+    assert!(wait_until(
+        || server.buffered_len() == 2,
+        Duration::from_secs(2)
+    ));
+    server.send_bytes(b"ok");
+    let mut buf = [0u8; 2];
+    client.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"ok");
+
+    let log = server.log();
+    assert!(log.iter().any(|e| {
+        e.direction == TelnetDirection::Sent && (e.bytes == b"hi" || e.bytes == b"ok")
+    }));
+    assert!(
+        log.iter()
+            .any(|e| e.direction == TelnetDirection::Received && e.bytes == b"ab")
+    );
+    match handle.snapshot() {
+        PeripheralState::Telnet(s) => {
+            assert!(s.connected);
+            assert_eq!(s.buffered_len, 2);
+            assert!(!s.log.is_empty());
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+    server.clear_log();
+    assert!(server.log().is_empty());
+    server.shutdown();
+}
+
+#[test]
+fn midi_handle_records_events_and_clears() {
+    let mut model = Model::new();
+    let note = signal(&mut model, "N", 7);
+    let volume = signal(&mut model, "V", 7);
+    let on_off = signal(&mut model, "OnOff", 1);
+    let en = signal(&mut model, "en", 1);
+    let clock = signal(&mut model, "C", 1);
+    let config = MidiConfig::new(2, "piano", false).unwrap();
+    let (node, handle) =
+        MidiNode::null_with_handle(config, note, volume, on_off, None, en, clock).unwrap();
+    model.add_node(&[clock], Box::new(node));
+    model.init_noise(false);
+    drive(&mut model, note, 60);
+    drive(&mut model, volume, 100);
+    drive(&mut model, on_off, 1);
+    drive(&mut model, en, 1);
+    drive(&mut model, clock, 1);
+    model.do_step();
+    drive(&mut model, clock, 0);
+    model.do_step();
+    drive(&mut model, on_off, 0);
+    drive(&mut model, clock, 1);
+    model.do_step();
+
+    let events = handle.events();
+    assert_eq!(
+        events,
+        vec![
+            MidiEvent::NoteOn {
+                channel: 2,
+                note: 60,
+                velocity: 100
+            },
+            MidiEvent::NoteOff {
+                channel: 2,
+                note: 60
+            },
+        ]
+    );
+    match PeripheralHandle::Midi(handle.clone()).snapshot() {
+        PeripheralState::Midi(s) => {
+            assert_eq!(s.channel, 2);
+            assert_eq!(s.instrument, "piano");
+            assert!(!s.available);
+            assert_eq!(s.events.len(), 2);
+        }
+        other => panic!("unexpected snapshot: {other:?}"),
+    }
+    handle.clear();
+    assert!(handle.events().is_empty());
+}
+
+#[test]
+fn keyboard_matrix_covers_control_keys() {
+    let rows = keyboard_matrix();
+    assert!(!rows.is_empty());
+    let codes: Vec<u16> = rows
+        .iter()
+        .flat_map(|row| row.iter().map(|key| key.code))
+        .collect();
+    for expected in [8u16, 9, 13, 17, 18, 19, 20, 27, 32, b'A' as u16] {
+        assert!(codes.contains(&expected), "missing key code {expected}");
+    }
+    assert!(rows.iter().all(|row| !row.is_empty()));
+    assert!(
+        rows.iter()
+            .flat_map(|row| row.iter())
+            .all(|key| !key.label.is_empty())
+    );
+}

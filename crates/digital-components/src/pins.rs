@@ -1701,4 +1701,31 @@ mod tests {
         assert_eq!(pins[0].pos, (40, 40));
         assert_eq!(pins[1].pos, (80, 40));
     }
+
+    #[test]
+    fn rot_encoder_pins_match_java_shape() {
+        // Java `RotEncoder` has no inputs; `RotEncoderShape.getPins` places
+        // outputs A at (0, 0) and B at (0, SIZE).
+        let pins = element_pins(&elem("RotEncoder", Attrs::new(), (200, 200))).unwrap();
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].name, "A");
+        assert_eq!(pins[0].dir, PinDir::Output);
+        assert_eq!(pins[0].pos, (200, 200));
+        assert_eq!(pins[1].name, "B");
+        assert_eq!(pins[1].dir, PinDir::Output);
+        assert_eq!(pins[1].pos, (200, 220));
+        assert!(pins.iter().all(|p| p.dir != PinDir::Input));
+
+        let mut rotated = Attrs::new();
+        rotated.insert("rotation", AttrValue::text("1"));
+        let pins = element_pins(&elem("RotEncoder", rotated, (200, 200))).unwrap();
+        assert_eq!(pins[0].pos, (200, 200));
+        assert_eq!(pins[1].pos, (220, 200));
+
+        let mut mirrored = Attrs::new();
+        mirrored.insert("mirror", AttrValue::text("true"));
+        let pins = element_pins(&elem("RotEncoder", mirrored, (200, 200))).unwrap();
+        assert_eq!(pins[0].pos, (200, 200));
+        assert_eq!(pins[1].pos, (200, 180));
+    }
 }
