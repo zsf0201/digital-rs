@@ -7,3 +7,5 @@ description = "Analysis and synthesis: truth tables, Quine-McCluskey, Karnaugh m
 [dependencies]
 digital-core = { path = "../digital-core" }
 digital-formats = { path = "../digital-formats" }
+digital-components = { path = "../digital-components" }
+digital-hgs = { path = "../digital-hgs" }

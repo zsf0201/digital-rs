@@ -400,7 +400,7 @@ pub trait ExpressionVisitor {
 }
 
 /// Collects all variables in a sorted set (`VariableVisitor`).
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct VariableVisitor {
     variables: BTreeSet<String>,
 }
