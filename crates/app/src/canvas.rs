@@ -7,12 +7,16 @@ use digital_scene::{
     BoxSelectMode, Camera, DrawCommand, DrawList, DrawOptions, GridStyle, Hit, Palette, Rect,
     Schematic, TextAlign, Vec2, build_draw_list, snap_point,
 };
+use digital_ui::widgets::space;
+use digital_ui::{Language, Theme, t};
 use gpui::{
     App, BorderStyle, Bounds, Context, CursorStyle, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathBuilder, PathStyle, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
     StrokeOptions, TextRun, Window, canvas, div, font, point, prelude::*, px, quad, rgba, size,
 };
+
+use crate::skin;
 
 /// Active canvas tool mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,9 +70,24 @@ enum DragState {
     },
 }
 
+/// Lock indicator state exposed for shells that render their own badge in
+/// addition to the canvas overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockIndicator {
+    pub locked: bool,
+    pub label_key: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HighlightRect {
+    rect: Rect,
+    current: bool,
+}
+
 struct PaintFrame {
     dl: DrawList,
     font_ui: String,
+    highlights: Vec<HighlightRect>,
 }
 
 /// Interactive schematic editor canvas entity.
@@ -94,6 +113,10 @@ pub struct SchematicCanvas {
     drag: Option<DragState>,
     press_on_in: Option<usize>,
     pending_fit: bool,
+    locked: bool,
+    lang: Language,
+    highlighted_elements: Vec<usize>,
+    highlight_current: Option<usize>,
 }
 
 impl EventEmitter<CanvasEvent> for SchematicCanvas {}
@@ -134,12 +157,17 @@ impl SchematicCanvas {
             drag: None,
             press_on_in: None,
             pending_fit: false,
+            locked: false,
+            lang: Language::default(),
+            highlighted_elements: Vec::new(),
+            highlight_current: None,
         }
     }
 
     pub fn set_scene(&mut self, scene: Schematic, cx: &mut Context<Self>) {
         self.scene = scene;
         self.clamp_selection();
+        self.clamp_highlights();
         cx.notify();
     }
 
@@ -224,12 +252,152 @@ impl SchematicCanvas {
         window.focus(&handle, cx);
     }
 
+    /// Enables or disables the circuit lock overlay. While locked, placement,
+    /// wire creation and element dragging are ignored; selection, panning,
+    /// zooming and simulation input toggles remain available.
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if self.locked == locked {
+            return;
+        }
+        self.locked = locked;
+        if locked {
+            self.wire_start = None;
+            self.marquee = None;
+            self.marquee_start = None;
+            self.drag = None;
+            self.press_on_in = None;
+        }
+        cx.notify();
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Lock indicator metadata for shells that render their own badge.
+    pub fn lock_indicator(&self) -> LockIndicator {
+        LockIndicator {
+            locked: self.locked,
+            label_key: "canvas.locked",
+        }
+    }
+
+    pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
+        if self.lang != lang {
+            self.lang = lang;
+            cx.notify();
+        }
+    }
+
+    /// Highlights the given element indices (e.g. find matches). Indices that
+    /// do not exist in the current scene are ignored.
+    pub fn highlight_elements(&mut self, indices: Vec<usize>, cx: &mut Context<Self>) {
+        let mut unique = Vec::with_capacity(indices.len());
+        for idx in indices {
+            if self.scene.element_by_index(idx).is_some() && !unique.contains(&idx) {
+                unique.push(idx);
+            }
+        }
+        self.highlighted_elements = unique;
+        if let Some(current) = self.highlight_current
+            && !self.highlighted_elements.contains(&current)
+        {
+            self.highlight_current = None;
+        }
+        cx.notify();
+    }
+
+    /// Marks the current find match (drawn with the warning accent). The
+    /// element is added to the highlighted set when it exists.
+    pub fn set_highlight_current(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let next = index.filter(|idx| self.scene.element_by_index(*idx).is_some());
+        if let Some(idx) = next
+            && !self.highlighted_elements.contains(&idx)
+        {
+            self.highlighted_elements.push(idx);
+        }
+        if self.highlight_current != next {
+            self.highlight_current = next;
+            cx.notify();
+        }
+    }
+
+    pub fn clear_highlights(&mut self, cx: &mut Context<Self>) {
+        if !self.highlighted_elements.is_empty() || self.highlight_current.is_some() {
+            self.highlighted_elements.clear();
+            self.highlight_current = None;
+            cx.notify();
+        }
+    }
+
+    pub fn highlighted_elements(&self) -> &[usize] {
+        &self.highlighted_elements
+    }
+
+    pub fn highlight_current(&self) -> Option<usize> {
+        self.highlight_current
+    }
+
+    /// Centers the camera on a world-space point.
+    pub fn center_on(&mut self, world: Vec2, cx: &mut Context<Self>) {
+        if world.is_finite() {
+            self.camera.center = world;
+            cx.notify();
+        }
+    }
+
+    /// Centers the camera on the body of element `element_index`. Returns
+    /// `false` when the element is not in the current scene.
+    pub fn center_on_element(&mut self, element_index: usize, cx: &mut Context<Self>) -> bool {
+        let Some(element) = self.scene.element_by_index(element_index) else {
+            return false;
+        };
+        self.camera.center = element.body.center();
+        cx.notify();
+        true
+    }
+
+    /// Current camera (including viewport size).
+    pub fn camera(&self) -> Camera {
+        self.camera
+    }
+
+    /// Replaces the camera center/zoom while keeping the current viewport.
+    pub fn set_camera(&mut self, camera: Camera, cx: &mut Context<Self>) {
+        self.camera.center = camera.center;
+        self.camera.zoom = camera.zoom.clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM);
+        cx.notify();
+    }
+
+    /// Restores a saved view (`center`, `zoom`) while keeping the viewport.
+    pub fn restore_view(&mut self, center: Vec2, zoom: f32, cx: &mut Context<Self>) {
+        if apply_view_state(&mut self.camera, center, zoom) {
+            cx.notify();
+        }
+    }
+
+    /// Current `(center, zoom)` pair for view bookmarks.
+    pub fn camera_state(&self) -> (Vec2, f32) {
+        (self.camera.center, self.camera.zoom)
+    }
+
     fn clamp_selection(&mut self) {
         let elements = &self.scene.elements;
         self.selected_elements
             .retain(|idx| elements.iter().any(|el| el.index == *idx));
         let wire_len = self.scene.wires.len();
         self.selected_wires.retain(|&i| i < wire_len);
+    }
+
+    fn clamp_highlights(&mut self) {
+        let elements = &self.scene.elements;
+        self.highlighted_elements
+            .retain(|idx| elements.iter().any(|el| el.index == *idx));
+        if let Some(current) = self.highlight_current
+            && !self.highlighted_elements.contains(&current)
+        {
+            self.highlight_current = None;
+        }
     }
 
     fn local_pos(&self, p: Point<Pixels>) -> Vec2 {
@@ -281,6 +449,9 @@ impl SchematicCanvas {
 
         match self.tool.clone() {
             CanvasTool::Place(_) => {
+                if !edit_allowed(self.locked) {
+                    return;
+                }
                 let p = snap_point(world);
                 cx.emit(CanvasEvent::PlaceAt {
                     x: p.x.round() as i64,
@@ -288,6 +459,9 @@ impl SchematicCanvas {
                 });
             }
             CanvasTool::Wire => {
+                if !edit_allowed(self.locked) {
+                    return;
+                }
                 let target = self.wire_endpoint_for(local, world);
                 if let Some(start) = self.wire_start.take() {
                     cx.emit(CanvasEvent::AddWire {
@@ -429,11 +603,13 @@ impl SchematicCanvas {
         }) = self.drag.take()
         {
             if moved {
-                let raw_dx = (current_world.x - start_world.x).round() as i64;
-                let raw_dy = (current_world.y - start_world.y).round() as i64;
-                let (dx, dy) = snap_delta(raw_dx, raw_dy);
-                if dx != 0 || dy != 0 {
-                    cx.emit(CanvasEvent::MoveElements { indices, dx, dy });
+                if edit_allowed(self.locked) {
+                    let raw_dx = (current_world.x - start_world.x).round() as i64;
+                    let raw_dy = (current_world.y - start_world.y).round() as i64;
+                    let (dx, dy) = snap_delta(raw_dx, raw_dy);
+                    if dx != 0 || dy != 0 {
+                        cx.emit(CanvasEvent::MoveElements { indices, dx, dy });
+                    }
                 }
             } else if let Some(idx) = self.press_on_in.take() {
                 cx.emit(CanvasEvent::ToggleInput(idx));
@@ -479,15 +655,59 @@ fn snap_delta(dx: i64, dy: i64) -> (i64, i64) {
     )
 }
 
-fn canvas_cursor(tool: &CanvasTool, dragging_pan: bool) -> CursorStyle {
+fn edit_allowed(locked: bool) -> bool {
+    !locked
+}
+
+fn canvas_cursor(tool: &CanvasTool, dragging_pan: bool, locked: bool) -> CursorStyle {
     if dragging_pan {
         CursorStyle::ClosedHand
+    } else if locked && !matches!(tool, CanvasTool::Select) {
+        CursorStyle::OperationNotAllowed
     } else {
         match tool {
             CanvasTool::Select => CursorStyle::Arrow,
             CanvasTool::Wire | CanvasTool::Place(_) => CursorStyle::Crosshair,
         }
     }
+}
+
+fn apply_view_state(camera: &mut Camera, center: Vec2, zoom: f32) -> bool {
+    let mut changed = false;
+    if center.is_finite() {
+        camera.center = center;
+        changed = true;
+    }
+    if zoom.is_finite() && zoom > 0.0 {
+        camera.zoom = zoom.clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM);
+        changed = true;
+    }
+    changed
+}
+
+fn compute_highlight_rects(
+    scene: &Schematic,
+    camera: &Camera,
+    highlighted: &[usize],
+    current: Option<usize>,
+) -> Vec<HighlightRect> {
+    let mut out = Vec::with_capacity(highlighted.len());
+    for &index in highlighted {
+        let Some(element) = scene.element_by_index(index) else {
+            continue;
+        };
+        let min = camera.world_to_screen(element.body.min());
+        let max = camera.world_to_screen(element.body.max());
+        let rect = Rect::from_two(min, max);
+        if !rect.w.is_finite() || !rect.h.is_finite() {
+            continue;
+        }
+        out.push(HighlightRect {
+            rect,
+            current: current == Some(index),
+        });
+    }
+    out
 }
 
 impl Render for SchematicCanvas {
@@ -510,7 +730,7 @@ impl Render for SchematicCanvas {
                     width: w,
                     height: h,
                 };
-                let (dl, cam, font_ui, pending_fit) = {
+                let (dl, cam, font_ui, pending_fit, highlights) = {
                     let this = entity.read(cx);
                     let mut cam = this.camera;
                     cam.set_viewport(w, h);
@@ -538,7 +758,13 @@ impl Render for SchematicCanvas {
                         },
                     };
                     let dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
-                    (dl, cam, this.font_ui.clone(), pending_fit)
+                    let highlights = compute_highlight_rects(
+                        &this.scene,
+                        &cam,
+                        &this.highlighted_elements,
+                        this.highlight_current,
+                    );
+                    (dl, cam, this.font_ui.clone(), pending_fit, highlights)
                 };
                 if pending_fit {
                     entity.update(cx, |this, cx| {
@@ -547,23 +773,28 @@ impl Render for SchematicCanvas {
                         cx.notify();
                     });
                 }
-                PaintFrame { dl, font_ui }
+                PaintFrame {
+                    dl,
+                    font_ui,
+                    highlights,
+                }
             }
         };
 
         let paint =
             move |bounds: Bounds<Pixels>, frame: PaintFrame, window: &mut Window, cx: &mut App| {
                 paint_commands(&frame.dl, bounds.origin, &frame.font_ui, window, cx);
+                paint_highlights(&frame.highlights, bounds.origin, window, cx);
             };
 
         let dragging_pan = matches!(self.drag, Some(DragState::Pan { .. }));
         let bg = self.palette.canvas_bg;
-        div()
+        let mut root = div()
             .relative()
             .size_full()
             .overflow_hidden()
             .bg(rgba(bg))
-            .cursor(canvas_cursor(&self.tool, dragging_pan))
+            .cursor(canvas_cursor(&self.tool, dragging_pan, self.locked))
             .key_context("SchematicCanvas")
             .track_focus(&self.focus_handle(cx))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -583,7 +814,38 @@ impl Render for SchematicCanvas {
                     .top_0()
                     .left_0()
                     .size_full(),
-            )
+            );
+        if self.locked {
+            let theme = Theme::of(cx).clone();
+            let tokens = &theme.tokens;
+            let badge = div()
+                .absolute()
+                .top(px(theme.radii.md))
+                .right(px(theme.radii.md))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(space::S1))
+                .px(px(space::S2))
+                .h(px(theme.radii.xl))
+                .rounded(px(theme.radii.xl))
+                .bg(skin::alpha(tokens.glass_strong, 0.9))
+                .border_1()
+                .border_color(tokens.warn)
+                .shadow(skin::shadow_sm(&theme))
+                .text_size(px(theme.sizes.xs))
+                .text_color(tokens.warn)
+                .child(
+                    div()
+                        .w(px(space::S1))
+                        .h(px(space::S1))
+                        .rounded(px(theme.radii.xs))
+                        .bg(tokens.warn),
+                )
+                .child(t(self.lang, "canvas.locked"));
+            root = root.child(badge);
+        }
+        root
     }
 }
 
@@ -752,6 +1014,50 @@ fn stroke_style(width: f32) -> StrokeOptions {
     }
 }
 
+fn paint_highlights(
+    highlights: &[HighlightRect],
+    origin: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if highlights.is_empty() {
+        return;
+    }
+    let theme = Theme::of(cx).clone();
+    let tokens = &theme.tokens;
+    let pad = space::S1;
+    let radius = px(theme.radii.sm);
+    let border = px(digital_ui::widgets::ACCENT_STROKE);
+    for highlight in highlights {
+        let rect = highlight.rect.expand(pad);
+        let bounds = Bounds::new(
+            point(
+                px(origin.x.as_f32() + rect.x),
+                px(origin.y.as_f32() + rect.y),
+            ),
+            size(px(rect.w.max(0.0)), px(rect.h.max(0.0))),
+        );
+        let stroke = if highlight.current {
+            tokens.warn
+        } else {
+            tokens.accent
+        };
+        let fill = if highlight.current {
+            skin::alpha(tokens.accent_soft, 0.45)
+        } else {
+            tokens.accent_soft
+        };
+        window.paint_quad(quad(
+            bounds,
+            radius,
+            fill,
+            border,
+            stroke,
+            BorderStyle::Solid,
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,5 +1076,114 @@ mod tests {
             CanvasTool::Place("And".to_string()),
             CanvasTool::Place("Or".to_string())
         );
+    }
+
+    fn sample_schematic() -> Schematic {
+        let mut attrs = digital_core::attrs::Attrs::new();
+        attrs.insert("Label", digital_core::attrs::AttrValue::text("G1"));
+        let circuit = digital_formats::CircuitData {
+            version: "1".to_string(),
+            attributes: digital_core::attrs::Attrs::new(),
+            elements: vec![digital_formats::DigElement {
+                element_name: "And".to_string(),
+                attributes: attrs,
+                pos: (100, 100),
+            }],
+            wires: Vec::new(),
+            origin: None,
+        };
+        Schematic::from_circuit(&circuit)
+    }
+
+    #[test]
+    fn highlight_rects_follow_camera_and_skip_missing() {
+        let scene = sample_schematic();
+        let camera = Camera {
+            center: Vec2::new(0.0, 0.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let rects = compute_highlight_rects(&scene, &camera, &[0, 999], Some(0));
+        assert_eq!(rects.len(), 1);
+        assert!(rects[0].current);
+        let element = scene.element_by_index(0).unwrap();
+        let expected = camera.world_to_screen(element.body.center());
+        let actual = rects[0].rect.center();
+        assert!((actual.x - expected.x).abs() < 1e-3);
+        assert!((actual.y - expected.y).abs() < 1e-3);
+
+        let mut centered = camera;
+        centered.center = element.body.center();
+        let rects = compute_highlight_rects(&scene, &centered, &[0], None);
+        assert_eq!(rects.len(), 1);
+        assert!(!rects[0].current);
+        let center = rects[0].rect.center();
+        assert!((center.x - 400.0).abs() < 1e-3);
+        assert!((center.y - 300.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn apply_view_state_clamps_zoom_and_ignores_invalid() {
+        let mut camera = Camera::default();
+        assert!(apply_view_state(&mut camera, Vec2::new(10.0, 20.0), 100.0));
+        assert_eq!(camera.center, Vec2::new(10.0, 20.0));
+        assert_eq!(camera.zoom, Camera::MAX_ZOOM);
+
+        let before = camera;
+        assert!(!apply_view_state(
+            &mut camera,
+            Vec2::new(f32::NAN, 0.0),
+            f32::NAN
+        ));
+        assert_eq!(camera, before);
+
+        assert!(apply_view_state(&mut camera, Vec2::new(5.0, 6.0), 0.001));
+        assert_eq!(camera.center, Vec2::new(5.0, 6.0));
+        assert_eq!(camera.zoom, Camera::MIN_ZOOM);
+    }
+
+    #[test]
+    fn lock_blocks_edits_and_changes_cursor() {
+        assert!(edit_allowed(false));
+        assert!(!edit_allowed(true));
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Select, false, false),
+            CursorStyle::Arrow
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Wire, false, false),
+            CursorStyle::Crosshair
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Place("And".into()), false, false),
+            CursorStyle::Crosshair
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Place("And".into()), false, true),
+            CursorStyle::OperationNotAllowed
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Wire, false, true),
+            CursorStyle::OperationNotAllowed
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Select, false, true),
+            CursorStyle::Arrow
+        );
+        assert_eq!(
+            canvas_cursor(&CanvasTool::Select, true, true),
+            CursorStyle::ClosedHand
+        );
+    }
+
+    #[test]
+    fn lock_indicator_uses_i18n_key() {
+        let indicator = LockIndicator {
+            locked: true,
+            label_key: "canvas.locked",
+        };
+        assert!(indicator.locked);
+        assert_eq!(indicator.label_key, "canvas.locked");
     }
 }

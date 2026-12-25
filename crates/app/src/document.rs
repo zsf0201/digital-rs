@@ -30,6 +30,13 @@ const MAX_UNDO_DEPTH: usize = 200;
 /// Default offset applied by [`SchematicDocument::duplicate`].
 pub const DUPLICATE_OFFSET: (i64, i64) = (40, 40);
 
+/// Error returned by edit APIs while the circuit's `lockedMode` is set.
+pub const LOCKED_ERROR: &str = "circuit is locked";
+
+/// Sentinel returned by [`SchematicDocument::add_element`] when the circuit is
+/// locked (use [`SchematicDocument::try_add_element`] to distinguish errors).
+pub const LOCKED_ELEMENT_INDEX: usize = usize::MAX;
+
 /// Pure-data clipboard fragment holding copied elements and internal wires.
 ///
 /// Wire endpoints and element positions keep their original schematic
@@ -104,6 +111,67 @@ impl SchematicDocument {
     /// Serialises the complete XML tree (lossless round-trip).
     pub fn to_xml(&self) -> String {
         self.file.to_xml()
+    }
+
+    /// Returns true when the circuit's `lockedMode` attribute is set.
+    ///
+    /// Locked circuits reject structural edits (element/wire mutations,
+    /// paste/duplicate, undo/redo) while simulation and circuit-level
+    /// attributes remain available, matching Digital's `Keys.LOCKED_MODE`.
+    pub fn is_locked(&self) -> bool {
+        self.circuit.attributes.bool_or("lockedMode", false)
+    }
+
+    /// Sets or clears the circuit's `lockedMode` attribute (undoable).
+    pub fn set_locked(&mut self, locked: bool) -> Result<(), String> {
+        if self.is_locked() == locked {
+            return Ok(());
+        }
+        self.set_circuit_attribute("lockedMode", AttrValue::Text(locked.to_string()))
+    }
+
+    /// Toggles the circuit's lock mode and returns the new state.
+    pub fn toggle_locked(&mut self) -> Result<bool, String> {
+        let next = !self.is_locked();
+        self.set_locked(next)?;
+        Ok(next)
+    }
+
+    /// Updates or inserts a circuit-level attribute in the root `<attributes>`
+    /// block. Circuit attributes (including `lockedMode` and view bookmarks)
+    /// are not structural edits and stay editable while the circuit is locked,
+    /// matching Digital's circuit attribute dialog.
+    pub fn set_circuit_attribute(&mut self, key: &str, value: AttrValue) -> Result<(), String> {
+        if key.is_empty() {
+            return Err("attribute key must not be empty".to_string());
+        }
+        if self.circuit.attributes.get(key) == Some(&value) {
+            return Ok(());
+        }
+        self.begin_edit();
+        let attrs = ensure_circuit_attrs_block(&mut self.file.root);
+        upsert_entry(attrs, key, &value);
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Removes a circuit-level attribute from the root `<attributes>` block.
+    pub fn remove_circuit_attribute(&mut self, key: &str) -> Result<(), String> {
+        if key.is_empty() {
+            return Err("attribute key must not be empty".to_string());
+        }
+        if self.circuit.attributes.get(key).is_none() {
+            return Ok(());
+        }
+        self.begin_edit();
+        if let Some(attrs) = circuit_attrs_mut_opt(&mut self.file.root) {
+            attrs.children.retain(|node| {
+                !(matches!(node, XmlNode::Element(entry)
+                    if entry.name == "entry" && entry_key(entry).as_deref() == Some(key)))
+            });
+        }
+        self.finish_edit();
+        Ok(())
     }
 
     /// Atomically saves to the current path (`None` path is an error).
@@ -190,6 +258,7 @@ impl SchematicDocument {
 
     /// Moves the selected elements by `(dx, dy)` in schematic coordinates.
     pub fn move_elements(&mut self, indices: &[usize], dx: i64, dy: i64) -> Result<(), String> {
+        self.ensure_unlocked()?;
         let unique = self.checked_unique_element_indices(indices)?;
         if unique.is_empty() || (dx == 0 && dy == 0) {
             return Ok(());
@@ -222,6 +291,7 @@ impl SchematicDocument {
         key: &str,
         value: AttrValue,
     ) -> Result<(), String> {
+        self.ensure_unlocked()?;
         if index >= self.element_count() {
             return Err(format!("element index {index} out of bounds"));
         }
@@ -244,12 +314,28 @@ impl SchematicDocument {
     /// Appends a new `<visualElement>` and returns its element index.
     /// Default `rotation` (0) and empty `Label` are omitted unless supplied in
     /// `attrs`. New elements are appended without touching existing wires.
+    ///
+    /// Returns [`LOCKED_ELEMENT_INDEX`] without mutating the document when the
+    /// circuit is locked; use [`Self::try_add_element`] for an explicit error.
     pub fn add_element(
         &mut self,
         element_name: &str,
         pos: (i64, i64),
         attrs: &[(String, AttrValue)],
     ) -> usize {
+        self.try_add_element(element_name, pos, attrs)
+            .unwrap_or(LOCKED_ELEMENT_INDEX)
+    }
+
+    /// Fallible variant of [`Self::add_element`] that reports a locked circuit
+    /// as an error instead of returning [`LOCKED_ELEMENT_INDEX`].
+    pub fn try_add_element(
+        &mut self,
+        element_name: &str,
+        pos: (i64, i64),
+        attrs: &[(String, AttrValue)],
+    ) -> Result<usize, String> {
+        self.ensure_unlocked()?;
         self.begin_edit();
         let mut ve = XmlElement::new("visualElement");
         ve.children
@@ -271,11 +357,12 @@ impl SchematicDocument {
             .children
             .push(XmlNode::Element(ve));
         self.finish_edit();
-        self.element_count() - 1
+        Ok(self.element_count() - 1)
     }
 
     /// Removes the specified elements (only elements; wires are untouched).
     pub fn remove_elements(&mut self, indices: &[usize]) -> Result<(), String> {
+        self.ensure_unlocked()?;
         let unique = self.checked_unique_element_indices(indices)?;
         if unique.is_empty() {
             return Ok(());
@@ -301,6 +388,7 @@ impl SchematicDocument {
 
     /// Removes wires by their index in `circuit().wires`.
     pub fn remove_wires(&mut self, wire_indices: &[usize]) -> Result<(), String> {
+        self.ensure_unlocked()?;
         let count = self.circuit.wires.len();
         let mut unique: Vec<usize> = Vec::new();
         for &i in wire_indices {
@@ -339,7 +427,7 @@ impl SchematicDocument {
     /// zero-length wires (`p1 == p2`) or exact duplicates of an existing wire
     /// (in either endpoint direction). Otherwise returns `Some(index)`.
     pub fn add_wire(&mut self, p1: (i64, i64), p2: (i64, i64)) -> Option<usize> {
-        if p1 == p2 {
+        if self.is_locked() || p1 == p2 {
             return None;
         }
         if self
@@ -365,6 +453,7 @@ impl SchematicDocument {
         p1: (i64, i64),
         p2: (i64, i64),
     ) -> Result<(), String> {
+        self.ensure_unlocked()?;
         if index >= self.circuit.wires.len() {
             return Err(format!("wire index {index} out of bounds"));
         }
@@ -408,8 +497,11 @@ impl SchematicDocument {
     }
 
     /// Restores the XML snapshot from before the last edit. Byte-identical to
-    /// the previous `to_xml()` output.
+    /// the previous `to_xml()` output. Locked circuits reject undo/redo.
     pub fn undo(&mut self) -> bool {
+        if self.is_locked() {
+            return false;
+        }
         let Some(snap) = self.undo_stack.pop() else {
             return false;
         };
@@ -425,6 +517,9 @@ impl SchematicDocument {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.is_locked() {
+            return false;
+        }
         let Some(snap) = self.redo_stack.pop() else {
             return false;
         };
@@ -470,7 +565,7 @@ impl SchematicDocument {
     /// the same offset applied to both endpoints (even at `offset = (0,0)`).
     /// Returns the indices of the newly added elements.
     pub fn paste(&mut self, fragment: &ClipboardFragment, offset: (i64, i64)) -> Vec<usize> {
-        if fragment.elements.is_empty() && fragment.wires.is_empty() {
+        if self.is_locked() || (fragment.elements.is_empty() && fragment.wires.is_empty()) {
             return Vec::new();
         }
         self.begin_edit();
@@ -512,6 +607,9 @@ impl SchematicDocument {
     /// [`DUPLICATE_OFFSET`] (`(40, 40)`), including internal wires, as a single
     /// undoable step. Returns the new element indices.
     pub fn duplicate(&mut self, indices: &[usize]) -> Vec<usize> {
+        if self.is_locked() {
+            return Vec::new();
+        }
         let fragment = self.copy_selection(indices);
         self.paste(&fragment, DUPLICATE_OFFSET)
     }
@@ -522,6 +620,14 @@ impl SchematicDocument {
 
     fn element_count(&self) -> usize {
         self.circuit.elements.len()
+    }
+
+    fn ensure_unlocked(&self) -> Result<(), String> {
+        if self.is_locked() {
+            Err(LOCKED_ERROR.to_string())
+        } else {
+            Ok(())
+        }
     }
 
     fn checked_unique_element_indices(&self, indices: &[usize]) -> Result<Vec<usize>, String> {
@@ -693,6 +799,27 @@ fn ensure_child<'a>(parent: &'a mut XmlElement, name: &str) -> &'a mut XmlElemen
 
 fn ensure_attrs_block(ve: &mut XmlElement) -> &mut XmlElement {
     ensure_child(ve, "elementAttributes")
+}
+
+fn circuit_attrs_mut_opt(root: &mut XmlElement) -> Option<&mut XmlElement> {
+    root.children.iter_mut().find_map(|n| match n {
+        XmlNode::Element(e) if e.name == "attributes" => Some(e),
+        _ => None,
+    })
+}
+
+fn ensure_circuit_attrs_block(root: &mut XmlElement) -> &mut XmlElement {
+    if circuit_attrs_mut_opt(root).is_none() {
+        let insert_at = root
+            .children
+            .iter()
+            .position(|n| matches!(n, XmlNode::Element(e) if e.name == "version"))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        root.children
+            .insert(insert_at, XmlNode::Element(XmlElement::new("attributes")));
+    }
+    circuit_attrs_mut_opt(root).expect("attributes exists")
 }
 
 fn entry_key(entry: &XmlElement) -> Option<String> {
@@ -1213,5 +1340,124 @@ mod tests {
         assert_eq!(doc.to_xml(), xml);
         assert!(!doc.dirty);
         assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn locked_mode_blocks_structural_edits_and_roundtrips() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        assert!(!doc.is_locked());
+        doc.set_locked(true).unwrap();
+        assert!(doc.is_locked());
+        let xml = doc.to_xml();
+        assert!(xml.contains("<string>lockedMode</string>"));
+        assert!(xml.contains("<boolean>true</boolean>"));
+
+        assert_eq!(
+            doc.move_elements(&[0], 20, 0),
+            Err(LOCKED_ERROR.to_string())
+        );
+        assert_eq!(doc.set_element_label(0, "X"), Err(LOCKED_ERROR.to_string()));
+        assert_eq!(
+            doc.set_element_attribute(0, "Bits", AttrValue::text("8")),
+            Err(LOCKED_ERROR.to_string())
+        );
+        assert_eq!(doc.remove_elements(&[0]), Err(LOCKED_ERROR.to_string()));
+        assert_eq!(doc.remove_wires(&[0]), Err(LOCKED_ERROR.to_string()));
+        assert_eq!(
+            doc.update_wire_endpoints(0, (0, 0), (20, 0)),
+            Err(LOCKED_ERROR.to_string())
+        );
+        assert_eq!(doc.add_wire((0, 0), (20, 0)), None);
+        assert_eq!(doc.add_element("Or", (0, 0), &[]), LOCKED_ELEMENT_INDEX);
+        assert_eq!(
+            doc.try_add_element("Or", (0, 0), &[]),
+            Err(LOCKED_ERROR.to_string())
+        );
+        let frag = doc.copy_selection(&[0]);
+        assert!(doc.paste(&frag, (20, 20)).is_empty());
+        assert!(doc.duplicate(&[0]).is_empty());
+        assert!(!doc.undo());
+        assert!(!doc.redo());
+        assert_eq!(doc.to_xml(), xml);
+        assert_eq!(doc.circuit().elements.len(), 2);
+        assert_eq!(doc.circuit().wires.len(), 2);
+
+        // Circuit-level attributes stay editable while locked (Digital's
+        // circuit attribute dialog and view bookmarks behave the same way).
+        doc.set_circuit_attribute("view0", AttrValue::text("x"))
+            .unwrap();
+        assert_eq!(doc.circuit().attributes.string("view0"), "x");
+        doc.remove_circuit_attribute("view0").unwrap();
+        assert!(doc.circuit().attributes.get("view0").is_none());
+
+        doc.set_locked(false).unwrap();
+        assert!(!doc.is_locked());
+        doc.move_elements(&[0], 20, 0).unwrap();
+        assert_eq!(doc.circuit().elements[0].pos, (620, 240));
+    }
+
+    #[test]
+    fn locked_mode_is_undoable_and_persisted() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        let xml0 = doc.to_xml();
+        doc.set_locked(false).unwrap();
+        assert_eq!(doc.to_xml(), xml0);
+        assert!(!doc.dirty);
+        assert!(!doc.can_undo());
+
+        doc.set_locked(true).unwrap();
+        let xml_locked = doc.to_xml();
+        let mut reparsed = SchematicDocument::from_xml(&xml_locked).unwrap();
+        assert!(reparsed.is_locked());
+        assert!(reparsed.move_elements(&[0], 10, 0).is_err());
+
+        // Locking is undoable once the circuit is unlocked again.
+        doc.set_locked(false).unwrap();
+        assert!(!doc.is_locked());
+        assert!(doc.undo());
+        assert!(doc.is_locked());
+        assert_eq!(doc.to_xml(), xml_locked);
+        // While locked, undo/redo are rejected (matching Digital).
+        assert!(!doc.undo());
+        assert!(!doc.redo());
+    }
+
+    #[test]
+    fn locked_mode_attribute_from_xml_is_recognized() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<circuit>
+  <version>1</version>
+  <attributes>
+    <entry><string>lockedMode</string><boolean>true</boolean></entry>
+  </attributes>
+  <visualElements>
+    <visualElement>
+      <elementName>And</elementName>
+      <elementAttributes/>
+      <pos x="0" y="0"/>
+    </visualElement>
+  </visualElements>
+  <wires/>
+</circuit>"#;
+        let mut doc = SchematicDocument::from_xml(xml).unwrap();
+        assert!(doc.is_locked());
+        assert!(doc.move_elements(&[0], 20, 0).is_err());
+        assert!(doc.remove_elements(&[0]).is_err());
+        assert!(doc.set_element_label(0, "X").is_err());
+        assert_eq!(doc.circuit().elements.len(), 1);
+    }
+
+    #[test]
+    fn circuit_attributes_roundtrip_and_remove() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        assert_eq!(doc.circuit().attributes.string("shapeType"), "CUSTOM");
+        doc.set_circuit_attribute("view0", AttrValue::text("x"))
+            .unwrap();
+        assert_eq!(doc.circuit().attributes.string("view0"), "x");
+        assert!(doc.to_xml().contains("<string>view0</string>"));
+        doc.remove_circuit_attribute("view0").unwrap();
+        assert!(doc.circuit().attributes.get("view0").is_none());
+        assert!(doc.set_circuit_attribute("", AttrValue::text("x")).is_err());
+        assert!(doc.remove_circuit_attribute("").is_err());
     }
 }
