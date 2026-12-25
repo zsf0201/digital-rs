@@ -5,13 +5,15 @@
 pub mod config;
 pub mod help;
 pub mod i18n;
+pub mod remote;
 pub mod theme;
 pub mod tokens;
+pub mod update;
 pub mod value_format;
 pub mod views;
 pub mod widgets;
 
-pub use config::{AppConfig, ThemeChoice};
+pub use config::{AppConfig, ConfigLoadReport, ThemeChoice};
 pub use help::{
     HelpContext, HelpData, HelpEntry, HelpKind, HelpPin, SearchHit, component, context_help,
     help_data, help_for_cli_exit, help_for_dialog, help_for_error, help_for_key, help_for_shortcut,

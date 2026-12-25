@@ -28,8 +28,8 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -391,7 +391,7 @@ impl RemoteConfig {
 pub struct RemoteServer {
     addr: SocketAddr,
     shutdown: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl RemoteServer {
@@ -428,7 +428,7 @@ impl RemoteServer {
         Ok(RemoteServer {
             addr: local_addr,
             shutdown,
-            thread: Some(thread),
+            thread: Mutex::new(Some(thread)),
         })
     }
 
@@ -438,11 +438,24 @@ impl RemoteServer {
     }
 
     /// Stops the accept loop and waits for the server thread to exit.
-    pub fn shutdown(&mut self) {
+    /// Safe to call from any thread and idempotent.
+    pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.thread.take() {
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(handle) = handle
+            && handle.thread().id() != thread::current().id()
+        {
             let _ = handle.join();
         }
+    }
+
+    /// Alias for [`Self::shutdown`].
+    pub fn stop(&self) {
+        self.shutdown();
     }
 }
 
@@ -481,7 +494,6 @@ fn handle_connection(mut stream: TcpStream, backend: &dyn RemoteBackend) {
 mod tests {
     use super::*;
     use std::io::Cursor;
-    use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
     struct MockBackend {
@@ -753,7 +765,7 @@ mod tests {
             port: 0,
             bind_all: false,
         };
-        let mut server = RemoteServer::start(&cfg, backend.clone()).unwrap();
+        let server = RemoteServer::start(&cfg, backend.clone()).unwrap();
         let addr = server.local_addr();
         assert!(addr.ip().is_loopback());
         assert_ne!(addr.port(), 0);
@@ -825,7 +837,7 @@ mod tests {
             port: 0,
             bind_all: false,
         };
-        let mut server = RemoteServer::start(&cfg, backend).unwrap();
+        let server = RemoteServer::start(&cfg, backend).unwrap();
         let addr = server.local_addr();
 
         // Invalid modified UTF-8 payload -> connection closed without response.
@@ -867,7 +879,7 @@ mod tests {
             port: 0,
             bind_all: false,
         };
-        let mut server = RemoteServer::start(&cfg, backend.clone()).unwrap();
+        let server = RemoteServer::start(&cfg, backend.clone()).unwrap();
         let addr = server.local_addr();
         for i in 0..8 {
             let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
@@ -879,5 +891,50 @@ mod tests {
         }
         assert_eq!(backend.started.lock().unwrap().len(), 8);
         server.shutdown();
+    }
+
+    #[test]
+    fn shutdown_is_idempotent_and_thread_safe() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<RemoteServer>();
+
+        let backend = Arc::new(MockBackend::new());
+        let cfg = RemoteConfig {
+            enabled: true,
+            port: 0,
+            bind_all: false,
+        };
+        let server = Arc::new(RemoteServer::start(&cfg, backend).unwrap());
+        let addr = server.local_addr();
+
+        let stopper = Arc::clone(&server);
+        let handle = thread::spawn(move || stopper.shutdown());
+        handle.join().unwrap();
+        // Second call (and the stop alias) are no-ops after shutdown.
+        server.shutdown();
+        server.stop();
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn stop_alias_stops_accepting() {
+        let backend = Arc::new(MockBackend::new());
+        let cfg = RemoteConfig {
+            enabled: true,
+            port: 0,
+            bind_all: false,
+        };
+        let server = RemoteServer::start(&cfg, backend).unwrap();
+        let addr = server.local_addr();
+        {
+            let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            write_utf(&mut stream, "step").unwrap();
+            assert_eq!(read_utf(&mut stream).unwrap(), "ok:1a");
+        }
+        server.stop();
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err());
     }
 }
