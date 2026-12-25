@@ -43,13 +43,17 @@ const SAMPLE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <circuit><version>1</version><attributes/><visualElements>
   <visualElement><elementName>In</elementName><elementAttributes><entry><string>Label</string><string>A</string></entry></elementAttributes><pos x="0" y="0"/></visualElement>
   <visualElement><elementName>In</elementName><elementAttributes><entry><string>Label</string><string>B</string></entry></elementAttributes><pos x="0" y="40"/></visualElement>
+  <visualElement><elementName>In</elementName><elementAttributes><entry><string>Label</string><string>C</string></entry></elementAttributes><pos x="0" y="100"/></visualElement>
   <visualElement><elementName>And</elementName><elementAttributes><entry><string>Label</string><string>G1</string></entry></elementAttributes><pos x="80" y="0"/></visualElement>
   <visualElement><elementName>XOr</elementName><elementAttributes><entry><string>Label</string><string>G2</string></entry></elementAttributes><pos x="80" y="60"/></visualElement>
-  <visualElement><elementName>Out</elementName><elementAttributes><entry><string>Label</string><string>Y</string></entry></elementAttributes><pos x="200" y="20"/></visualElement>
+  <visualElement><elementName>Out</elementName><elementAttributes><entry><string>Label</string><string>Y</string></entry></elementAttributes><pos x="200" y="80"/></visualElement>
 </visualElements><wires>
   <wire><p1 x="0" y="0"/><p2 x="80" y="0"/></wire>
-  <wire><p1 x="0" y="40"/><p2 x="80" y="60"/></wire>
-  <wire><p1 x="140" y="20"/><p2 x="200" y="20"/></wire>
+  <wire><p1 x="0" y="40"/><p2 x="80" y="40"/></wire>
+  <wire><p1 x="0" y="40"/><p2 x="0" y="60"/></wire>
+  <wire><p1 x="0" y="60"/><p2 x="80" y="60"/></wire>
+  <wire><p1 x="0" y="100"/><p2 x="80" y="100"/></wire>
+  <wire><p1 x="140" y="80"/><p2 x="200" y="80"/></wire>
 </wires></circuit>"#;
 
 struct Timings {
