@@ -1545,6 +1545,27 @@ fn instantiate_peripheral_handles_all_supported_elements() {
     model.init_noise(false);
     drive(&mut model, p0, 1);
     model.do_step();
+    // Java `Keys.INVERT_OUTPUT` defaults to true, so S0 is low at position 0.
+    assert_eq!(model.signals[s0].value, 0);
+
+    // An explicit invertOutput=false restores the non-inverted limit switch.
+    let mut model = Model::new();
+    let p0 = signal(&mut model, "P0", 1);
+    let p1 = signal(&mut model, "P1", 1);
+    let p2 = signal(&mut model, "P2", 1);
+    let p3 = signal(&mut model, "P3", 1);
+    let com = signal(&mut model, "com", 1);
+    let s0 = signal(&mut model, "S0", 1);
+    let s1 = signal(&mut model, "S1", 1);
+    let el = element(
+        "StepperMotorUnipolar",
+        &[("invertOutput", AttrValue::text("false"))],
+    );
+    assert!(matches!(
+        instantiate_peripheral(&el, &[p0, p1, p2, p3, com], &[s0, s1], &mut model),
+        Some(Ok(()))
+    ));
+    model.init_noise(false);
     assert_eq!(model.signals[s0].value, 1);
 
     // StepperMotorBipolar.

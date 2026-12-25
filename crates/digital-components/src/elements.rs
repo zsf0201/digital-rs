@@ -3,6 +3,7 @@
 //! Each entry transforms the already-resolved input signals and pre-allocated
 //! output signals into nodes / model metadata (port of `core/**` classes).
 
+use crate::peripherals;
 use crate::pins::{
     SplitterPort, check_splitter_input_consistency, in_default, output_bits, parse_splitter_ports,
     splitter_bits,
@@ -71,6 +72,13 @@ fn element_stats(el: &DigElement, input_count: usize) -> Option<StatsEntry> {
         }
         "Monoflop" => StatsEntry::plain("Monoflop"),
         "Terminal" => StatsEntry::plain("Terminal"),
+        "Keyboard" => StatsEntry::plain("Keyboard"),
+        "VGA" => StatsEntry::plain("VGA"),
+        "LedMatrix" => StatsEntry::plain("LedMatrix"),
+        "Telnet" => StatsEntry::plain("Telnet"),
+        "MIDI" => StatsEntry::plain("MIDI"),
+        "StepperMotorUnipolar" => StatsEntry::plain("StepperMotorUnipolar"),
+        "StepperMotorBipolar" => StatsEntry::plain("StepperMotorBipolar"),
         "PowerSupply" => StatsEntry::plain("PowerSupply"),
         "BusSplitter" => StatsEntry::plain("BusSplitter"),
         "LookUpTable" => StatsEntry::plain("LookUpTable"),
@@ -718,29 +726,6 @@ impl Node for CounterNode {
     }
 }
 
-/// Terminal output is only consumed by the GUI/console; simulation-wise it
-/// simply observes clock and enable (Java Terminal has no outputs).
-struct TerminalNode {
-    clk: SignalId,
-    en: SignalId,
-    last_clock: bool,
-}
-
-impl Node for TerminalNode {
-    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
-        let clock = signals[self.clk].get_bool();
-        if !self.last_clock && clock {
-            let _ = signals[self.en].get_bool();
-        }
-        self.last_clock = clock;
-        Ok(())
-    }
-
-    fn write(&mut self, _signals: &mut [Signal], _ctx: &mut WriteCtx) -> CoreResult<()> {
-        Ok(())
-    }
-}
-
 struct PowerSupplyNode {
     vcc: SignalId,
     gnd: SignalId,
@@ -835,72 +820,6 @@ impl Node for RamDualPortNode {
 
     fn set_program_memory(&mut self, data: &[u64]) {
         // Java `DataField.setDataFrom`: replace the stored array by a copy.
-        self.memory = data.to_vec();
-    }
-
-    fn ram_label(&self) -> Option<&str> {
-        Some(&self.label)
-    }
-
-    fn set_ram_word(&mut self, addr: usize, value: u64) {
-        data_field_set(&mut self.memory, addr, value);
-    }
-}
-
-/// Java `GraphicCard`: a RAM with a bank-select input and an automatic
-/// address width derived from `2 * graphicWidth * graphicHeight`.
-struct GraphicCardNode {
-    addr: SignalId,
-    str_in: SignalId,
-    clk: SignalId,
-    ld_in: SignalId,
-    bank_in: SignalId,
-    data_in: SignalId,
-    out: SignalId,
-    memory: Vec<u64>,
-    mem_addr: usize,
-    last_clk: bool,
-    ld: bool,
-    label: String,
-}
-
-impl Node for GraphicCardNode {
-    fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
-        let clk = signals[self.clk].get_bool();
-        let mut str = false;
-        let mut data = 0u64;
-        if !self.last_clk && clk {
-            str = signals[self.str_in].get_bool();
-            if str {
-                data = signals[self.data_in].get_value();
-            }
-        }
-        let ld = signals[self.ld_in].get_bool();
-        if ld || str {
-            self.mem_addr = signals[self.addr].get_value() as usize;
-        }
-        let _ = signals[self.bank_in].get_bool();
-        if str {
-            if self.mem_addr >= self.memory.len() {
-                self.memory.resize(self.mem_addr + 1, 0);
-            }
-            self.memory[self.mem_addr] = data;
-        }
-        self.ld = ld;
-        self.last_clk = clk;
-        Ok(())
-    }
-
-    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
-        if self.ld {
-            let word = self.memory.get(self.mem_addr).copied().unwrap_or(0);
-            ctx.set(signals, self.out, word)
-        } else {
-            ctx.set_high_z(signals, self.out)
-        }
-    }
-
-    fn set_program_memory(&mut self, data: &[u64]) {
         self.memory = data.to_vec();
     }
 
@@ -1904,6 +1823,9 @@ pub fn instantiate(
     if let Some(entry) = element_stats(el, inputs.len()) {
         model.add_stats(entry);
     }
+    if let Some(result) = peripherals::instantiate_peripheral(el, inputs, outputs, model) {
+        return result;
+    }
     let a = &el.attributes;
     let pin_attr = || {
         let p = a.string("pinNumber");
@@ -2745,17 +2667,6 @@ pub fn instantiate(
             model.add_node(&inputs[0..1], Box::new(node));
             Ok(())
         }
-        "Terminal" => {
-            check_bits(&model.signals[inputs[1]], 1)?;
-            check_bits(&model.signals[inputs[2]], 1)?;
-            let node = TerminalNode {
-                clk: inputs[1],
-                en: inputs[2],
-                last_clock: false,
-            };
-            model.add_node(&inputs[1..3], Box::new(node));
-            Ok(())
-        }
         "PowerSupply" => {
             check_bits(&model.signals[inputs[0]], 1)?;
             check_bits(&model.signals[inputs[1]], 1)?;
@@ -2862,44 +2773,6 @@ pub fn instantiate(
                 is_program_memory: attr_is_program_memory(a),
             };
             model.add_node(&[inputs[0], inputs[2], inputs[3]], Box::new(node));
-            Ok(())
-        }
-        "GraphicCard" => {
-            let bits = a.bits();
-            let width = a.int_or("graphicWidth", 160).max(1) as usize;
-            let height = a.int_or("graphicHeight", 100).max(1) as usize;
-            let bank_size = width.saturating_mul(height).max(1);
-            let size = bank_size.saturating_mul(2);
-            let mut addr_bits = 1u32;
-            while addr_bits < 64 && (1u64 << addr_bits) < size as u64 {
-                addr_bits += 1;
-            }
-            check_bits(&model.signals[inputs[0]], addr_bits)?;
-            check_bits(&model.signals[inputs[1]], 1)?;
-            check_bits(&model.signals[inputs[2]], 1)?;
-            check_bits(&model.signals[inputs[3]], 1)?;
-            check_bits(&model.signals[inputs[4]], 1)?;
-            check_bits(&model.signals[inputs[5]], bits)?;
-            {
-                let s = &mut model.signals[outputs[0]];
-                s.value = 0;
-                s.high_z = s.mask;
-            }
-            let node = GraphicCardNode {
-                addr: inputs[0],
-                str_in: inputs[1],
-                clk: inputs[2],
-                ld_in: inputs[3],
-                bank_in: inputs[4],
-                data_in: inputs[5],
-                out: outputs[0],
-                memory: vec![0; size],
-                mem_addr: 0,
-                last_clk: false,
-                ld: false,
-                label: a.label(),
-            };
-            model.add_node(&inputs[0..5], Box::new(node));
             Ok(())
         }
         "EEPROM" => {

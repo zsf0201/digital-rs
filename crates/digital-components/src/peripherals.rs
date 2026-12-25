@@ -341,6 +341,8 @@ impl TerminalNode {
 
 impl Node for TerminalNode {
     fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+        check_bits(&signals[self.clk], 1)?;
+        check_bits(&signals[self.en], 1)?;
         let clock = signals[self.clk].get_bool();
         if !self.last_clock && clock && signals[self.en].get_bool() {
             let value = signals[self.data].get_value();
@@ -2294,6 +2296,7 @@ pub struct GraphicCardNode {
     data_in: SignalId,
     out: SignalId,
     card: Arc<Mutex<GraphicCard>>,
+    label: String,
 }
 
 impl GraphicCardNode {
@@ -2321,9 +2324,15 @@ impl GraphicCardNode {
                 data_in,
                 out,
                 card: card.clone(),
+                label: String::new(),
             },
             card,
         )
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn handle(&self) -> Arc<Mutex<GraphicCard>> {
@@ -2365,6 +2374,18 @@ impl Node for GraphicCardNode {
 
     fn has_state(&self) -> bool {
         true
+    }
+
+    fn set_program_memory(&mut self, data: &[u64]) {
+        *lock(&self.card).memory_mut() = data.to_vec();
+    }
+
+    fn ram_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn set_ram_word(&mut self, addr: usize, value: u64) {
+        lock(&self.card).set_word(addr, value);
     }
 }
 
@@ -4124,6 +4145,7 @@ pub fn instantiate_peripheral(
                 inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5], outputs[0],
                 width, height, bits,
             );
+            let node = node.with_label(a.label());
             model.add_node(&inputs[0..6], Box::new(node));
             Ok(())
         })(),
@@ -4190,7 +4212,7 @@ pub fn instantiate_peripheral(
         "StepperMotorUnipolar" => (|| {
             need_inputs(inputs, 5)?;
             need_outputs(outputs, 2)?;
-            let invert = a.bool_or("invertOutput", false);
+            let invert = a.bool_or("invertOutput", true);
             let (node, _handle) = StepperMotorUnipolarNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], outputs[0], outputs[1],
                 invert,
@@ -4201,7 +4223,7 @@ pub fn instantiate_peripheral(
         "StepperMotorBipolar" => (|| {
             need_inputs(inputs, 4)?;
             need_outputs(outputs, 2)?;
-            let invert = a.bool_or("invertOutput", false);
+            let invert = a.bool_or("invertOutput", true);
             let (node, _handle) = StepperMotorBipolarNode::new(
                 inputs[0], inputs[1], inputs[2], inputs[3], outputs[0], outputs[1], invert,
             );
