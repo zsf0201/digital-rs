@@ -14,6 +14,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Serializes every `winmm` call in this process.  The Windows MIDI mapper
+/// (`wdmaud.drv`) is not safe when one thread opens a device while another
+/// closes it, so open/close/send all take this process-wide lock.
+#[cfg(windows)]
+fn winmm_guard() -> MutexGuard<'static, ()> {
+    static WINMM_LOCK: Mutex<()> = Mutex::new(());
+    lock(&WINMM_LOCK)
+}
+
 /// Description of the selected MIDI backend, shown in the peripheral window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MidiBackendInfo {
@@ -108,6 +117,7 @@ impl WinMidiBackend {
     #[cfg(windows)]
     pub fn open(device_id: u32) -> Result<Self, MidiError> {
         use winmm::*;
+        let _winmm = winmm_guard();
         let count = unsafe { midiOutGetNumDevs() };
         if count == 0 {
             return Err(MidiError::Unavailable(
@@ -134,7 +144,8 @@ impl WinMidiBackend {
                 "midiOutOpen failed with error {rc}"
             )));
         }
-        let device = device_name(device_id).unwrap_or_else(|| format!("MIDI Out {device_id}"));
+        let device =
+            device_name_locked(device_id).unwrap_or_else(|| format!("MIDI Out {device_id}"));
         Ok(Self {
             handle,
             device,
@@ -163,8 +174,11 @@ impl WinMidiBackend {
 
     fn send(&self, msg: u32) {
         #[cfg(windows)]
-        unsafe {
-            let _ = winmm::midiOutShortMsg(self.handle, msg);
+        {
+            let _winmm = winmm_guard();
+            unsafe {
+                let _ = winmm::midiOutShortMsg(self.handle, msg);
+            }
         }
         #[cfg(not(windows))]
         let _ = msg;
@@ -174,6 +188,12 @@ impl WinMidiBackend {
 /// Reads the display name of a MIDI output device (`None` when unavailable).
 #[cfg(windows)]
 pub fn device_name(device_id: u32) -> Option<String> {
+    let _winmm = winmm_guard();
+    device_name_locked(device_id)
+}
+
+#[cfg(windows)]
+fn device_name_locked(device_id: u32) -> Option<String> {
     use winmm::*;
     let mut caps = MidiOutCapsW::default();
     let rc = unsafe {
@@ -199,8 +219,9 @@ pub fn device_name(device_id: u32) -> Option<String> {
 /// Number of MIDI output devices reported by the platform.
 pub fn output_device_count() -> u32 {
     #[cfg(windows)]
-    unsafe {
-        winmm::midiOutGetNumDevs()
+    {
+        let _winmm = winmm_guard();
+        unsafe { winmm::midiOutGetNumDevs() }
     }
     #[cfg(not(windows))]
     0
@@ -240,8 +261,11 @@ impl MidiBackend for WinMidiBackend {
 impl Drop for WinMidiBackend {
     fn drop(&mut self) {
         #[cfg(windows)]
-        unsafe {
-            let _ = winmm::midiOutClose(self.handle);
+        {
+            let _winmm = winmm_guard();
+            unsafe {
+                let _ = winmm::midiOutClose(self.handle);
+            }
         }
     }
 }
