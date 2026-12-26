@@ -13,6 +13,8 @@
 
 use crate::bits::Value;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub type SignalId = usize;
 pub type NodeId = usize;
@@ -49,6 +51,188 @@ pub struct AsyncInfo {
     pub frequency: u32,
     /// Whether the `runRealTime` attribute was set.
     pub run_real_time: bool,
+}
+
+/// A `Break` element registered on the model (Java `core.wiring.Break`).
+///
+/// `cycles` is the timeout in clock cycles (Java `Keys.CYCLES`, default
+/// `100000`); `run_to_break*` reports an error after `cycles * 2` half cycles
+/// without a rising edge on `input`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BreakRef {
+    /// Signal observed for a rising edge (the `brk` input pin).
+    pub input: SignalId,
+    /// Break point label used in status and timeout messages.
+    pub label: String,
+    /// Timeout cycles (`0` means the first check times out).
+    pub cycles: u32,
+    /// Disabled breaks are not registered on the model (Java
+    /// `Model.addBreak` only adds enabled breaks).
+    pub enabled: bool,
+}
+
+/// Result of [`Model::run_to_break`] / [`Model::run_to_break_micro`]
+/// (Java `Model.BreakInfo`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BreakInfo {
+    /// Number of half cycles (detector checks) needed to reach the break.
+    pub steps: u32,
+    /// Label of the reached break point (`None` on timeout).
+    pub label: Option<String>,
+    /// Whether the timeout expired before a break was detected.
+    pub timeout: bool,
+}
+
+impl BreakInfo {
+    /// Java `BreakInfo.getSteps`.
+    pub fn steps(&self) -> u32 {
+        self.steps
+    }
+
+    /// Java `BreakInfo.getLabel`.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Java `BreakInfo.isTimeout`.
+    pub fn is_timeout(&self) -> bool {
+        self.timeout
+    }
+}
+
+/// Snapshot of one global named value (Java `GlobalValues` +
+/// `ObservableValue`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalValue {
+    /// Registered name (e.g. a `Probe` label).
+    pub name: String,
+    /// Model that published the value.
+    pub model_id: u64,
+    /// Model signal backing the value.
+    pub signal: SignalId,
+    /// Signal bit width.
+    pub bits: u32,
+    /// Raw value with high-Z bits cleared.
+    pub value: u64,
+    /// High-Z mask.
+    pub high_z: u64,
+}
+
+impl GlobalValue {
+    /// Value with high-Z bits cleared (Java `ObservableValue.getValue()` is
+    /// approximated by [`GlobalValue::get_value`]).
+    pub fn value_high_z_zero(&self) -> u64 {
+        self.value
+    }
+
+    /// Whether any bit is high-Z.
+    pub fn is_high_z(&self) -> bool {
+        self.high_z != 0
+    }
+
+    /// Java `ObservableValue.getValue()`: high-Z bits are replaced by a
+    /// stable pseudo-random pattern.
+    pub fn get_value(&self) -> u64 {
+        if self.high_z == 0 {
+            self.value
+        } else {
+            self.value | (mix64(self.value ^ 0x9E37_79B9_7F4A_7C15) & self.high_z)
+        }
+    }
+}
+
+/// Listener notified when a model publishes a global value (Java
+/// `GlobalValues.GlobalValueListener`).
+pub trait GlobalValueListener: Send {
+    /// Called once per registered value (Java `valueCreated`).
+    fn value_created(&mut self, name: &str, value: &GlobalValue);
+}
+
+/// Process-wide registry of global named values (Java `GlobalValues`
+/// singleton). Used by the FSM view to follow the active state and by
+/// expressions / `P` programming to read named probe values.
+#[derive(Default)]
+pub struct GlobalValues {
+    values: Vec<GlobalValue>,
+    listeners: Vec<(u64, Box<dyn GlobalValueListener>)>,
+    next_listener_id: u64,
+}
+
+impl GlobalValues {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a value and notifies all listeners (Java
+    /// `GlobalValues.register`).
+    pub fn register(&mut self, value: GlobalValue) {
+        self.update(value.clone());
+        for (_, listener) in &mut self.listeners {
+            listener.value_created(&value.name, &value);
+        }
+    }
+
+    /// Updates an existing value (or inserts it) without notifying listeners.
+    pub fn update(&mut self, value: GlobalValue) {
+        if let Some(existing) = self
+            .values
+            .iter_mut()
+            .find(|v| v.model_id == value.model_id && v.name == value.name)
+        {
+            *existing = value;
+        } else {
+            self.values.push(value);
+        }
+    }
+
+    /// Adds a listener and returns its id for [`GlobalValues::remove_listener`].
+    pub fn add_listener(&mut self, listener: Box<dyn GlobalValueListener>) -> u64 {
+        let id = self.next_listener_id;
+        self.next_listener_id = self.next_listener_id.wrapping_add(1);
+        self.listeners.push((id, listener));
+        id
+    }
+
+    /// Removes a listener by id.
+    pub fn remove_listener(&mut self, id: u64) -> bool {
+        let before = self.listeners.len();
+        self.listeners.retain(|(lid, _)| *lid != id);
+        self.listeners.len() != before
+    }
+
+    /// Returns the value registered under `name` (first match).
+    pub fn get(&self, name: &str) -> Option<&GlobalValue> {
+        self.values.iter().find(|v| v.name == name)
+    }
+
+    /// Returns the numeric value registered under `name`.
+    pub fn value(&self, name: &str) -> Option<u64> {
+        self.get(name).map(GlobalValue::get_value)
+    }
+
+    /// All registered values.
+    pub fn values(&self) -> &[GlobalValue] {
+        &self.values
+    }
+
+    /// Removes all values (listeners stay registered).
+    pub fn clear(&mut self) {
+        self.values.clear();
+    }
+
+    /// Removes all values published by `model_id`.
+    pub fn clear_model(&mut self, model_id: u64) {
+        self.values.retain(|v| v.model_id != model_id);
+    }
+}
+
+static GLOBAL_VALUES: OnceLock<Mutex<GlobalValues>> = OnceLock::new();
+static NEXT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
+
+/// The process-wide [`GlobalValues`] registry (Java
+/// `GlobalValues.getInstance()`).
+pub fn global_values() -> &'static Mutex<GlobalValues> {
+    GLOBAL_VALUES.get_or_init(|| Mutex::new(GlobalValues::new()))
 }
 
 /// How a named signal can be set by a test initializer (`init X=value;`),
@@ -346,6 +530,51 @@ impl MonoTracker {
     }
 }
 
+/// Java `Model.BreakDetector`: detects a rising edge on a break input and
+/// enforces the `Cycles` timeout.
+#[derive(Clone, Debug)]
+struct BreakDetector {
+    input: SignalId,
+    label: String,
+    count: u32,
+    last_in: bool,
+    c: u32,
+}
+
+impl BreakDetector {
+    fn new(b: &BreakRef, signals: &[Signal]) -> Self {
+        Self {
+            input: b.input,
+            label: b.label.clone(),
+            count: b.cycles.saturating_mul(2),
+            last_in: signals.get(b.input).is_some_and(Signal::get_bool),
+            c: 0,
+        }
+    }
+
+    fn detected(&mut self, signals: &[Signal]) -> CoreResult<bool> {
+        self.c = self.c.saturating_add(1);
+        if self.c >= self.count {
+            return Err(CoreError::new(format!(
+                "No break detected after {} cycles at break point '{}'.\n        Possibly the number of timeout cycles in the break component should be increased.",
+                self.c, self.label
+            )));
+        }
+        let akt_in = signals.get(self.input).is_some_and(Signal::get_bool);
+        let hit = !self.last_in && akt_in;
+        self.last_in = akt_in;
+        Ok(hit)
+    }
+
+    fn create_info(&self) -> BreakInfo {
+        BreakInfo {
+            steps: self.c,
+            label: Some(self.label.clone()),
+            timeout: false,
+        }
+    }
+}
+
 /// A bus resolves several outputs connected to the same net.
 #[derive(Clone, Debug)]
 pub struct Bus {
@@ -535,6 +764,21 @@ pub struct Model {
     pub stats_entries: Vec<StatsEntry>,
     /// `Reset` elements whose output is released after the first init step.
     pub resets: Vec<ResetRef>,
+    /// Enabled `Break` elements (Java `Model.breaks`).
+    pub breaks: Vec<BreakRef>,
+    br_val: Option<Vec<BreakDetector>>,
+    /// Java `Model.recoverFromOscillation`: use noise during the oscillation
+    /// collecting phase to try to break the loop.
+    pub recover_from_oscillation: bool,
+    oscillation_recovered: bool,
+    /// Java `Model.allowGlobalValues`: publish probe values to
+    /// [`global_values`].
+    pub allow_global_values: bool,
+    global_value_refs: Vec<(String, SignalId)>,
+    /// Optional micro-step cap per `do_step` (`0` = unlimited).
+    pub max_step_count: u32,
+    /// Unique id of this model instance (used by [`GlobalValues`]).
+    pub model_id: u64,
     error: Option<CoreError>,
     error_event: bool,
     rng_state: u64,
@@ -579,6 +823,14 @@ impl Model {
             registered_signals: Vec::new(),
             stats_entries: Vec::new(),
             resets: Vec::new(),
+            breaks: Vec::new(),
+            br_val: None,
+            recover_from_oscillation: false,
+            oscillation_recovered: false,
+            allow_global_values: false,
+            global_value_refs: Vec::new(),
+            max_step_count: 0,
+            model_id: NEXT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             error: None,
             error_event: false,
             rng_state: nanos | 1,
@@ -816,6 +1068,295 @@ impl Model {
                 run_real_time,
             });
         }
+    }
+
+    /// Registers a `Break` element (Java `Model.addBreak`; disabled breaks
+    /// are ignored).
+    pub fn add_break(&mut self, input: SignalId, label: &str, cycles: u32, enabled: bool) {
+        if enabled {
+            self.breaks.push(BreakRef {
+                input,
+                label: label.to_string(),
+                cycles,
+                enabled,
+            });
+        }
+    }
+
+    /// Removes all registered breaks and resets the cached break detectors.
+    pub fn clear_breaks(&mut self) {
+        self.breaks.clear();
+        self.br_val = None;
+    }
+
+    /// Java `Model.isRunToBreakAllowed`: exactly one clock and at least one
+    /// break point.
+    pub fn is_run_to_break_allowed(&self) -> bool {
+        self.clocks.len() == 1 && !self.breaks.is_empty()
+    }
+
+    /// Java `Model.runToBreak()`: toggles the single clock and runs full
+    /// steps until a rising edge at a break point is detected.
+    pub fn run_to_break(&mut self) -> Option<BreakInfo> {
+        self.run_to_break_extra(&[], -1)
+    }
+
+    /// Java `Model.runToBreak(int timeout)`.
+    pub fn run_to_break_timeout(&mut self, timeout: i32) -> Option<BreakInfo> {
+        self.run_to_break_extra(&[], timeout)
+    }
+
+    /// Java `Model.runToBreak(int)` with additional break points (used by the
+    /// interactive GUI breakpoints).
+    pub fn run_to_break_extra(&mut self, extra: &[BreakRef], timeout: i32) -> Option<BreakInfo> {
+        if self.br_val.is_none() {
+            let mut detectors = Vec::new();
+            for b in self.breaks.iter().chain(extra.iter()) {
+                detectors.push(BreakDetector::new(b, &self.signals));
+            }
+            self.br_val = Some(detectors);
+        }
+        let has_breaks = self.br_val.as_ref().is_some_and(|d| !d.is_empty());
+        if !has_breaks {
+            self.do_step();
+            return None;
+        }
+        let clk = self.clocks.first().map(|c| c.id)?;
+        let mut timeout = timeout;
+        while self.state != ModelState::Closed {
+            let v = !self.signals[clk].get_bool();
+            let _ = self.drive(clk, u64::from(v), 0);
+            self.do_step();
+            let mut hit: Option<BreakInfo> = None;
+            if let Some(detectors) = self.br_val.as_mut() {
+                for bd in detectors.iter_mut() {
+                    match bd.detected(&self.signals) {
+                        Ok(true) => hit = Some(bd.create_info()),
+                        Ok(false) => {}
+                        Err(e) => {
+                            self.error_occurred(e);
+                            return None;
+                        }
+                    }
+                }
+            }
+            if let Some(info) = hit {
+                self.br_val = None;
+                return Some(info);
+            }
+            if timeout > 0 {
+                timeout -= 1;
+                if timeout == 0 {
+                    return Some(BreakInfo {
+                        steps: 0,
+                        label: None,
+                        timeout: true,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// Java `Model.runToBreakMicro()`: runs micro steps until a rising edge
+    /// at a break point is detected.
+    pub fn run_to_break_micro(&mut self) -> Option<BreakInfo> {
+        self.run_to_break_micro_extra(&[], -1)
+    }
+
+    /// Java `Model.runToBreakMicro(int timeout)`.
+    pub fn run_to_break_micro_timeout(&mut self, timeout: i32) -> Option<BreakInfo> {
+        self.run_to_break_micro_extra(&[], timeout)
+    }
+
+    /// Java `Model.runToBreakMicro(int)` with additional break points.
+    pub fn run_to_break_micro_extra(
+        &mut self,
+        extra: &[BreakRef],
+        timeout: i32,
+    ) -> Option<BreakInfo> {
+        if self.br_val.is_none() {
+            let mut detectors = Vec::new();
+            for b in self.breaks.iter().chain(extra.iter()) {
+                detectors.push(BreakDetector::new(b, &self.signals));
+            }
+            self.br_val = Some(detectors);
+        }
+        let has_breaks = self.br_val.as_ref().is_some_and(|d| !d.is_empty());
+        if !has_breaks {
+            self.do_step();
+            return None;
+        }
+        let clk = if self.clocks.len() == 1 {
+            Some(self.clocks[0].id)
+        } else {
+            None
+        };
+        let mut timeout = timeout;
+        while self.state != ModelState::Closed {
+            if !self.needs_update() {
+                if let Some(clk) = clk {
+                    let v = !self.signals[clk].get_bool();
+                    let _ = self.drive(clk, u64::from(v), 0);
+                } else {
+                    break;
+                }
+            }
+            let mut detectors = self.br_val.take().unwrap_or_default();
+            let mut was_break: Option<BreakInfo> = None;
+            {
+                let mut check = |m: &Model| -> CoreResult<bool> {
+                    for bd in detectors.iter_mut() {
+                        if bd.detected(&m.signals)? {
+                            was_break = Some(bd.create_info());
+                        }
+                    }
+                    Ok(m.needs_update() && was_break.is_none())
+                };
+                self.step_with_condition(false, &mut check);
+            }
+            if let Some(info) = was_break {
+                self.br_val = None;
+                return Some(info);
+            }
+            self.br_val = Some(detectors);
+            if timeout > 0 {
+                timeout -= 1;
+                if timeout == 0 {
+                    return Some(BreakInfo {
+                        steps: 0,
+                        label: None,
+                        timeout: true,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// Java `Model.setRecoverFromOscillation`.
+    pub fn set_recover_from_oscillation(&mut self, recover: bool) -> &mut Self {
+        self.recover_from_oscillation = recover;
+        self
+    }
+
+    /// Whether oscillation recovery (noise during the collecting phase) is
+    /// enabled.
+    pub fn recover_from_oscillation(&self) -> bool {
+        self.recover_from_oscillation
+    }
+
+    /// Whether the last `do_step` recovered from an oscillation by using
+    /// noise during the collecting phase.
+    pub fn recovered_from_oscillation(&self) -> bool {
+        self.oscillation_recovered
+    }
+
+    /// Sets the maximum number of micro steps one `do_step` may execute
+    /// (`0` = unlimited). Exceeding the limit closes the model with an error.
+    pub fn set_max_step_count(&mut self, max: u32) -> &mut Self {
+        self.max_step_count = max;
+        self
+    }
+
+    /// The configured micro-step cap (`0` = unlimited).
+    pub fn max_step_count(&self) -> u32 {
+        self.max_step_count
+    }
+
+    /// Java `Model.setAllowGlobalValues`.
+    pub fn set_allow_global_values(&mut self, allow: bool) -> &mut Self {
+        self.allow_global_values = allow;
+        self
+    }
+
+    /// Whether global values are published.
+    pub fn allow_global_values(&self) -> bool {
+        self.allow_global_values
+    }
+
+    /// Unique id of this model instance.
+    pub fn model_id(&self) -> u64 {
+        self.model_id
+    }
+
+    /// Java `Model.registerGlobalValue(name, value)`: publishes the signal
+    /// under `name` when [`Model::allow_global_values`] is set.
+    pub fn register_global_value(&mut self, name: &str, signal: SignalId) {
+        if !self.allow_global_values || signal >= self.signals.len() {
+            return;
+        }
+        if let Some(existing) = self.global_value_refs.iter_mut().find(|(n, _)| n == name) {
+            existing.1 = signal;
+        } else {
+            self.global_value_refs.push((name.to_string(), signal));
+        }
+        let value = self.global_value_snapshot(name, signal);
+        if let Ok(mut registry) = global_values().lock() {
+            registry.register(value);
+        }
+    }
+
+    fn global_value_snapshot(&self, name: &str, signal: SignalId) -> GlobalValue {
+        let s = &self.signals[signal];
+        GlobalValue {
+            name: name.to_string(),
+            model_id: self.model_id,
+            signal,
+            bits: s.bits,
+            value: s.value_high_z_zero(),
+            high_z: s.high_z(),
+        }
+    }
+
+    /// Refreshes the process-wide registry with the current signal values.
+    pub fn refresh_global_values(&mut self) {
+        let snapshots: Vec<GlobalValue> = self
+            .global_value_refs
+            .iter()
+            .filter(|(_, sig)| *sig < self.signals.len())
+            .map(|(name, sig)| self.global_value_snapshot(name, *sig))
+            .collect();
+        if snapshots.is_empty() {
+            return;
+        }
+        if let Ok(mut registry) = global_values().lock() {
+            for value in snapshots {
+                registry.update(value);
+            }
+        }
+    }
+
+    /// Current snapshot of the global value `name` (live signal read).
+    pub fn global_value(&self, name: &str) -> Option<GlobalValue> {
+        let (_, signal) = self.global_value_refs.iter().find(|(n, _)| n == name)?;
+        if *signal >= self.signals.len() {
+            return None;
+        }
+        Some(self.global_value_snapshot(name, *signal))
+    }
+
+    /// Current snapshots of all global values published by this model.
+    pub fn global_values(&self) -> Vec<GlobalValue> {
+        self.global_value_refs
+            .iter()
+            .filter(|(_, sig)| *sig < self.signals.len())
+            .map(|(name, sig)| self.global_value_snapshot(name, *sig))
+            .collect()
+    }
+
+    /// Names of all global values published by this model.
+    pub fn global_value_names(&self) -> Vec<String> {
+        self.global_value_refs
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// Numeric value of the global value `name` (for expressions / `P`
+    /// programming).
+    pub fn global_value_u64(&self, name: &str) -> Option<u64> {
+        self.global_value(name).map(|v| v.get_value())
     }
 
     /// Java `Model.setAsyncInfos(AsyncSeq)`: records the async sequential
@@ -1190,17 +1731,44 @@ impl Model {
     }
 
     fn do_step_internal(&mut self, noise: bool) {
+        self.step_with_condition(noise, |m| Ok(m.needs_update()));
+    }
+
+    /// Java `Model.stepWithCondition`: runs micro steps while `cond` holds,
+    /// with oscillation detection and optional recovery.
+    fn step_with_condition<F>(&mut self, noise: bool, mut cond: F)
+    where
+        F: FnMut(&Model) -> CoreResult<bool>,
+    {
         if self.state == ModelState::Closed {
             return;
         }
-        if self.needs_update() {
+        self.oscillation_recovered = false;
+        let first = match cond(self) {
+            Ok(v) => v,
+            Err(e) => {
+                self.error_occurred(e);
+                return;
+            }
+        };
+        if first {
             let mut counter: i32 = 0;
             let mut oscillating: Vec<NodeId> = Vec::new();
             let mut collecting = false;
             let mut step_nodes: Vec<Vec<NodeId>> = Vec::new();
             let mut step_hashes: Vec<u64> = Vec::new();
             let mut monotonic: Vec<MonoTracker> = Vec::new();
-            while self.needs_update() && self.state != ModelState::Closed {
+            loop {
+                let next = match cond(self) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.error_occurred(e);
+                        return;
+                    }
+                };
+                if !next || self.state == ModelState::Closed {
+                    break;
+                }
                 let c = counter;
                 counter += 1;
                 if c > self.oscillation_detection_counter as i32 {
@@ -1236,10 +1804,20 @@ impl Model {
                     for (tracker, signal) in monotonic.iter_mut().zip(self.signals.iter()) {
                         tracker.observe(signal.value, signal.high_z);
                     }
-                    self.do_micro_step(noise);
+                    self.do_micro_step(noise || self.recover_from_oscillation);
                 } else {
                     self.do_micro_step(noise);
                 }
+                if self.max_step_count > 0 && counter >= self.max_step_count as i32 {
+                    self.error_occurred(CoreError::new(format!(
+                        "Maximum number of steps ({}) exceeded.",
+                        self.max_step_count
+                    )));
+                    return;
+                }
+            }
+            if collecting && self.state != ModelState::Closed && !self.needs_update() {
+                self.oscillation_recovered = true;
             }
         } else if self.state != ModelState::Closed {
             // Java fires CHECKBURN here to detect shorts on directly connected inputs.
@@ -1743,5 +2321,342 @@ mod tests {
         m.init_noise(false);
         assert!(m.error().is_some());
         assert!(m.error().unwrap().message.contains("short circuit"));
+    }
+
+    struct ToggleOnRisingNode {
+        clk: SignalId,
+        q: SignalId,
+        last_clk: bool,
+        cached_clk: bool,
+        cached_q: bool,
+    }
+
+    impl Node for ToggleOnRisingNode {
+        fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+            self.cached_clk = signals[self.clk].get_bool();
+            self.cached_q = signals[self.q].get_bool();
+            Ok(())
+        }
+        fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+            if !self.last_clk && self.cached_clk {
+                ctx.set(signals, self.q, u64::from(!self.cached_q))?;
+            }
+            self.last_clk = self.cached_clk;
+            Ok(())
+        }
+    }
+
+    fn break_model(cycles: u32, enabled: bool) -> Model {
+        let mut m = Model::new();
+        let clk = m.new_signal("clk", 1);
+        let q = m.new_signal("q", 1);
+        m.add_node(
+            &[clk],
+            Box::new(ToggleOnRisingNode {
+                clk,
+                q,
+                last_clk: false,
+                cached_clk: false,
+                cached_q: false,
+            }),
+        );
+        m.add_clock(clk, "C", None, 1000, true);
+        m.add_break(q, "B1", cycles, enabled);
+        m.init_noise(false);
+        m
+    }
+
+    #[test]
+    fn run_to_break_micro_detects_rising_edge_and_clears() {
+        let mut m = break_model(100, true);
+        assert!(m.is_run_to_break_allowed());
+        let info = m.run_to_break_micro().expect("break detected");
+        assert!(!info.is_timeout());
+        assert_eq!(info.label(), Some("B1"));
+        assert!(info.steps() >= 1);
+        assert_eq!(m.signals[1].value, 1);
+        // The detector cache is cleared after a hit; a second run waits for
+        // the next rising edge.
+        let info2 = m.run_to_break_micro().expect("second break detected");
+        assert_eq!(info2.label(), Some("B1"));
+        assert_eq!(m.signals[1].value, 1);
+        assert!(m.error().is_none());
+    }
+
+    #[test]
+    fn run_to_break_full_step_detects_rising_edge() {
+        let mut m = break_model(100, true);
+        let info = m.run_to_break().expect("break detected");
+        assert_eq!(info.label(), Some("B1"));
+        assert_eq!(info.steps(), 1);
+        assert_eq!(m.signals[1].value, 1);
+    }
+
+    #[test]
+    fn run_to_break_timeout_and_disabled_and_cleared() {
+        // A break input that never rises times out after cycles * 2 checks.
+        let mut m = break_model(1, true);
+        let info = m.run_to_break_micro();
+        assert!(info.is_none());
+        assert_eq!(
+            m.error().map(|e| e.message.as_str()),
+            Some(
+                "No break detected after 2 cycles at break point 'B1'.\n        Possibly the number of timeout cycles in the break component should be increased."
+            )
+        );
+        assert!(!m.is_running());
+
+        // Disabled breaks are not registered.
+        let mut disabled = break_model(100, false);
+        assert!(disabled.breaks.is_empty());
+        assert!(!disabled.is_run_to_break_allowed());
+        assert!(disabled.run_to_break_micro().is_none());
+        assert!(disabled.error().is_none());
+
+        // Clearing removes registered breaks and cached detectors.
+        let mut cleared = break_model(100, true);
+        assert!(!cleared.breaks.is_empty());
+        cleared.clear_breaks();
+        assert!(cleared.breaks.is_empty());
+        assert!(!cleared.is_run_to_break_allowed());
+        assert!(cleared.run_to_break_micro().is_none());
+    }
+
+    #[test]
+    fn run_to_break_extra_breakpoints_are_detected() {
+        let mut m = break_model(100, false);
+        let q = 1;
+        let extra = [BreakRef {
+            input: q,
+            label: "gui".into(),
+            cycles: u32::MAX,
+            enabled: true,
+        }];
+        let info = m
+            .run_to_break_micro_extra(&extra, -1)
+            .expect("extra break detected");
+        assert_eq!(info.label(), Some("gui"));
+        assert_eq!(m.signals[q].value, 1);
+    }
+
+    #[test]
+    fn run_to_break_timeout_parameter_returns_timeout_info() {
+        let mut m = Model::new();
+        let clk = m.new_signal("clk", 1);
+        let zero = m.new_signal("zero", 1);
+        m.add_clock(clk, "C", None, 1000, true);
+        m.add_break(zero, "B1", 100, true);
+        m.init_noise(false);
+        let info = m.run_to_break_micro_timeout(1).expect("timeout info");
+        assert!(info.is_timeout());
+        assert_eq!(info.steps(), 0);
+        assert!(info.label().is_none());
+        assert!(m.is_running());
+    }
+
+    #[test]
+    fn max_step_count_closes_model_with_error() {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 1);
+        m.add_node(
+            &[a],
+            Box::new(NotNode {
+                input: a,
+                output: a,
+                cached: 0,
+            }),
+        );
+        m.signals[a].apply(1, 0).unwrap();
+        m.oscillation_detection_counter = 1000;
+        m.set_max_step_count(5);
+        assert_eq!(m.max_step_count(), 5);
+        m.init_noise(false);
+        assert_eq!(
+            m.error().map(|e| e.message.as_str()),
+            Some("Maximum number of steps (5) exceeded.")
+        );
+        assert!(!m.is_running());
+
+        // A stable model within the limit is unaffected.
+        let mut ok = Model::new();
+        let x = ok.new_signal("x", 1);
+        let y = ok.new_signal("y", 1);
+        ok.add_node(
+            &[x],
+            Box::new(NotNode {
+                input: x,
+                output: y,
+                cached: 0,
+            }),
+        );
+        ok.set_max_step_count(5);
+        ok.init_noise(false);
+        assert!(ok.error().is_none());
+        assert_eq!(ok.signals[y].value, 1);
+    }
+
+    struct GlobalListener {
+        seen: std::sync::Arc<Mutex<Vec<(String, u64)>>>,
+    }
+
+    impl GlobalValueListener for GlobalListener {
+        fn value_created(&mut self, name: &str, value: &GlobalValue) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((name.to_string(), value.get_value()));
+        }
+    }
+
+    #[test]
+    fn global_values_register_refresh_and_listen() {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 8);
+        let name = format!("probe_{}", m.model_id());
+        m.set_allow_global_values(true);
+        assert!(m.allow_global_values());
+        m.register_global_value(&name, a);
+        assert_eq!(m.global_value_u64(&name), Some(0));
+        assert_eq!(m.global_value_names(), vec![name.clone()]);
+        m.drive(a, 0x2A, 0).unwrap();
+        assert_eq!(m.global_value_u64(&name), Some(0x2A));
+        let snap = m.global_value(&name).unwrap();
+        assert_eq!(snap.bits, 8);
+        assert_eq!(snap.value_high_z_zero(), 0x2A);
+        assert!(!snap.is_high_z());
+        assert_eq!(m.global_values().len(), 1);
+
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let listener_id = global_values()
+            .lock()
+            .unwrap()
+            .add_listener(Box::new(GlobalListener { seen: seen.clone() }));
+        m.refresh_global_values();
+        assert_eq!(
+            global_values().lock().unwrap().value(&name),
+            Some(0x2A),
+            "refresh updates the process-wide registry"
+        );
+        let name2 = format!("probe2_{}", m.model_id());
+        let b = m.new_signal("b", 4);
+        m.register_global_value(&name2, b);
+        assert_eq!(
+            seen.lock().unwrap().last().cloned(),
+            Some((name2.clone(), 0))
+        );
+        assert!(global_values().lock().unwrap().remove_listener(listener_id));
+        global_values().lock().unwrap().clear_model(m.model_id());
+        assert!(global_values().lock().unwrap().get(&name).is_none());
+        assert!(global_values().lock().unwrap().get(&name2).is_none());
+    }
+
+    #[test]
+    fn global_values_require_allow_flag() {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 1);
+        let name = format!("denied_{}", m.model_id());
+        m.register_global_value(&name, a);
+        assert!(m.global_value(&name).is_none());
+        assert!(global_values().lock().unwrap().get(&name).is_none());
+    }
+
+    struct RecoverInverter {
+        a: SignalId,
+        stop: SignalId,
+        wrote: std::rc::Rc<std::cell::Cell<bool>>,
+        cached_a: u64,
+        cached_stop: u64,
+    }
+
+    impl Node for RecoverInverter {
+        fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+            self.wrote.set(false);
+            self.cached_a = signals[self.a].get_value();
+            self.cached_stop = signals[self.stop].get_value();
+            Ok(())
+        }
+        fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+            let v = if self.cached_stop != 0 {
+                0
+            } else {
+                (!self.cached_a) & 1
+            };
+            ctx.set(signals, self.a, v)?;
+            self.wrote.set(true);
+            Ok(())
+        }
+    }
+
+    struct RecoverBreaker {
+        a: SignalId,
+        stop: SignalId,
+        wrote: std::rc::Rc<std::cell::Cell<bool>>,
+        saw_write: bool,
+        cached_stop: u64,
+    }
+
+    impl Node for RecoverBreaker {
+        fn read(&mut self, signals: &[Signal]) -> CoreResult<()> {
+            self.saw_write = self.wrote.get();
+            self.cached_stop = signals[self.stop].get_value();
+            Ok(())
+        }
+        fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+            if self.cached_stop == 0 && self.saw_write {
+                ctx.set(signals, self.stop, 1)?;
+                ctx.set(signals, self.a, 0)?;
+                self.wrote.set(false);
+            }
+            Ok(())
+        }
+    }
+
+    fn recover_model(recover: bool) -> Model {
+        let mut m = Model::new();
+        let a = m.new_signal("a", 1);
+        let stop = m.new_signal("stop", 1);
+        let wrote = std::rc::Rc::new(std::cell::Cell::new(false));
+        m.add_node(
+            &[a, stop],
+            Box::new(RecoverInverter {
+                a,
+                stop,
+                wrote: wrote.clone(),
+                cached_a: 0,
+                cached_stop: 0,
+            }),
+        );
+        m.add_node(
+            &[a, stop],
+            Box::new(RecoverBreaker {
+                a,
+                stop,
+                wrote,
+                saw_write: false,
+                cached_stop: 0,
+            }),
+        );
+        m.signals[a].apply(1, 0).unwrap();
+        m.oscillation_detection_counter = 10;
+        m.set_recover_from_oscillation(recover);
+        m.set_noise_seed(Some(1));
+        m.init_noise(false);
+        m
+    }
+
+    #[test]
+    fn recover_from_oscillation_uses_noise_and_stabilizes() {
+        let recovered = recover_model(true);
+        assert!(recovered.error().is_none(), "{:?}", recovered.error());
+        assert!(recovered.recovered_from_oscillation());
+        assert_eq!(recovered.signals[1].value, 1);
+        assert!(recovered.is_running());
+
+        let oscillating = recover_model(false);
+        assert_eq!(
+            oscillating.error().map(|e| e.message.as_str()),
+            Some("Logic seems to oscillate.")
+        );
+        assert!(!oscillating.recovered_from_oscillation());
     }
 }

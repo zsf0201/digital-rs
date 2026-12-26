@@ -6,6 +6,7 @@
 //! against the current circuit and shows per-row results.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use digital_core::attrs::AttrValue;
 use digital_formats::library::Library;
@@ -23,7 +24,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::skin;
-use crate::test_runner_view::{CaseRunOutcome, CaseStatus, run_case_with_label};
+use crate::test_runner_view::{CaseRunOutcome, CaseStatus, count_test_rows, run_case_with_label};
 use crate::text_input::{TextInput, TextInputEvent};
 
 /// Overlay width as a multiple of `layout.palette_width`.
@@ -1697,6 +1698,12 @@ pub enum TestEditorViewEvent {
     Apply(String),
     /// All test cases (including labels/enabled flags) were applied.
     ApplyCases(Vec<TestCaseDraft>),
+    /// A result row was clicked: restore the circuit state at `row` (0-based
+    /// flat row index across the enabled test cases).
+    RestoreRow {
+        file: Option<PathBuf>,
+        row: usize,
+    },
 }
 
 /// Testcase editor view controller.
@@ -2003,6 +2010,32 @@ impl TestEditorView {
         cx.notify();
     }
 
+    /// Emits [`TestEditorViewEvent::RestoreRow`] for a result row of the case
+    /// at `case_index`.
+    pub fn restore_row(&mut self, case_index: usize, row: usize, cx: &mut Context<Self>) -> bool {
+        let Some((file, row)) = self.restore_row_inner(case_index, row) else {
+            return false;
+        };
+        cx.emit(TestEditorViewEvent::RestoreRow { file, row });
+        true
+    }
+
+    fn restore_row_inner(
+        &mut self,
+        case_index: usize,
+        row: usize,
+    ) -> Option<(Option<PathBuf>, usize)> {
+        let circuit = self.state.circuit.as_ref()?;
+        let flat = flat_row_index_for(
+            circuit,
+            &self.state.library,
+            &self.state.cases,
+            case_index,
+            row,
+        )?;
+        Some((None, flat))
+    }
+
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
@@ -2054,7 +2087,39 @@ fn case_detail_text(lang: Language, result: &CaseRunOutcome) -> String {
     }
 }
 
-fn render_case_detail(theme: &Theme, lang: Language, result: &CaseRunOutcome) -> Div {
+fn flat_row_index_for(
+    circuit: &CircuitData,
+    library: &Library,
+    cases: &[TestCaseDraft],
+    case_index: usize,
+    row: usize,
+) -> Option<usize> {
+    let case = cases.get(case_index)?;
+    if !case.enabled {
+        return None;
+    }
+    let mut flat = 0usize;
+    for (index, draft) in cases.iter().enumerate() {
+        if !draft.enabled {
+            continue;
+        }
+        let generic = draft.generic.as_deref().filter(|s| !s.is_empty());
+        let count = count_test_rows(circuit, library, &draft.source, generic).ok()?;
+        if index == case_index {
+            return (row < count).then_some(flat + row);
+        }
+        flat += count;
+    }
+    None
+}
+
+fn render_case_detail(
+    theme: &Theme,
+    lang: Language,
+    result: &CaseRunOutcome,
+    case_index: usize,
+    cx: &mut Context<TestEditorView>,
+) -> Div {
     let tokens = &theme.tokens;
     let mut detail = div()
         .flex()
@@ -2136,12 +2201,13 @@ fn render_case_detail(theme: &Theme, lang: Language, result: &CaseRunOutcome) ->
         );
     detail = detail.child(header);
     let visible = result.rows.len().min(MAX_RESULT_ROWS);
-    for row in &result.rows[..visible] {
+    for (row_index, row) in result.rows[..visible].iter().enumerate() {
         let color = if row.passed { tokens.ok } else { tokens.err };
         let values = row.values.join(" ");
         let description = row.description.clone().unwrap_or_default();
         detail = detail.child(
             div()
+                .id(format!("test-editor-result-row-{case_index}-{row_index}"))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -2151,6 +2217,11 @@ fn render_case_detail(theme: &Theme, lang: Language, result: &CaseRunOutcome) ->
                 .border_b_1()
                 .border_color(tokens.line)
                 .text_size(px(theme.sizes.xs))
+                .cursor_pointer()
+                .hover(|style| style.bg(tokens.hover))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.restore_row(case_index, row_index, cx);
+                }))
                 .child(
                     div()
                         .w(px(theme.layout.row * ROW_NUM_WIDTH_ROWS))
@@ -2600,7 +2671,13 @@ impl Render for TestEditorView {
                 results_panel = results_panel.child(row);
             }
             if let Some(Some(result)) = self.state.results.get(self.state.selected) {
-                results_panel = results_panel.child(render_case_detail(&theme, lang, result));
+                results_panel = results_panel.child(render_case_detail(
+                    &theme,
+                    lang,
+                    result,
+                    self.state.selected,
+                    cx,
+                ));
             }
         }
         root.child(results_panel)
@@ -2873,5 +2950,38 @@ mod tests {
         let text = "ab\ncd";
         assert_eq!(clamp_range(text, 1..3), 1..3);
         assert_eq!(clamp_range(text, 99..120), 5..5);
+    }
+
+    #[test]
+    fn flat_row_index_skips_disabled_and_counts_expansion() {
+        let circuit = circuit();
+        let library = Library::empty();
+        let mut disabled = TestCaseDraft::new("off", "A Y\n0 0\n");
+        disabled.enabled = false;
+        let cases = vec![
+            TestCaseDraft::new("first", "A Y\n0 0\n1 1\n"),
+            disabled,
+            TestCaseDraft::new("second", "A Y\nX 0\n"),
+        ];
+        assert_eq!(
+            flat_row_index_for(&circuit, &library, &cases, 0, 0),
+            Some(0)
+        );
+        assert_eq!(
+            flat_row_index_for(&circuit, &library, &cases, 0, 1),
+            Some(1)
+        );
+        assert_eq!(flat_row_index_for(&circuit, &library, &cases, 0, 2), None);
+        assert_eq!(flat_row_index_for(&circuit, &library, &cases, 1, 0), None);
+        assert_eq!(
+            flat_row_index_for(&circuit, &library, &cases, 2, 0),
+            Some(2)
+        );
+        assert_eq!(
+            flat_row_index_for(&circuit, &library, &cases, 2, 1),
+            Some(3)
+        );
+        assert_eq!(flat_row_index_for(&circuit, &library, &cases, 2, 2), None);
+        assert_eq!(flat_row_index_for(&circuit, &library, &cases, 9, 0), None);
     }
 }

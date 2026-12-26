@@ -15,6 +15,7 @@
 
 pub mod abi;
 pub mod error;
+pub mod examples;
 pub mod manifest;
 pub mod node;
 pub mod registry;
@@ -25,6 +26,7 @@ pub use abi::{
     PinSpec,
 };
 pub use error::{PluginError, PluginResult, TimeoutKind};
+pub use examples::{AND_GATE, COUNTER, EXAMPLES, ExamplePlugin, example};
 pub use manifest::{
     Capability, CapabilitySet, ManifestError, PluginManifest, load_manifest, parse_manifest,
 };

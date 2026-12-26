@@ -1,0 +1,7 @@
+[plugin]
+name = "Counter"
+version = "1.0.0"
+author = "Digital-RS"
+description = "Official example plugin: 8-bit synchronous counter with enable and reset"
+abi = 1
+capabilities = []

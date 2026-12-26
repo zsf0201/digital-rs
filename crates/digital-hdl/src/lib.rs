@@ -40,16 +40,18 @@ impl std::error::Error for HdlError {}
 pub use external::{
     ApplicationType, ExternalSpec, Port, PortDefinition, StdIoInterface, create_verilog,
     create_vhdl, ensure_consistency, external_pins, start_external_from_attrs,
+    start_process_with_timeout,
 };
 pub use model::{
     ClockIntegrator, ClockIntegratorGeneric, Direction, Expr, HDLCircuit, HDLModel, HDLNet,
     HDLNode, HDLPort, NodeKind, Renaming,
 };
 pub use toolchain::{
-    Command, Configuration, FileToCreate, HdlTools, compile_and_simulate_verilog,
-    compile_and_simulate_vhdl, find_ghdl, find_iverilog, find_vvp, ghdl_analyze, ghdl_elaborate,
-    ghdl_simulate, iverilog_compile, require_ghdl, require_iverilog, run_ghdl, run_iverilog,
-    run_tool, run_vvp, vvp_simulate,
+    Command, Configuration, FileToCreate, HdlToolMenuItem, HdlTools, ToolchainMenu,
+    ToolchainMenuItem, compile_and_simulate_verilog, compile_and_simulate_vhdl, find_ghdl,
+    find_iverilog, find_vvp, ghdl_analyze, ghdl_elaborate, ghdl_simulate, iverilog_compile,
+    load_toolchain, load_toolchain_menu, require_ghdl, require_iverilog, run_ghdl, run_iverilog,
+    run_tool, run_vvp, set_tool_paths, tool_paths, vvp_simulate,
 };
 pub use verilog::{VerilogRenaming, export_verilog_with_clock, generate_verilog};
 pub use vhdl::{VHDLRenaming, export_vhdl_with_clock, generate_vhdl};

@@ -387,6 +387,99 @@ pub static ICONS: &[(&str, &[u8])] = &[
             r##"<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>"##
         ),
     ),
+    // --- component library element glyphs --------------------------------
+    (
+        "elem.and",
+        line_icon!(
+            r##"<path d="M2 9h4M2 15h4M6 6h6a6 6 0 0 1 0 12H6zM18 12h4"/>"##
+        ),
+    ),
+    (
+        "elem.nand",
+        line_icon!(
+            r##"<path d="M2 9h4M2 15h4M6 6h5a6 6 0 0 1 0 12H6zM17 12h1M21 12h1"/><circle cx="19" cy="12" r="2"/>"##
+        ),
+    ),
+    (
+        "elem.or",
+        line_icon!(
+            r##"<path d="M2 9h4M2 15h4M6 6c2 4 2 8 0 12M6 6c6 0 10 2 12 6-2 4-6 6-12 6M18 12h4"/>"##
+        ),
+    ),
+    (
+        "elem.nor",
+        line_icon!(
+            r##"<path d="M2 9h3M2 15h3M5 6c2 4 2 8 0 12M5 6c6 0 10 2 12 6-2 4-6 6-12 6M17 12h1M21 12h1"/><circle cx="19" cy="12" r="2"/>"##
+        ),
+    ),
+    (
+        "elem.xor",
+        line_icon!(
+            r##"<path d="M2 9h3M2 15h3M4 6c2 4 2 8 0 12M7 6c2 4 2 8 0 12M7 6c6 0 10 2 12 6-2 4-6 6-12 6M19 12h3"/>"##
+        ),
+    ),
+    (
+        "elem.xnor",
+        line_icon!(
+            r##"<path d="M2 9h2M2 15h2M3 6c2 4 2 8 0 12M6 6c2 4 2 8 0 12M6 6c6 0 10 2 12 6-2 4-6 6-12 6M18 12h1M22 12h0"/><circle cx="20" cy="12" r="2"/>"##
+        ),
+    ),
+    (
+        "elem.not",
+        line_icon!(
+            r##"<path d="M2 12h4M6 6l10 6-10 6zM16 12h1M21 12h1"/><circle cx="19" cy="12" r="2"/>"##
+        ),
+    ),
+    (
+        "elem.buffer",
+        line_icon!(r##"<path d="M2 12h4M6 6l10 6-10 6zM16 12h6"/>"##),
+    ),
+    (
+        "elem.io",
+        line_icon!(r##"<path d="M3 12h14M12 7l5 5-5 5M19 6v12"/>"##),
+    ),
+    (
+        "elem.led",
+        line_icon!(
+            r##"<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1.5 1.5M16.5 16.5L18 18M18 6l-1.5 1.5M7.5 16.5L6 18"/>"##
+        ),
+    ),
+    (
+        "elem.clock",
+        line_icon!(r##"<path d="M2 15h4V9h4v6h4V9h4v6h4"/>"##),
+    ),
+    (
+        "elem.const",
+        line_icon!(r##"<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M12 9v6M10 11l2-2"/>"##),
+    ),
+    (
+        "elem.ground",
+        line_icon!(r##"<path d="M12 4v8M6 12h12M8 16h8M10 20h4"/>"##),
+    ),
+    (
+        "elem.pull",
+        line_icon!(r##"<path d="M12 3v6M12 15v6M9 9h6v6H9z"/>"##),
+    ),
+    (
+        "elem.arithmetic",
+        line_icon!(r##"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8M12 8v8"/>"##),
+    ),
+    (
+        "elem.mux",
+        line_icon!(r##"<path d="M4 5h16l-5 7 5 7H4l5-7z"/>"##),
+    ),
+    (
+        "elem.splitter",
+        line_icon!(r##"<path d="M3 12h6M9 12l6-5h5M9 12l6 5h5"/>"##),
+    ),
+    (
+        "elem.flipflop",
+        line_icon!(r##"<rect x="5" y="5" width="14" height="14" rx="1.5"/><path d="M5 9l3 3-3 3"/>"##),
+    ),
+    (
+        "elem.switch",
+        line_icon!(r##"<path d="M4 16l12-8M16 8h4M4 16h4"/><circle cx="8" cy="16" r="1.5"/>"##),
+    ),
 ];
 
 /// Raw SVG bytes for `name`, if the icon exists.

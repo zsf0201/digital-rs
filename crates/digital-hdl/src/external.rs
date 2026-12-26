@@ -2,19 +2,13 @@
 //! (port of `core.extern.*`).
 
 use crate::HdlError;
-use crate::template::{eval_verilog_stdio_template, eval_vhdl_stdio_template};
 use digital_components::pins::{ElemPin, external_ports, generic_pins};
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::model::{CoreError, Pull};
 use digital_formats::DigElement;
-use digital_hgs::Vm;
-use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -965,6 +959,21 @@ pub fn start_process(dir: Option<&Path>, args: &[String]) -> Result<String, HdlE
     Ok(text)
 }
 
+/// Like [`start_process`] but kills the process after `timeout_secs` seconds
+/// (Java `OSExecute.setTimeOutSec`; `<= 0` waits indefinitely).
+pub fn start_process_with_timeout(
+    dir: Option<&Path>,
+    args: &[String],
+    timeout_secs: i32,
+) -> Result<String, HdlError> {
+    let timeout = if timeout_secs > 0 {
+        Some(Duration::from_secs(timeout_secs as u64))
+    } else {
+        None
+    };
+    digital_components::external::run_process(dir, args, timeout).map_err(HdlError::new)
+}
+
 pub fn remove_folder(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -983,35 +992,20 @@ pub fn join_strings(strings: &[String]) -> Option<String> {
     if sb.is_empty() { None } else { Some(sb) }
 }
 
-fn temp_dir(prefix: &str) -> PathBuf {
-    use std::sync::atomic::AtomicU64;
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("{prefix}{}_{}_{}", std::process::id(), nanos, n));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 pub fn create_vhdl(
     label: &str,
     code: &str,
     inputs: &PortDefinition,
     outputs: &PortDefinition,
-    root: Option<&Path>,
+    _root: Option<&Path>,
 ) -> Result<String, HdlError> {
-    let mut vm = Vm::new();
-    eval_vhdl_stdio_template(
+    digital_components::external::create_vhdl_wrapper(
         label,
         code,
         &inputs.as_pairs(),
         &outputs.as_pairs(),
-        root,
-        &mut vm,
     )
+    .map_err(HdlError::new)
 }
 
 pub fn create_verilog(
@@ -1019,17 +1013,15 @@ pub fn create_verilog(
     code: &str,
     inputs: &PortDefinition,
     outputs: &PortDefinition,
-    root: Option<&Path>,
+    _root: Option<&Path>,
 ) -> Result<String, HdlError> {
-    let mut vm = Vm::new();
-    eval_verilog_stdio_template(
+    digital_components::external::create_verilog_wrapper(
         label,
         code,
         &inputs.as_pairs(),
         &outputs.as_pairs(),
-        root,
-        &mut vm,
     )
+    .map_err(HdlError::new)
 }
 
 pub fn create_vhdl_file(
@@ -1037,14 +1029,15 @@ pub fn create_vhdl_file(
     code: &str,
     inputs: &PortDefinition,
     outputs: &PortDefinition,
-    root: Option<&Path>,
+    _root: Option<&Path>,
 ) -> Result<PathBuf, HdlError> {
-    let dir = temp_dir("digital_vhdl_");
-    let file = dir.join(format!("{label}.vhdl"));
-    let text = create_vhdl(label, code, inputs, outputs, root)?;
-    std::fs::write(&file, text)
-        .map_err(|e| HdlError::new(format!("error writing {}: {e}", file.display())))?;
-    Ok(file)
+    digital_components::external::create_vhdl_file(
+        label,
+        code,
+        &inputs.as_pairs(),
+        &outputs.as_pairs(),
+    )
+    .map_err(HdlError::new)
 }
 
 pub fn create_verilog_file(
@@ -1052,14 +1045,15 @@ pub fn create_verilog_file(
     code: &str,
     inputs: &PortDefinition,
     outputs: &PortDefinition,
-    root: Option<&Path>,
+    _root: Option<&Path>,
 ) -> Result<PathBuf, HdlError> {
-    let dir = temp_dir("digital_verilog_");
-    let file = dir.join(format!("{label}.v"));
-    let text = create_verilog(label, code, inputs, outputs, root)?;
-    std::fs::write(&file, text)
-        .map_err(|e| HdlError::new(format!("error writing {}: {e}", file.display())))?;
-    Ok(file)
+    digital_components::external::create_verilog_file(
+        label,
+        code,
+        &inputs.as_pairs(),
+        &outputs.as_pairs(),
+    )
+    .map_err(HdlError::new)
 }
 
 // ---------------------------------------------------------------------------
@@ -1124,114 +1118,34 @@ pub fn parse_values(line: &str, bits: &[u32]) -> Result<Vec<(u64, u64)>, HdlErro
 }
 
 pub struct StdIoInterface {
-    child: Child,
-    stdin: ChildStdin,
-    rx: Receiver<String>,
-    console: Arc<Mutex<VecDeque<String>>>,
-    #[allow(dead_code)]
-    terminated: Arc<AtomicBool>,
-    timeout: Duration,
+    inner: digital_components::external::StdIoProcess,
 }
 
 impl StdIoInterface {
-    pub fn new(mut child: Child) -> Result<Self, HdlError> {
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| HdlError::new("could not open stdin"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| HdlError::new("could not open stdout"))?;
-        let console: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
-        let terminated = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let console_thread = console.clone();
-        let terminated_thread = terminated.clone();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                let Ok(line) = line else { break };
-                {
-                    let mut c = console_thread.lock().unwrap();
-                    c.push_back(line.clone());
-                    while c.len() > 30 {
-                        c.pop_front();
-                    }
-                }
-                if line.starts_with(STDIO_PREFIX) {
-                    let _ = tx.send(line);
-                }
-            }
-            terminated_thread.store(true, Ordering::SeqCst);
-        });
-        Ok(StdIoInterface {
-            child,
-            stdin,
-            rx,
-            console,
-            terminated,
-            timeout: Duration::from_secs(5),
-        })
+    pub fn new(child: Child) -> Result<Self, HdlError> {
+        digital_components::external::StdIoProcess::new(child)
+            .map(|inner| StdIoInterface { inner })
+            .map_err(HdlError::new)
     }
 
     pub fn console_out(&self) -> String {
-        let c = self.console.lock().unwrap();
-        let mut s = String::new();
-        for line in c.iter() {
-            s.push_str(line);
-            s.push('\n');
-        }
-        s
+        self.inner.console_out()
     }
 
     pub fn console_out_no_warn(&self) -> String {
-        self.console_out()
+        self.inner.console_out_no_warn()
     }
 
     pub fn write_values(&mut self, values: &[(u64, u64, u32)]) -> Result<(), HdlError> {
-        let text = format_values(values);
-        self.stdin
-            .write_all(text.as_bytes())
-            .and_then(|_| self.stdin.flush())
-            .map_err(|e| {
-                HdlError::new(format!(
-                    "Error writing to stdout: {}\n{e}",
-                    self.console_out()
-                ))
-            })
+        self.inner.write_values(values).map_err(HdlError::new)
     }
 
     pub fn read_values(&mut self, bits: &[u32]) -> Result<Vec<(u64, u64)>, HdlError> {
-        let line = match self.rx.recv_timeout(self.timeout) {
-            Ok(l) => l,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(HdlError::new(format!(
-                    "Timeout reading data! {}",
-                    self.console_out()
-                )));
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(HdlError::new(format!(
-                    "Process terminated unexpectedly! {}",
-                    self.console_out_no_warn()
-                )));
-            }
-        };
-        parse_values(&line, bits)
+        self.inner.read_values(bits).map_err(HdlError::new)
     }
 
     pub fn close(&mut self) -> Result<(), HdlError> {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        Ok(())
-    }
-}
-
-impl Drop for StdIoInterface {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.inner.close().map_err(HdlError::new)
     }
 }
 
@@ -1301,8 +1215,8 @@ impl ExternalSpec {
         let app_type = ApplicationType::parse(&attrs.string_or("applicationType", "Generic"));
         let ghdl_options = attrs.string_or("ghdlOptions", "--std=08 --ieee=synopsys");
         let iverilog_options = attrs.string_or("iverilogOptions", "");
-        let ghdl_path = std::env::var("GHDL").ok().map(PathBuf::from);
-        let iverilog_path = std::env::var("IVERILOG").ok().map(PathBuf::from);
+        let ghdl_path = digital_components::external::find_ghdl();
+        let iverilog_path = digital_components::external::find_iverilog();
         Ok(ExternalSpec {
             label,
             code,
@@ -1346,7 +1260,7 @@ impl ExternalSpec {
         let ghdl = self
             .ghdl_path
             .clone()
-            .or_else(|| find_in_path("ghdl"))
+            .or_else(digital_components::external::find_ghdl)
             .unwrap_or_else(|| PathBuf::from("ghdl"));
         let file = create_vhdl_file(&self.label, &self.code, &self.inputs, &self.outputs, root)?;
         let dir = file.parent().map(|p| p.to_path_buf());
@@ -1397,14 +1311,15 @@ impl ExternalSpec {
         let iverilog = self
             .iverilog_path
             .clone()
-            .or_else(|| find_in_path("iverilog"))
+            .or_else(digital_components::external::find_iverilog)
             .unwrap_or_else(|| PathBuf::from("iverilog"));
-        let vvp = find_in_path("vvp").unwrap_or_else(|| {
-            iverilog
-                .parent()
-                .map(|p| p.join("vvp"))
-                .unwrap_or_else(|| PathBuf::from("vvp"))
-        });
+        let vvp =
+            digital_components::external::find_vvp_for(Some(&iverilog)).unwrap_or_else(|| {
+                iverilog
+                    .parent()
+                    .map(|p| p.join("vvp"))
+                    .unwrap_or_else(|| PathBuf::from("vvp"))
+            });
         let file = create_verilog_file(&self.label, &self.code, &self.inputs, &self.outputs, root)?;
         let dir = file.parent().map(|p| p.to_path_buf());
         let out_name = format!("{}.out", self.label);
@@ -1466,7 +1381,7 @@ impl ExternalSpec {
                 let ghdl = self
                     .ghdl_path
                     .clone()
-                    .or_else(|| find_in_path("ghdl"))
+                    .or_else(digital_components::external::find_ghdl)
                     .unwrap_or_else(|| PathBuf::from("ghdl"));
                 let file =
                     create_vhdl_file(&self.label, &self.code, &self.inputs, &self.outputs, root)?;
@@ -1497,7 +1412,7 @@ impl ExternalSpec {
                 let iverilog = self
                     .iverilog_path
                     .clone()
-                    .or_else(|| find_in_path("iverilog"))
+                    .or_else(digital_components::external::find_iverilog)
                     .unwrap_or_else(|| PathBuf::from("iverilog"));
                 let file = create_verilog_file(
                     &self.label,
@@ -1549,4 +1464,92 @@ pub fn read_to_string(path: &Path) -> Result<String, HdlError> {
     f.read_to_string(&mut s)
         .map_err(|e| HdlError::new(format!("could not read {}: {e}", path.display())))?;
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template::{eval_verilog_stdio_template, eval_vhdl_stdio_template};
+    use crate::toolchain::attrs_from_pairs;
+    use digital_hgs::Vm;
+
+    #[test]
+    fn wrappers_match_stdio_template_evaluator() {
+        let inputs = PortDefinition::parse("a:4,b");
+        let outputs = PortDefinition::parse("y:8");
+        let vhdl_code = "entity foo is port (a : in std_logic_vector(3 downto 0); b : in std_logic; y : out std_logic_vector(7 downto 0)); end foo;";
+        let verilog_code = "module foo(input [3:0] a, input b, output [7:0] y); endmodule";
+        let mut vm = Vm::new();
+        let expected_vhdl = eval_vhdl_stdio_template(
+            "foo",
+            vhdl_code,
+            &inputs.as_pairs(),
+            &outputs.as_pairs(),
+            None,
+            &mut vm,
+        )
+        .unwrap();
+        let actual_vhdl = create_vhdl("foo", vhdl_code, &inputs, &outputs, None).unwrap();
+        assert_eq!(actual_vhdl, expected_vhdl);
+        let expected_verilog = eval_verilog_stdio_template(
+            "foo",
+            verilog_code,
+            &inputs.as_pairs(),
+            &outputs.as_pairs(),
+            None,
+            &mut vm,
+        )
+        .unwrap();
+        let actual_verilog = create_verilog("foo", verilog_code, &inputs, &outputs, None).unwrap();
+        assert_eq!(actual_verilog, expected_verilog);
+    }
+
+    #[test]
+    fn external_spec_generic_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "digital_hdl_external_generic_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        let code = {
+            let script = dir.join("echo.ps1");
+            std::fs::write(
+                &script,
+                "while ($null -ne ($line = [Console]::In.ReadLine())) {\r\n    [Console]::Out.WriteLine(\"Digital:$line\")\r\n}\r\n",
+            )
+            .unwrap();
+            format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -File {}",
+                script.display()
+            )
+        };
+        #[cfg(not(windows))]
+        let code = {
+            let script = dir.join("echo.sh");
+            std::fs::write(
+                &script,
+                "while IFS= read -r line; do printf 'Digital:%s\\n' \"$line\"; done\n",
+            )
+            .unwrap();
+            format!("sh {}", script.display())
+        };
+        let attrs = attrs_from_pairs(&[
+            ("Label", "ext"),
+            ("applicationType", "Generic"),
+            ("Code", &code),
+            ("externalInputs", "a"),
+            ("externalOutputs", "y"),
+        ]);
+        let spec = ExternalSpec::from_attrs(&attrs, None).unwrap();
+        assert_eq!(spec.app_type, ApplicationType::Generic);
+        let mut process = spec.start(None).unwrap();
+        process.write_values(&[(1, 0, 1)]).unwrap();
+        assert_eq!(process.read_values(&[1]).unwrap(), vec![(1, 0)]);
+        process.write_values(&[(0, 0, 1)]).unwrap();
+        assert_eq!(process.read_values(&[1]).unwrap(), vec![(0, 0)]);
+        process.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

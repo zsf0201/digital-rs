@@ -24,6 +24,7 @@ use digital_core::model::{
 use digital_formats::{CircuitData, DigElement, DigFile, Library};
 use digital_hgs::ObjRef;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// A circuit coordinate in a flattening namespace (0 = top level).
 type Coord = (usize, i64, i64);
@@ -633,6 +634,15 @@ fn build_into_with_probes(
     want_probes: bool,
 ) -> Result<ModelProbes, CoreError> {
     let top_is_generic = circuit.attributes.bool_or("isGeneric", false);
+    let root_dir: Option<PathBuf> = circuit.origin.as_ref().map(|p| {
+        if p.is_dir() {
+            p.clone()
+        } else {
+            p.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| p.clone())
+        }
+    });
     let mut fl = Flattener::new(library, want_probes && !top_is_generic);
     let top = if top_is_generic {
         let rc = fl.generic.resolve_top(circuit, testcase_generic)?;
@@ -1225,12 +1235,13 @@ fn build_into_with_probes(
             pending_monoflops.push((fe.el.clone(), in_sigs, out_sigs));
             continue;
         }
-        elements::instantiate(&fe.el, &in_sigs, &out_sigs, model).map_err(|e| {
-            CoreError::new(format!(
-                "{} at ({}, {}): {}",
-                fe.el.element_name, fe.el.pos.0, fe.el.pos.1, e.message
-            ))
-        })?;
+        elements::instantiate_with_root(&fe.el, &in_sigs, &out_sigs, model, root_dir.as_deref())
+            .map_err(|e| {
+                CoreError::new(format!(
+                    "{} at ({}, {}): {}",
+                    fe.el.element_name, fe.el.pos.0, fe.el.pos.1, e.message
+                ))
+            })?;
     }
 
     if !pending_monoflops.is_empty() {

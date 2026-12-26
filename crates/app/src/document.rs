@@ -505,6 +505,158 @@ impl SchematicDocument {
         Ok(())
     }
 
+    /// Splits wire `index` at `point` into two segments.
+    ///
+    /// The original wire keeps its XML node and becomes `(p1, point)`; a new
+    /// wire `(point, p2)` is appended and its index returned. Returns `None`
+    /// when the circuit is locked, `index` is out of bounds, or `point`
+    /// coincides with an endpoint (zero-length segment). The edit is a single
+    /// undo step and leaves the original wire's XML intact.
+    pub fn split_wire(&mut self, index: usize, point: (i64, i64)) -> Option<usize> {
+        if self.is_locked() {
+            return None;
+        }
+        let wire = *self.circuit.wires.get(index)?;
+        if point == wire.p1 || point == wire.p2 {
+            return None;
+        }
+        self.begin_edit();
+        if let Some(wires) = self.wires_container_mut_opt() {
+            let mut seen = 0usize;
+            for node in &mut wires.children {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    if seen == index {
+                        let p2_el = ensure_child(w, "p2");
+                        set_attr(p2_el, "x", point.0.to_string());
+                        set_attr(p2_el, "y", point.1.to_string());
+                        break;
+                    }
+                    seen += 1;
+                }
+            }
+            wires
+                .children
+                .push(XmlNode::Element(make_wire_xml(point, wire.p2)));
+        }
+        self.finish_edit();
+        Some(self.circuit.wires.len() - 1)
+    }
+
+    /// Merges two collinear, touching or overlapping wires into one.
+    ///
+    /// The lower-index wire is kept and updated to the merged endpoints; the
+    /// other wire is removed. Returns the surviving wire index, or `None` when
+    /// the circuit is locked, indices are invalid/equal, or the wires are not
+    /// collinear and adjacent. Single undo step.
+    pub fn merge_wires(&mut self, a: usize, b: usize) -> Option<usize> {
+        if self.is_locked() || a == b {
+            return None;
+        }
+        let wa = *self.circuit.wires.get(a)?;
+        let wb = *self.circuit.wires.get(b)?;
+        let (p1, p2) = merge_wire_segments((wa.p1, wa.p2), (wb.p1, wb.p2))?;
+        let (keep, remove) = if a < b { (a, b) } else { (b, a) };
+        self.begin_edit();
+        if let Some(wires) = self.wires_container_mut_opt() {
+            let mut seen = 0usize;
+            let mut keep_pos = None;
+            let mut remove_pos = None;
+            for (pos, node) in wires.children.iter().enumerate() {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    if seen == keep {
+                        keep_pos = Some(pos);
+                    }
+                    if seen == remove {
+                        remove_pos = Some(pos);
+                    }
+                    seen += 1;
+                }
+            }
+            if let Some(pos) = keep_pos
+                && let XmlNode::Element(w) = &mut wires.children[pos]
+            {
+                let p1_el = ensure_child(w, "p1");
+                set_attr(p1_el, "x", p1.0.to_string());
+                set_attr(p1_el, "y", p1.1.to_string());
+                let p2_el = ensure_child(w, "p2");
+                set_attr(p2_el, "x", p2.0.to_string());
+                set_attr(p2_el, "y", p2.1.to_string());
+            }
+            if let Some(pos) = remove_pos {
+                wires.children.remove(pos);
+            }
+        }
+        self.finish_edit();
+        Some(keep)
+    }
+
+    /// Copies all attributes from element `src` onto element `dst`, preserving
+    /// `dst`'s position, `Label` and `rotation` (Java pipette semantics).
+    pub fn copy_element_attributes(&mut self, src: usize, dst: usize) -> Result<(), String> {
+        self.ensure_unlocked()?;
+        let count = self.element_count();
+        if src >= count {
+            return Err(format!("element index {src} out of bounds"));
+        }
+        if dst >= count {
+            return Err(format!("element index {dst} out of bounds"));
+        }
+        if src == dst {
+            return Ok(());
+        }
+        let src_node = self
+            .element_node(src)
+            .cloned()
+            .ok_or_else(|| format!("element index {src} out of bounds"))?;
+        let dst_node = self
+            .element_node(dst)
+            .cloned()
+            .ok_or_else(|| format!("element index {dst} out of bounds"))?;
+        let attrs = merged_attributes(&src_node, &dst_node);
+        self.begin_edit();
+        let dst_mut = self.element_node_mut(dst).expect("validated element index");
+        replace_attrs_block(dst_mut, attrs);
+        self.finish_edit();
+        Ok(())
+    }
+
+    /// Replaces element `dst`'s type and attributes with those of `src`,
+    /// keeping `dst`'s position, `Label` and `rotation` (Java pipette
+    /// semantics).
+    pub fn replace_element_type(&mut self, dst: usize, src: usize) -> Result<(), String> {
+        self.ensure_unlocked()?;
+        let count = self.element_count();
+        if src >= count {
+            return Err(format!("element index {src} out of bounds"));
+        }
+        if dst >= count {
+            return Err(format!("element index {dst} out of bounds"));
+        }
+        if src == dst {
+            return Ok(());
+        }
+        let src_node = self
+            .element_node(src)
+            .cloned()
+            .ok_or_else(|| format!("element index {src} out of bounds"))?;
+        let dst_node = self
+            .element_node(dst)
+            .cloned()
+            .ok_or_else(|| format!("element index {dst} out of bounds"))?;
+        let attrs = merged_attributes(&src_node, &dst_node);
+        let element_name = self.circuit.elements[src].element_name.clone();
+        self.begin_edit();
+        let dst_mut = self.element_node_mut(dst).expect("validated element index");
+        set_element_name(dst_mut, &element_name);
+        replace_attrs_block(dst_mut, attrs);
+        self.finish_edit();
+        Ok(())
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
@@ -754,6 +906,20 @@ impl SchematicDocument {
                 .push(XmlNode::Element(XmlElement::new("wires")));
         }
         self.wires_container_mut_opt().expect("wires exists")
+    }
+
+    fn element_node(&self, index: usize) -> Option<&XmlElement> {
+        let vis = self.file.root.children.iter().find_map(|n| match n {
+            XmlNode::Element(e) if e.name == "visualElements" => Some(e),
+            _ => None,
+        })?;
+        vis.children
+            .iter()
+            .filter_map(|n| match n {
+                XmlNode::Element(e) if e.name == "visualElement" => Some(e),
+                _ => None,
+            })
+            .nth(index)
     }
 
     fn element_node_mut(&mut self, index: usize) -> Option<&mut XmlElement> {
@@ -1015,6 +1181,141 @@ fn make_wire_xml(p1: (i64, i64), p2: (i64, i64)) -> XmlElement {
     w.children.push(XmlNode::Element(a));
     w.children.push(XmlNode::Element(b));
     w
+}
+
+/// Merges two collinear wire segments that touch or overlap.
+///
+/// Returns the merged endpoints `(p1, p2)` when both segments lie on the same
+/// horizontal, vertical or diagonal line and their extents overlap or touch.
+/// Disjoint, non-collinear or zero-length inputs return `None`.
+pub fn merge_wire_segments(
+    a: ((i64, i64), (i64, i64)),
+    b: ((i64, i64), (i64, i64)),
+) -> Option<((i64, i64), (i64, i64))> {
+    let (a1, a2) = a;
+    let (b1, b2) = b;
+    if a1 == a2 || b1 == b2 {
+        return None;
+    }
+    if a1.1 == a2.1 && b1.1 == b2.1 && a1.1 == b1.1 {
+        let (a_min, a_max) = (a1.0.min(a2.0), a1.0.max(a2.0));
+        let (b_min, b_max) = (b1.0.min(b2.0), b1.0.max(b2.0));
+        if a_max < b_min || b_max < a_min {
+            return None;
+        }
+        let y = a1.1;
+        let (x1, x2) = (a_min.min(b_min), a_max.max(b_max));
+        return (x1 != x2).then_some(((x1, y), (x2, y)));
+    }
+    if a1.0 == a2.0 && b1.0 == b2.0 && a1.0 == b1.0 {
+        let (a_min, a_max) = (a1.1.min(a2.1), a1.1.max(a2.1));
+        let (b_min, b_max) = (b1.1.min(b2.1), b1.1.max(b2.1));
+        if a_max < b_min || b_max < a_min {
+            return None;
+        }
+        let x = a1.0;
+        let (y1, y2) = (a_min.min(b_min), a_max.max(b_max));
+        return (y1 != y2).then_some(((x, y1), (x, y2)));
+    }
+    let adx = (a2.0 - a1.0) as i128;
+    let ady = (a2.1 - a1.1) as i128;
+    let bdx = (b2.0 - b1.0) as i128;
+    let bdy = (b2.1 - b1.1) as i128;
+    if adx == 0 || ady == 0 || bdx == 0 || bdy == 0 {
+        return None;
+    }
+    if adx * bdy != ady * bdx {
+        return None;
+    }
+    let b1dx = (b1.0 - a1.0) as i128;
+    let b1dy = (b1.1 - a1.1) as i128;
+    if adx * b1dy != ady * b1dx {
+        return None;
+    }
+    let b2dx = (b2.0 - a1.0) as i128;
+    let b2dy = (b2.1 - a1.1) as i128;
+    if adx * b2dy != ady * b2dx {
+        return None;
+    }
+    let use_x = adx.abs() >= ady.abs();
+    let key = |p: (i64, i64)| if use_x { p.0 } else { p.1 };
+    let (a_min, a_max) = (key(a1).min(key(a2)), key(a1).max(key(a2)));
+    let (b_min, b_max) = (key(b1).min(key(b2)), key(b1).max(key(b2)));
+    if a_max < b_min || b_max < a_min {
+        return None;
+    }
+    let mut pts = [a1, a2, b1, b2];
+    pts.sort_by_key(|p| key(*p));
+    let (p1, p2) = (pts[0], pts[3]);
+    (p1 != p2).then_some((p1, p2))
+}
+
+fn element_attrs_block(node: &XmlElement) -> Option<&XmlElement> {
+    node.children.iter().find_map(|n| match n {
+        XmlNode::Element(e) if e.name == "elementAttributes" => Some(e),
+        _ => None,
+    })
+}
+
+fn preserved_attr_entries(dst: &XmlElement) -> Vec<XmlElement> {
+    let Some(attrs) = element_attrs_block(dst) else {
+        return Vec::new();
+    };
+    attrs
+        .children
+        .iter()
+        .filter_map(|n| match n {
+            XmlNode::Element(entry)
+                if entry.name == "entry"
+                    && matches!(entry_key(entry).as_deref(), Some("Label" | "rotation")) =>
+            {
+                Some(entry.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn merged_attributes(src: &XmlElement, dst: &XmlElement) -> Vec<XmlNode> {
+    let mut out: Vec<XmlNode> = Vec::new();
+    if let Some(attrs) = element_attrs_block(src) {
+        for node in &attrs.children {
+            if let XmlNode::Element(entry) = node
+                && entry.name == "entry"
+                && matches!(entry_key(entry).as_deref(), Some("Label" | "rotation"))
+            {
+                continue;
+            }
+            out.push(node.clone());
+        }
+    }
+    for entry in preserved_attr_entries(dst) {
+        out.push(XmlNode::Element(entry));
+    }
+    out
+}
+
+fn replace_attrs_block(node: &mut XmlElement, children: Vec<XmlNode>) {
+    let block = ensure_child(node, "elementAttributes");
+    block.children = children;
+}
+
+fn set_element_name(node: &mut XmlElement, name: &str) {
+    if let Some(pos) = node
+        .children
+        .iter()
+        .position(|n| matches!(n, XmlNode::Element(e) if e.name == "elementName"))
+    {
+        if let XmlNode::Element(el) = &mut node.children[pos] {
+            el.children.clear();
+            if !name.is_empty() {
+                el.children.push(XmlNode::Text(name.to_string()));
+            }
+        }
+    } else {
+        node.children
+            .insert(0, XmlNode::Element(text_el("elementName", name)));
+    }
 }
 
 fn temp_sibling_path(target: &Path) -> PathBuf {
@@ -1502,5 +1803,216 @@ mod tests {
         assert!(doc.circuit().attributes.get("view0").is_none());
         assert!(doc.set_circuit_attribute("", AttrValue::text("x")).is_err());
         assert!(doc.remove_circuit_attribute("").is_err());
+    }
+
+    #[test]
+    fn split_wire_splits_in_place_and_roundtrips() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (40, 0));
+        let xml0 = doc.to_xml();
+        let dirty_before = doc.dirty;
+        let new_idx = doc.split_wire(0, (20, 0)).unwrap();
+        assert_eq!(new_idx, 1);
+        assert_eq!(doc.circuit().wires.len(), 2);
+        assert_eq!(
+            doc.circuit().wires[0],
+            DigWire {
+                p1: (0, 0),
+                p2: (20, 0)
+            }
+        );
+        assert_eq!(
+            doc.circuit().wires[1],
+            DigWire {
+                p1: (20, 0),
+                p2: (40, 0)
+            }
+        );
+        let reparsed = SchematicDocument::from_xml(&doc.to_xml()).unwrap();
+        assert_eq!(reparsed.circuit().wires, doc.circuit().wires);
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+        assert_eq!(doc.dirty, dirty_before);
+
+        assert_eq!(doc.split_wire(0, (0, 0)), None);
+        assert_eq!(doc.split_wire(0, (40, 0)), None);
+        assert_eq!(doc.split_wire(9, (20, 0)), None);
+        doc.set_locked(true).unwrap();
+        assert_eq!(doc.split_wire(0, (20, 0)), None);
+    }
+
+    #[test]
+    fn merge_wires_merges_collinear_adjacent_segments() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (20, 0));
+        doc.add_wire((20, 0), (40, 0));
+        let xml0 = doc.to_xml();
+        assert_eq!(doc.merge_wires(0, 1), Some(0));
+        assert_eq!(doc.circuit().wires.len(), 1);
+        assert_eq!(
+            doc.circuit().wires[0],
+            DigWire {
+                p1: (0, 0),
+                p2: (40, 0)
+            }
+        );
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+
+        // Vertical and diagonal merges.
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((10, 0), (10, 20));
+        doc.add_wire((10, 20), (10, 50));
+        assert_eq!(doc.merge_wires(1, 0), Some(0));
+        assert_eq!(
+            doc.circuit().wires[0],
+            DigWire {
+                p1: (10, 0),
+                p2: (10, 50)
+            }
+        );
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (20, 20));
+        doc.add_wire((20, 20), (40, 40));
+        assert_eq!(doc.merge_wires(0, 1), Some(0));
+        assert_eq!(
+            doc.circuit().wires[0],
+            DigWire {
+                p1: (0, 0),
+                p2: (40, 40)
+            }
+        );
+
+        // Non-collinear, disjoint, equal or invalid indices are rejected.
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (20, 0));
+        doc.add_wire((20, 0), (20, 20));
+        doc.add_wire((40, 0), (60, 0));
+        assert_eq!(doc.merge_wires(0, 1), None);
+        assert_eq!(doc.merge_wires(0, 2), None);
+        assert_eq!(doc.merge_wires(0, 0), None);
+        assert_eq!(doc.merge_wires(0, 9), None);
+        assert_eq!(doc.circuit().wires.len(), 3);
+        doc.set_locked(true).unwrap();
+        assert_eq!(doc.merge_wires(0, 1), None);
+    }
+
+    #[test]
+    fn merge_wire_segments_handles_overlap_and_orientation() {
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 0)), ((10, 0), (30, 0))),
+            Some(((0, 0), (30, 0)))
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 0)), ((20, 0), (40, 0))),
+            Some(((0, 0), (40, 0)))
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 0)), ((30, 0), (40, 0))),
+            None
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 0)), ((0, 10), (20, 10))),
+            None
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 0)), ((20, 0), (20, 20))),
+            None
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 20)), ((20, 20), (40, 40))),
+            Some(((0, 0), (40, 40)))
+        );
+        assert_eq!(
+            merge_wire_segments(((0, 0), (20, 20)), ((20, 0), (40, 20))),
+            None
+        );
+        assert_eq!(
+            merge_wire_segments(((5, 5), (5, 5)), ((0, 0), (10, 0))),
+            None
+        );
+    }
+
+    #[test]
+    fn pipette_copy_attributes_preserves_target_identity() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.set_element_label(1, "DST").unwrap();
+        doc.set_element_attribute(1, "rotation", AttrValue::text("2"))
+            .unwrap();
+        let xml0 = doc.to_xml();
+        doc.copy_element_attributes(0, 1).unwrap();
+        let dst = &doc.circuit().elements[1];
+        assert_eq!(dst.element_name, "Not");
+        assert_eq!(dst.pos, (800, 240));
+        assert_eq!(dst.attributes.label(), "DST");
+        assert_eq!(dst.attributes.rotation(), 2);
+        assert_eq!(dst.attributes.bits(), 4);
+        assert!(dst.attributes.get("unknownAttr").is_some());
+        assert_eq!(doc.circuit().elements[0].attributes.label(), "G1");
+        assert!(doc.to_xml().contains("<unknownType"));
+        assert!(doc.to_xml().contains("<int>4</int>"));
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+
+        // Source and destination must be valid and the circuit unlocked.
+        assert!(doc.copy_element_attributes(0, 9).is_err());
+        assert!(doc.copy_element_attributes(9, 0).is_err());
+        assert!(doc.copy_element_attributes(0, 0).is_ok());
+        doc.set_locked(true).unwrap();
+        assert_eq!(
+            doc.copy_element_attributes(0, 1),
+            Err(LOCKED_ERROR.to_string())
+        );
+
+        // A target without Label/rotation keeps its defaults (empty label,
+        // rotation 0) instead of inheriting the source's values.
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.copy_element_attributes(0, 1).unwrap();
+        let dst = &doc.circuit().elements[1];
+        assert_eq!(dst.attributes.label(), "");
+        assert_eq!(dst.attributes.rotation(), 3);
+        assert_eq!(dst.attributes.bits(), 4);
+    }
+
+    #[test]
+    fn pipette_replace_type_keeps_position_label_rotation_and_wires() {
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.set_element_label(1, "DST").unwrap();
+        doc.set_element_attribute(1, "rotation", AttrValue::text("2"))
+            .unwrap();
+        let xml0 = doc.to_xml();
+        let wires0 = doc.circuit().wires.clone();
+        doc.replace_element_type(1, 0).unwrap();
+        let dst = &doc.circuit().elements[1];
+        assert_eq!(dst.element_name, "And");
+        assert_eq!(dst.pos, (800, 240));
+        assert_eq!(dst.attributes.label(), "DST");
+        assert_eq!(dst.attributes.rotation(), 2);
+        assert_eq!(dst.attributes.bits(), 4);
+        assert!(dst.attributes.get("unknownAttr").is_some());
+        assert_eq!(doc.circuit().wires, wires0);
+        let reparsed = SchematicDocument::from_xml(&doc.to_xml()).unwrap();
+        assert_eq!(reparsed.circuit().elements[1].element_name, "And");
+        assert_eq!(reparsed.circuit().elements[1].attributes.label(), "DST");
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+
+        assert!(doc.replace_element_type(9, 0).is_err());
+        assert!(doc.replace_element_type(1, 9).is_err());
+        assert!(doc.replace_element_type(1, 1).is_ok());
+        doc.set_locked(true).unwrap();
+        assert_eq!(
+            doc.replace_element_type(1, 0),
+            Err(LOCKED_ERROR.to_string())
+        );
+
+        // Target defaults are preserved when it has no Label/rotation entries.
+        let mut doc = SchematicDocument::from_xml(SAMPLE).unwrap();
+        doc.replace_element_type(1, 0).unwrap();
+        let dst = &doc.circuit().elements[1];
+        assert_eq!(dst.element_name, "And");
+        assert_eq!(dst.attributes.label(), "");
+        assert_eq!(dst.attributes.rotation(), 3);
+        assert_eq!(dst.attributes.bits(), 4);
     }
 }

@@ -1,17 +1,21 @@
 //! Scene model built from parsed `.dig` circuits.
 
 use crate::camera::Camera;
+use crate::draw::{DrawCommand, DrawOptions, TextAlign, build_draw_list};
 use crate::geom::{Rect, Vec2};
 use crate::hit_test::{BoxSelectMode, Hit, Selection};
+use crate::palette::Palette;
 use crate::shapes::{
     HALF_SIZE, IO_HALF, SIZE, const_local_body, inverse_transform_point, inverse_transform_rect,
-    is_gate, small_local_body, transform_point, transform_rect,
+    is_gate, short_type_name, small_local_body, transform_point, transform_rect,
 };
 use digital_components::pins::{
     ElemPin, PinDir, custom_element_pins, element_pins, is_ignored_element, subcircuit_ports,
 };
 use digital_core::attrs::Attrs;
+use digital_core::model::Pull;
 use digital_formats::{CircuitData, DigElement};
+use std::collections::HashMap;
 
 /// Symbol family used to choose the drawn outline and local body geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,7 @@ pub enum ElementShape {
     Rectangle,
     Text,
     Generic,
+    Minimized,
 }
 
 impl ElementShape {
@@ -59,6 +64,26 @@ impl ElementShape {
     }
 }
 
+/// Geometry of a `shapeType=MINIMIZED` subcircuit instance
+/// (`draw/shapes/MinimizedShape.java`).
+#[derive(Clone, Debug)]
+pub struct MinimizedShape {
+    /// The child circuit scene (ports and ignored elements removed).
+    pub child: Schematic,
+    /// Minimum pin position in child-circuit coordinates.
+    pub min: Vec2,
+    /// Dashed outer rectangle in the element's local coordinates.
+    pub outer: Vec<Vec2>,
+    /// Label anchor in local coordinates (`CENTERBOTTOM`).
+    pub label_pos: Vec2,
+    /// Short-name anchor in local coordinates (`CENTERTOP`).
+    pub text_pos: Vec2,
+    /// Short name of the child circuit.
+    pub name: String,
+    /// Instance label.
+    pub label: String,
+}
+
 /// One visual element in world coordinates.
 #[derive(Clone, Debug)]
 pub struct SchematicElement {
@@ -80,6 +105,9 @@ pub struct SchematicElement {
     pub body: Rect,
     /// Local (unrotated, unmirrored, origin-relative) body rectangle.
     pub local_body: Rect,
+    /// Present for `shapeType=MINIMIZED` subcircuit instances resolved with
+    /// [`Schematic::from_circuit_with_children`].
+    pub minimized: Option<MinimizedShape>,
 }
 
 impl SchematicElement {
@@ -142,7 +170,7 @@ impl Schematic {
     /// (such as subcircuit instances without a resolver) keep an empty pin
     /// list and still get a generic body.
     pub fn from_circuit(circuit: &CircuitData) -> Self {
-        Self::build(circuit, None)
+        Self::build(circuit, None, None)
     }
 
     /// Builds a scene with a custom pin resolver for subcircuit/unsupported
@@ -153,42 +181,92 @@ impl Schematic {
     where
         F: Fn(&DigElement) -> Option<Vec<ElemPin>>,
     {
-        Self::build(circuit, Some(&custom_pins))
+        Self::build(circuit, Some(&custom_pins), None)
     }
 
     /// Builds a scene resolving subcircuit instances by file name through
     /// `child_circuit`. Pins are computed with `subcircuit_ports` and
-    /// `custom_element_pins`; non-subcircuit or unresolved elements fall back
-    /// to `element_pins`.
+    /// `custom_element_pins`; `shapeType=MINIMIZED` instances also get their
+    /// inner circuit geometry and pins. Non-subcircuit or unresolved elements
+    /// fall back to `element_pins`.
     pub fn from_circuit_with_children<'a, F>(circuit: &CircuitData, child_circuit: F) -> Self
     where
-        F: Fn(&str) -> Option<&'a CircuitData>,
+        F: Fn(&str) -> Option<&'a CircuitData> + 'a,
     {
-        Self::from_circuit_with(circuit, |el| {
-            let child = child_circuit(&el.element_name)?;
-            let ports = subcircuit_ports(child).ok()?;
-            custom_element_pins(el, child, &ports).ok()
-        })
+        Self::build(circuit, None, Some(&child_circuit))
     }
 
-    fn build(circuit: &CircuitData, custom_pins: Option<&CustomPinFn<'_>>) -> Self {
+    /// Builds a scene loading child circuits by file name through
+    /// `load_child`. Subcircuit pins and `shapeType=MINIMIZED` geometry are
+    /// resolved from the loaded child circuits.
+    pub fn from_circuit_with_loader<F>(circuit: &CircuitData, load_child: F) -> Self
+    where
+        F: Fn(&str) -> Option<CircuitData>,
+    {
+        let mut children: HashMap<String, CircuitData> = HashMap::new();
+        for el in &circuit.elements {
+            if !el.element_name.ends_with(".dig") && element_pins(el).is_ok() {
+                continue;
+            }
+            if children.contains_key(&el.element_name) {
+                continue;
+            }
+            if let Some(child) = load_child(&el.element_name) {
+                children.insert(el.element_name.clone(), child);
+            }
+        }
+        Self::build(circuit, None, Some(&|name| children.get(name)))
+    }
+
+    fn build(
+        circuit: &CircuitData,
+        custom_pins: Option<&CustomPinFn<'_>>,
+        child_circuit: Option<&ChildFn<'_>>,
+    ) -> Self {
         let mut elements = Vec::new();
         for (index, el) in circuit.elements.iter().enumerate() {
-            let shape = ElementShape::from_name(&el.element_name);
+            let child = child_circuit.and_then(|f| f(&el.element_name));
+            let minimized = child.and_then(|child| {
+                if shape_type_is_minimized(el, child) {
+                    build_minimized(el, child)
+                } else {
+                    None
+                }
+            });
+            let shape = if minimized.is_some() {
+                ElementShape::Minimized
+            } else {
+                ElementShape::from_name(&el.element_name)
+            };
             if is_ignored_element(&el.element_name)
                 && !matches!(shape, ElementShape::Rectangle | ElementShape::Text)
             {
                 continue;
             }
-            let pins = custom_pins
-                .and_then(|f| f(el))
-                .or_else(|| element_pins(el).ok())
-                .unwrap_or_default();
+            let (minimized_shape, pins) = match minimized {
+                Some((shape, pins)) => (Some(shape), pins),
+                None => {
+                    let pins = custom_pins
+                        .and_then(|f| f(el))
+                        .or_else(|| {
+                            child.and_then(|child| {
+                                let ports = subcircuit_ports(child).ok()?;
+                                custom_element_pins(el, child, &ports).ok()
+                            })
+                        })
+                        .or_else(|| element_pins(el).ok())
+                        .unwrap_or_default();
+                    (None, pins)
+                }
+            };
             let origin = Vec2::new(el.pos.0 as f32, el.pos.1 as f32);
             let rotation = el.attributes.rotation().rem_euclid(4) as u8;
             let mirror = el.attributes.mirror();
-            let local_body =
-                compute_local_body(shape, &el.attributes, &pins, origin, rotation, mirror);
+            let local_body = if let Some(m) = &minimized_shape {
+                minimized_local_body(m, &pins, origin, rotation, mirror)
+            } else {
+                compute_local_body(shape, &el.attributes, &pins, origin, rotation, mirror)
+            };
             let body = transform_rect(local_body, origin, rotation, mirror);
             elements.push(SchematicElement {
                 index,
@@ -201,6 +279,7 @@ impl Schematic {
                 shape,
                 body,
                 local_body,
+                minimized: minimized_shape,
             });
         }
 
@@ -262,6 +341,270 @@ impl Schematic {
 }
 
 type CustomPinFn<'a> = dyn Fn(&DigElement) -> Option<Vec<ElemPin>> + 'a;
+type ChildFn<'a> = dyn Fn(&str) -> Option<&'a CircuitData> + 'a;
+
+fn shape_type_is_minimized(el: &DigElement, child: &CircuitData) -> bool {
+    let local = el.attributes.string("shapeType");
+    let local = local.trim();
+    if !local.is_empty() && local != "DEFAULT" {
+        return local == "MINIMIZED";
+    }
+    child.attributes.string("shapeType").trim() == "MINIMIZED"
+}
+
+fn java_round_i64(x: f32) -> i64 {
+    if x.is_nan() {
+        return 0;
+    }
+    (x + 0.5).floor() as i64
+}
+
+fn minimized_to_grid(pos: (i64, i64), min: (i64, i64)) -> (i64, i64) {
+    let dx = (pos.0 - min.0) / 2;
+    let dy = (pos.1 - min.1) / 2;
+    let grid = SIZE as i64;
+    (
+        java_round_i64(dx as f32 / SIZE) * grid,
+        java_round_i64(dy as f32 / SIZE) * grid,
+    )
+}
+
+fn transform_i64_point(
+    p: (i64, i64),
+    origin: (i64, i64),
+    rotation: u8,
+    mirror: bool,
+) -> (i64, i64) {
+    let (x, y) = if mirror { (p.0, -p.1) } else { p };
+    let (rx, ry) = match rotation.rem_euclid(4) {
+        0 => (x, y),
+        1 => (y, -x),
+        2 => (-x, -y),
+        _ => (-y, x),
+    };
+    (origin.0 + rx, origin.1 + ry)
+}
+
+fn minimized_short_name(child: &CircuitData) -> String {
+    let label = child.attributes.label();
+    if !label.is_empty() {
+        return label;
+    }
+    child
+        .origin
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|s| short_type_name(&s.to_string_lossy()).to_string())
+        .unwrap_or_else(|| "circuit".to_string())
+}
+
+fn filtered_child_circuit(child: &CircuitData) -> CircuitData {
+    CircuitData {
+        version: child.version.clone(),
+        attributes: child.attributes.clone(),
+        elements: child
+            .elements
+            .iter()
+            .filter(|e| {
+                !matches!(
+                    e.element_name.as_str(),
+                    "In" | "Out"
+                        | "Clock"
+                        | "GenericCode"
+                        | "GenericInitCode"
+                        | "TestCase"
+                        | "Testcase"
+                )
+            })
+            .cloned()
+            .collect(),
+        wires: child.wires.clone(),
+        origin: child.origin.clone(),
+    }
+}
+
+fn build_minimized(el: &DigElement, child: &CircuitData) -> Option<(MinimizedShape, Vec<ElemPin>)> {
+    let name = minimized_short_name(child);
+    let mut pin_map: Vec<(String, (i64, i64))> = Vec::new();
+    for e in &child.elements {
+        if !matches!(e.element_name.as_str(), "In" | "Out" | "Clock") {
+            continue;
+        }
+        let label = e.attributes.label();
+        if pin_map.iter().any(|(n, _)| n == &label) {
+            return None;
+        }
+        pin_map.push((label, e.pos));
+    }
+    let min = pin_map
+        .iter()
+        .map(|(_, p)| *p)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+        .unwrap_or((0, 0));
+    let ports = subcircuit_ports(child).ok()?;
+    let rotation = el.attributes.rotation().rem_euclid(4) as u8;
+    let mirror = el.attributes.mirror();
+    let mut pins = Vec::new();
+    let mut local_pins: Vec<(i64, i64)> = Vec::new();
+    for (port, dir) in ports
+        .inputs
+        .iter()
+        .map(|p| (p, PinDir::Input))
+        .chain(ports.outputs.iter().map(|p| (p, PinDir::Output)))
+    {
+        let pos = pin_map
+            .iter()
+            .find(|(n, _)| n == &port.name)
+            .map(|(_, p)| *p)?;
+        let local = minimized_to_grid(pos, min);
+        local_pins.push(local);
+        let world = transform_i64_point(local, el.pos, rotation, mirror);
+        pins.push(ElemPin {
+            name: port.name.clone(),
+            dir,
+            pos: world,
+            pull: Pull::None,
+        });
+    }
+    let filtered = filtered_child_circuit(child);
+    let child_scene = Schematic::from_circuit(&filtered);
+    let child_camera = Camera {
+        center: Vec2::ZERO,
+        zoom: 1.0,
+        viewport_w: 0.0,
+        viewport_h: 0.0,
+    };
+    let child_options = DrawOptions {
+        show_grid: false,
+        ..DrawOptions::default()
+    };
+    let child_list = build_draw_list(
+        &child_scene,
+        &child_camera,
+        &Palette::default(),
+        &child_options,
+    );
+    let mut min_max: Option<(i64, i64, i64, i64)> = None;
+    let mut include = |x: f32, y: f32| {
+        let x = java_round_i64(x);
+        let y = java_round_i64(y);
+        min_max = Some(match min_max {
+            Some((min_x, min_y, max_x, max_y)) => {
+                (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+            }
+            None => (x, y, x, y),
+        });
+    };
+    for cmd in &child_list {
+        match cmd {
+            DrawCommand::Line { from, to, .. } => {
+                include(from.x, from.y);
+                include(to.x, to.y);
+            }
+            DrawCommand::Path { points, .. } => {
+                for p in points {
+                    include(p.x, p.y);
+                }
+            }
+            DrawCommand::Rect { rect, .. } => {
+                include(rect.x, rect.y);
+                include(rect.right(), rect.bottom());
+            }
+            DrawCommand::Circle { center, radius, .. } => {
+                include(center.x - radius, center.y - radius);
+                include(center.x + radius, center.y + radius);
+            }
+            DrawCommand::Text {
+                text,
+                position,
+                size,
+                align,
+                ..
+            } => {
+                let w = crate::text::estimate_width(text, *size, false, false);
+                let (x0, x1) = match align {
+                    TextAlign::Left => (position.x, position.x + w),
+                    TextAlign::Center => (position.x - w * 0.5, position.x + w * 0.5),
+                    TextAlign::Right => (position.x - w, position.x),
+                };
+                include(x0, position.y - *size);
+                include(x1, position.y);
+            }
+        }
+    }
+    for &(lx, ly) in &local_pins {
+        include((lx * 2 + min.0) as f32, (ly * 2 + min.1) as f32);
+    }
+    let (min_x, min_y, max_x, max_y) = min_max.unwrap_or((min.0, min.1, min.0, min.1));
+    let half = HALF_SIZE as i64;
+    let outer_child = [
+        (min_x, min_y - half),
+        (min_x, max_y + half),
+        (max_x, max_y + half),
+        (max_x, min_y - half),
+    ];
+    let to_local = |p: (i64, i64)| -> Vec2 {
+        Vec2::new((p.0 - min.0) as f32 * 0.5, (p.1 - min.1) as f32 * 0.5)
+    };
+    let outer: Vec<Vec2> = outer_child.iter().map(|&p| to_local(p)).collect();
+    let x_mid = (min_x + max_x) / 2;
+    let label_pos = Vec2::new(
+        ((x_mid - min.0) / 2) as f32,
+        (((min_y - half - min.1) / 2) - half / 2) as f32,
+    );
+    let text_pos = Vec2::new(
+        ((x_mid - min.0) / 2) as f32,
+        (((max_y + half - min.1) / 2) + half / 2) as f32,
+    );
+    let label = el.attributes.label();
+    Some((
+        MinimizedShape {
+            child: child_scene,
+            min: Vec2::new(min.0 as f32, min.1 as f32),
+            outer,
+            label_pos,
+            text_pos,
+            name,
+            label,
+        },
+        pins,
+    ))
+}
+
+fn minimized_local_body(
+    m: &MinimizedShape,
+    pins: &[ElemPin],
+    origin: Vec2,
+    rotation: u8,
+    mirror: bool,
+) -> Rect {
+    let mut points: Vec<Vec2> = m.outer.clone();
+    points.push(m.label_pos);
+    points.push(m.text_pos);
+    for p in pins {
+        let world = Vec2::new(p.pos.0 as f32, p.pos.1 as f32);
+        points.push(inverse_transform_point(world, origin, rotation, mirror));
+    }
+    let mut rect = Rect::from_points(&points)
+        .unwrap_or_else(|| Rect::from_center(Vec2::ZERO, 2.0 * SIZE, 3.0 * SIZE));
+    let label_size = crate::shapes::MINIMIZED_LABEL_SIZE;
+    if !m.label.is_empty() {
+        let w = crate::text::estimate_width(&m.label, label_size, false, false);
+        let label_rect = Rect::new(
+            m.label_pos.x - w * 0.5,
+            m.label_pos.y - label_size,
+            w,
+            label_size,
+        );
+        rect = rect.union(label_rect);
+    }
+    if !m.name.is_empty() {
+        let w = crate::text::estimate_width(&m.name, label_size, false, false);
+        let name_rect = Rect::new(m.text_pos.x - w * 0.5, m.text_pos.y, w, label_size);
+        rect = rect.union(name_rect);
+    }
+    rect
+}
 
 fn compute_local_body(
     shape: ElementShape,

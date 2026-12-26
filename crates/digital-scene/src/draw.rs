@@ -4,10 +4,12 @@
 use crate::camera::Camera;
 use crate::geom::{Rect, Vec2};
 use crate::palette::Palette;
-use crate::schematic::{ElementShape, Schematic, SchematicElement};
+use crate::schematic::{ElementShape, MinimizedShape, Schematic, SchematicElement};
 use crate::shapes::{
-    const_value_text, display_type_label, gate_back_anchor_x, gate_has_inverted_output, gate_mid_y,
-    gate_outline_local, is_gate, rounded_rect_points, tunnel_display_label,
+    MINIMIZED_DASH_GAP, MINIMIZED_DASH_LEN, MINIMIZED_FONT_SCALE, MINIMIZED_LABEL_SIZE,
+    MINIMIZED_MIN_FONT, MINIMIZED_SCALE, MINIMIZED_STROKE_SCALE, const_value_text,
+    display_type_label, gate_back_anchor_x, gate_has_inverted_output, gate_mid_y,
+    gate_outline_local, is_gate, rounded_rect_points, transform_point, tunnel_display_label,
 };
 use crate::text::{eval_multilingual, truncate_to_width};
 use crate::{GRID, hit_test::Hit};
@@ -355,6 +357,30 @@ fn draw_element(
     let label = el.label();
 
     if zoom < 0.4 {
+        if let Some(m) = &el.minimized {
+            out.push(DrawCommand::Path {
+                points: world_outline_to_screen(el, camera, &m.outer),
+                closed: true,
+                fill: None,
+                stroke: Some(stroke),
+                width: stroke_width,
+            });
+            let text = if !label.is_empty() {
+                label
+            } else {
+                m.name.clone()
+            };
+            if !text.is_empty() {
+                out.push(DrawCommand::Text {
+                    text,
+                    position: Vec2::new(body_screen.center().x, body_screen.center().y + 4.0),
+                    size: 13.0,
+                    color: palette.label,
+                    align: TextAlign::Center,
+                });
+            }
+            return;
+        }
         if is_gate(el.shape) {
             let outline = gate_outline_local(el.shape, el.local_body);
             out.push(DrawCommand::Path {
@@ -398,7 +424,19 @@ fn draw_element(
         return;
     }
 
-    if is_gate(el.shape) {
+    if let Some(m) = &el.minimized {
+        draw_minimized(
+            out,
+            el,
+            m,
+            camera,
+            palette,
+            hovered_pin,
+            stroke,
+            stroke_width,
+            zoom,
+        );
+    } else if is_gate(el.shape) {
         draw_gate(out, el, camera, palette, hovered_pin, stroke, stroke_width);
     } else if el.shape == ElementShape::Text {
         let raw = el
@@ -526,6 +564,163 @@ fn draw_element(
                 width: 1.5,
             });
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_minimized(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    m: &MinimizedShape,
+    camera: &Camera,
+    palette: &Palette,
+    hovered_pin: Option<usize>,
+    stroke: u32,
+    stroke_width: f32,
+    zoom: f32,
+) {
+    let base = camera.world_to_screen(el.pos);
+    let map = |p: Vec2| -> Vec2 {
+        base + transform_point(p, Vec2::ZERO, el.rotation, el.mirror) * MINIMIZED_SCALE
+    };
+    let child_camera = Camera {
+        center: m.min,
+        zoom,
+        viewport_w: 0.0,
+        viewport_h: 0.0,
+    };
+    let child_options = DrawOptions {
+        show_grid: false,
+        ..DrawOptions::default()
+    };
+    let child_list = build_draw_list(&m.child, &child_camera, palette, &child_options);
+    let child_width = |w: f32| w * MINIMIZED_STROKE_SCALE;
+    for cmd in child_list {
+        match cmd {
+            DrawCommand::Line {
+                from, to, width, ..
+            } => out.push(DrawCommand::Line {
+                from: map(from),
+                to: map(to),
+                color: palette.body_stroke,
+                width: child_width(width),
+            }),
+            DrawCommand::Path {
+                points,
+                closed,
+                width,
+                ..
+            } => out.push(DrawCommand::Path {
+                points: points.into_iter().map(map).collect(),
+                closed,
+                fill: None,
+                stroke: Some(palette.body_stroke),
+                width: child_width(width),
+            }),
+            DrawCommand::Rect { rect, width, .. } => out.push(DrawCommand::Path {
+                points: rect.corners().iter().map(|&c| map(c)).collect(),
+                closed: true,
+                fill: None,
+                stroke: Some(palette.body_stroke),
+                width: child_width(width),
+            }),
+            DrawCommand::Circle {
+                center,
+                radius,
+                width,
+                ..
+            } => out.push(DrawCommand::Circle {
+                center: map(center),
+                radius: radius * MINIMIZED_SCALE,
+                fill: None,
+                stroke: Some(palette.body_stroke),
+                width: child_width(width),
+            }),
+            DrawCommand::Text {
+                text,
+                position,
+                size,
+                align,
+                ..
+            } => out.push(DrawCommand::Text {
+                text,
+                position: map(position),
+                size: (size * MINIMIZED_FONT_SCALE).max(MINIMIZED_MIN_FONT),
+                color: palette.label,
+                align,
+            }),
+        }
+    }
+
+    let outer_screen: Vec<Vec2> = m
+        .outer
+        .iter()
+        .map(|&p| camera.world_to_screen(el.local_to_world(p)))
+        .collect();
+    let dash_width = stroke_width * MINIMIZED_STROKE_SCALE;
+    for i in 0..outer_screen.len() {
+        let a = outer_screen[i];
+        let b = outer_screen[(i + 1) % outer_screen.len()];
+        push_dashed_line(
+            out,
+            a,
+            b,
+            stroke,
+            dash_width,
+            MINIMIZED_DASH_LEN * zoom,
+            MINIMIZED_DASH_GAP * zoom,
+        );
+    }
+
+    if !m.label.is_empty() {
+        out.push(DrawCommand::Text {
+            text: m.label.clone(),
+            position: camera.world_to_screen(el.local_to_world(m.label_pos)),
+            size: MINIMIZED_LABEL_SIZE,
+            color: palette.label,
+            align: TextAlign::Center,
+        });
+    }
+    if !m.name.is_empty() {
+        let p = camera.world_to_screen(el.local_to_world(m.text_pos));
+        out.push(DrawCommand::Text {
+            text: m.name.clone(),
+            position: Vec2::new(p.x, p.y + MINIMIZED_LABEL_SIZE),
+            size: MINIMIZED_LABEL_SIZE,
+            color: palette.pin_text,
+            align: TextAlign::Center,
+        });
+    }
+
+    draw_generic_pins(out, el, camera, palette, hovered_pin);
+}
+
+fn push_dashed_line(
+    out: &mut DrawList,
+    from: Vec2,
+    to: Vec2,
+    color: u32,
+    width: f32,
+    dash: f32,
+    gap: f32,
+) {
+    let delta = to - from;
+    let len = delta.length();
+    if !len.is_finite() || len <= f32::EPSILON {
+        return;
+    }
+    let dir = delta * (1.0 / len);
+    let period = (dash + gap).max(f32::EPSILON);
+    let mut t = 0.0;
+    while t < len {
+        let end = (t + dash).min(len);
+        out.push(DrawCommand::Line {
+            from: from + dir * t,
+            to: from + dir * end,
+            color,
+            width,
+        });
+        t += period;
     }
 }
 
@@ -725,6 +920,7 @@ fn draw_pin_names(
             | ElementShape::Clock
             | ElementShape::Const
             | ElementShape::Tunnel
+            | ElementShape::Minimized
     ) {
         return;
     }

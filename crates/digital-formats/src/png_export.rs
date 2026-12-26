@@ -28,7 +28,7 @@ impl fmt::Display for PngExportError {
 
 impl std::error::Error for PngExportError {}
 
-fn font_db() -> Arc<resvg::usvg::fontdb::Database> {
+pub(crate) fn font_db() -> Arc<resvg::usvg::fontdb::Database> {
     static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = resvg::usvg::fontdb::Database::new();

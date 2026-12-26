@@ -65,7 +65,8 @@ fn main() {
     application().run(|cx: &mut App| {
         bind_text_input_keys(cx);
 
-        let bounds = app::clamped_window_bounds(cx, 1440.0, 900.0);
+        let cfg = digital_ui::config::load();
+        let bounds = app::restored_window_bounds(cx, cfg.window_bounds);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

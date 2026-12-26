@@ -2156,6 +2156,18 @@ pub fn instantiate(
     outputs: &[SignalId],
     model: &mut Model,
 ) -> CoreResult<()> {
+    instantiate_with_root(el, inputs, outputs, model, None)
+}
+
+/// Like [`instantiate`], with the top-level circuit directory used to resolve
+/// external code files (`ExternalFile` `CodeFile`).
+pub fn instantiate_with_root(
+    el: &DigElement,
+    inputs: &[SignalId],
+    outputs: &[SignalId],
+    model: &mut Model,
+    root: Option<&std::path::Path>,
+) -> CoreResult<()> {
     if let Some(entry) = element_stats(el, inputs.len()) {
         model.add_stats(entry);
     }
@@ -2303,6 +2315,9 @@ pub fn instantiate(
             check_bits(&model.signals[inputs[0]], 1)?;
             check_bits(&model.signals[inputs[1]], 1)?;
             Ok(())
+        }
+        "External" | "ExternalFile" => {
+            crate::external::instantiate_external(el, inputs, outputs, model, root)
         }
         "AsyncSeq" => {
             let run = a.bool_or("runRealTime", false);

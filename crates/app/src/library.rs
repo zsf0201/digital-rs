@@ -4,9 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use digital_ui::Language;
+use digital_ui::widgets::space;
+use digital_ui::{Language, Theme};
+use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 
 use crate::commands::fuzzy_score;
+use crate::skin;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Category {
@@ -267,6 +270,87 @@ pub fn builtin_by_name(element_name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.element_name == element_name)
 }
 
+/// Icon name shown next to a built-in element in the library list.
+pub fn element_icon(element_name: &str) -> &'static str {
+    match element_name {
+        "And" => "elem.and",
+        "NAnd" => "elem.nand",
+        "Or" => "elem.or",
+        "NOr" => "elem.nor",
+        "XOr" => "elem.xor",
+        "XNOr" => "elem.xnor",
+        "Not" => "elem.not",
+        "Buffer" => "elem.buffer",
+        "In" | "Out" | "Tunnel" | "NotConnected" => "elem.io",
+        "LED" | "LightBulb" | "RGBLED" | "PolarityAwareLED" | "ButtonLED" => "elem.led",
+        "Clock" | "AsyncSeq" => "elem.clock",
+        "Const" | "Reset" | "Break" | "Stop" => "elem.const",
+        "Ground" => "elem.ground",
+        "VDD" | "PowerSupply" => "power",
+        "PullUp" | "PullDown" => "elem.pull",
+        "Probe" | "Data" | "ScopeTrigger" => "waveform",
+        "Terminal" | "Keyboard" | "Telnet" | "MIDI" => "terminal",
+        "Add" | "Sub" | "Mul" | "Neg" | "Div" | "Comparator" | "BitExtender" | "BitSelector"
+        | "BarrelShifter" | "BitCount" | "Shifter" => "elem.arithmetic",
+        "Mux" | "Demux" | "Decoder" | "PriorityEncoder" => "elem.mux",
+        "Splitter" | "BusSplitter" => "elem.splitter",
+        "D_FF" | "D_FF_AS" | "JK_FF" | "JK_FF_AS" | "T_FF" | "RS_FF" | "RS_FF_AS" | "Counter"
+        | "CounterPreset" | "Register" | "ShiftRegister" | "Monoflop" | "Delay" | "PRNG" => {
+            "elem.flipflop"
+        }
+        "ROM" | "ROMDualPort" | "RAM" | "RAMDualPort" | "RAMSinglePort" | "RAMSinglePortSel"
+        | "RAMAsync" | "RAMDualAccess" | "EEPROM" | "EEPROMDualPort" | "BlockRAMDualPort"
+        | "RegisterFile" | "LookUpTable" => "memorychip",
+        "Switch" | "SwitchDT" | "DipSwitch" | "Button" | "Fuse" | "Relay" | "RelayDT"
+        | "NFET" | "PFET" | "FGNFET" | "FGPFET" | "Diode" | "DiodeForward" | "DiodeBackward" => {
+            "elem.switch"
+        }
+        "External" | "ExternalFile" | "GenericCode" | "GenericInitCode" => {
+            "puzzlepiece.extension"
+        }
+        "Testcase" => "list.bullet.rectangle",
+        "Seven-Seg" | "Seven-Seg-Hex" | "SixteenSeg" | "LedMatrix" | "VGA" | "GraphicCard" => {
+            "square.grid.2x2"
+        }
+        _ => "square.grid.2x2",
+    }
+}
+
+/// Localized display name of a built-in element (`elem_<name>` in the
+/// migrated language table), falling back to the English catalogue label.
+pub fn localized_element_name(lang: Language, element_name: &str, fallback: &str) -> String {
+    let key = format!("elem_{element_name}");
+    let text = digital_ui::t_lang(lang.lang_code(), &key);
+    if text == key {
+        fallback.to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Short English tag shown at the right edge of a library row (`AND`, `XOR`,
+/// `NAND`, …). Long element names return an empty tag so the localized name
+/// keeps the available width.
+pub fn short_element_name(element_name: &str) -> String {
+    let tag = match element_name {
+        "And" => "AND",
+        "NAnd" => "NAND",
+        "Or" => "OR",
+        "NOr" => "NOR",
+        "XOr" => "XOR",
+        "XNOr" => "XNOR",
+        "Not" => "NOT",
+        "Buffer" => "BUF",
+        other => {
+            if other.len() > 8 {
+                return String::new();
+            }
+            return other.to_ascii_uppercase();
+        }
+    };
+    tag.to_owned()
+}
+
 /// One `.dig` subcircuit found in a library directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LibraryCircuit {
@@ -274,6 +358,63 @@ pub struct LibraryCircuit {
     pub element_name: String,
     pub display_name: String,
     pub path: PathBuf,
+}
+
+/// Drag payload for dragging a library entry onto the schematic canvas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryDragItem {
+    pub element_name: String,
+    pub label: String,
+}
+
+impl LibraryDragItem {
+    pub fn new(element_name: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            element_name: element_name.into(),
+            label: label.into(),
+        }
+    }
+
+    pub fn builtin(b: &Builtin) -> Self {
+        Self::new(b.element_name, b.label)
+    }
+
+    pub fn circuit(c: &LibraryCircuit) -> Self {
+        Self::new(c.element_name.clone(), c.display_name.clone())
+    }
+}
+
+/// Floating preview rendered while dragging a library entry.
+pub struct LibraryDragPreview {
+    label: SharedString,
+}
+
+impl LibraryDragPreview {
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+        }
+    }
+}
+
+impl Render for LibraryDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        div()
+            .flex()
+            .items_center()
+            .h(px(theme.layout.row))
+            .px(px(space::S2))
+            .rounded(px(theme.radii.sm))
+            .bg(skin::alpha(tk.raised, 0.95))
+            .border_1()
+            .border_color(tk.accent)
+            .shadow(skin::shadow_sm(&theme))
+            .text_size(px(theme.sizes.sm))
+            .text_color(tk.ink)
+            .child(self.label.clone())
+    }
 }
 
 /// Searches library directories recursively for `.dig` circuits. Earlier
@@ -580,5 +721,62 @@ mod tests {
             "deduplicated"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn drag_items_carry_element_name_and_label() {
+        let and = builtin_by_name("And").unwrap();
+        let item = LibraryDragItem::builtin(and);
+        assert_eq!(item.element_name, "And");
+        assert_eq!(item.label, "And");
+
+        let circuit = LibraryCircuit {
+            element_name: "sub/Gate.dig".into(),
+            display_name: "Gate".into(),
+            path: PathBuf::from("Gate.dig"),
+        };
+        let item = LibraryDragItem::circuit(&circuit);
+        assert_eq!(item.element_name, "sub/Gate.dig");
+        assert_eq!(item.label, "Gate");
+        assert_eq!(
+            LibraryDragItem::new("Or", "Or"),
+            LibraryDragItem {
+                element_name: "Or".into(),
+                label: "Or".into()
+            }
+        );
+    }
+
+    #[test]
+    fn library_rows_have_icons_localized_names_and_short_tags() {
+        for b in BUILTINS {
+            let icon = element_icon(b.element_name);
+            assert!(
+                digital_ui::icon_svg(icon).is_some(),
+                "missing icon {icon} for {}",
+                b.element_name
+            );
+            let tag = short_element_name(b.element_name);
+            assert!(
+                tag.is_empty() || tag.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c == '-'),
+                "bad tag {tag} for {}",
+                b.element_name
+            );
+            let zh = localized_element_name(Language::Zh, b.element_name, b.label);
+            assert!(!zh.is_empty());
+            assert_ne!(zh, format!("elem_{}", b.element_name));
+        }
+        assert_eq!(element_icon("And"), "elem.and");
+        assert_eq!(element_icon("XOr"), "elem.xor");
+        assert_eq!(short_element_name("And"), "AND");
+        assert_eq!(short_element_name("NAnd"), "NAND");
+        assert_eq!(short_element_name("XOr"), "XOR");
+        assert_eq!(short_element_name("Not"), "NOT");
+        assert_eq!(localized_element_name(Language::Zh, "And", "And"), "与门");
+        assert_eq!(localized_element_name(Language::En, "And", "And"), "And");
+        assert_eq!(
+            localized_element_name(Language::Zh, "NoSuchElement", "Fallback"),
+            "Fallback"
+        );
     }
 }

@@ -8,11 +8,13 @@ use gpui::{
 };
 
 use super::Handler;
+use super::data_editor::WordSize;
 use super::hdl::{HdlLanguage, token_color, tokenize_line};
 use crate::i18n::{Language, t};
 use crate::theme::Theme;
 use crate::tokens::parse_color;
 use crate::widgets::{self, space, transparent};
+use digital_components::keys::{KeyKind, key_info};
 
 /// Maximum height of the scrollable form body in `layout.row` units.
 const BODY_MAX_ROWS: f32 = 16.0;
@@ -48,9 +50,13 @@ pub enum AttributeKind {
         filter: String,
     },
     Data {
-        word_size: super::data_editor::WordSize,
+        word_size: WordSize,
     },
     MultiSelect {
+        options: Vec<String>,
+    },
+    /// Input pins whose signal is inverted (`inverterConfig`).
+    InverterConfig {
         options: Vec<String>,
     },
 }
@@ -68,6 +74,131 @@ pub enum AttributeValue {
     File(String),
     Data(Vec<u8>),
     MultiSelect(Vec<usize>),
+    InverterConfig(Vec<String>),
+}
+
+/// Resolves the editor kind for an attribute key from the shared
+/// `digital_components::keys` metadata, with element-specific heuristics for
+/// keys outside that table.
+pub fn kind_for_key(key: &str, options: &[String]) -> AttributeKind {
+    if let Some(info) = key_info(key) {
+        return match info.kind {
+            KeyKind::Int | KeyKind::Long => match key {
+                "Bits" | "inputBits" | "outputBits" => AttributeKind::BitWidth { min: 1, max: 64 },
+                "AddrBits" => AttributeKind::BitWidth { min: 1, max: 32 },
+                _ => AttributeKind::Integer {
+                    min: None,
+                    max: None,
+                    step: 1,
+                },
+            },
+            KeyKind::Str => {
+                if key.contains("Code") || key.contains("HDL") {
+                    AttributeKind::Code {
+                        language: HdlLanguage::Generic,
+                    }
+                } else {
+                    AttributeKind::Text { placeholder: None }
+                }
+            }
+            KeyKind::Bool => AttributeKind::Boolean,
+            KeyKind::Color => AttributeKind::Color,
+            KeyKind::Rotation => AttributeKind::Choice {
+                options: vec![
+                    "0".to_owned(),
+                    "90".to_owned(),
+                    "180".to_owned(),
+                    "270".to_owned(),
+                ],
+            },
+            KeyKind::InverterConfig => AttributeKind::InverterConfig {
+                options: options.to_vec(),
+            },
+            KeyKind::DataField => AttributeKind::Data {
+                word_size: WordSize::Bits8,
+            },
+        };
+    }
+    match key {
+        "rotation" => AttributeKind::Choice {
+            options: vec![
+                "0".to_owned(),
+                "90".to_owned(),
+                "180".to_owned(),
+                "270".to_owned(),
+            ],
+        },
+        "inverterConfig" => AttributeKind::InverterConfig {
+            options: options.to_vec(),
+        },
+        "Data" => AttributeKind::Data {
+            word_size: WordSize::Bits8,
+        },
+        "GenericCode" | "Code" => AttributeKind::Code {
+            language: HdlLanguage::Generic,
+        },
+        "Color" => AttributeKind::Color,
+        "Bits" | "inputBits" | "outputBits" => AttributeKind::BitWidth { min: 1, max: 64 },
+        "AddrBits" => AttributeKind::BitWidth { min: 1, max: 32 },
+        "mirror" | "enabled" | "valueIsProbe" | "isHighZ" | "isProgramMemory" | "invertOutput" => {
+            AttributeKind::Boolean
+        }
+        "Selector Bits" => AttributeKind::Integer {
+            min: Some(1),
+            max: Some(8),
+            step: 1,
+        },
+        "Inputs" => AttributeKind::Integer {
+            min: Some(2),
+            max: Some(64),
+            step: 1,
+        },
+        "Frequency" => AttributeKind::Integer {
+            min: Some(1),
+            max: None,
+            step: 1,
+        },
+        "Value" | "Default" | "Size" | "Width" => AttributeKind::Integer {
+            min: None,
+            max: None,
+            step: 1,
+        },
+        _ if key.ends_with("File") || key.ends_with("Path") => AttributeKind::File {
+            filter: "*.hex, *.bin, *.txt, *.v, *.vhd, *.dig".to_owned(),
+        },
+        _ => AttributeKind::Text { placeholder: None },
+    }
+}
+
+/// Default value for an attribute key, preferring the metadata defaults from
+/// `digital_components::keys`.
+pub fn default_value_for_key(key: &str, kind: &AttributeKind) -> AttributeValue {
+    if let Some(info) = key_info(key) {
+        return match info.kind {
+            KeyKind::Int | KeyKind::Long => match kind {
+                AttributeKind::BitWidth { min, max } => {
+                    AttributeValue::BitWidth(info.int_default.clamp(*min as i64, *max as i64) as u8)
+                }
+                _ => AttributeValue::Integer(info.int_default),
+            },
+            KeyKind::Bool => AttributeValue::Boolean(info.int_default != 0),
+            KeyKind::Color => {
+                AttributeValue::Color(format!("#{:06X}", (info.int_default as u64) & 0x00ff_ffff))
+            }
+            KeyKind::Str => AttributeValue::Text(info.str_default.to_owned()),
+            KeyKind::Rotation => AttributeValue::Choice(0),
+            KeyKind::InverterConfig => AttributeValue::InverterConfig(Vec::new()),
+            KeyKind::DataField => AttributeValue::Data(Vec::new()),
+        };
+    }
+    match kind {
+        AttributeKind::Color => AttributeValue::Color("#FF0000".to_owned()),
+        AttributeKind::Boolean => AttributeValue::Boolean(false),
+        AttributeKind::Integer { min, .. } => AttributeValue::Integer(min.unwrap_or(0)),
+        AttributeKind::BitWidth { min, .. } => AttributeValue::BitWidth(*min),
+        AttributeKind::InverterConfig { .. } => AttributeValue::InverterConfig(Vec::new()),
+        other => default_for_kind(other),
+    }
 }
 
 /// One attribute row in the form.
@@ -146,6 +277,7 @@ pub enum ValidationError {
     InvalidBitWidth { min: u8, max: u8 },
     InvalidColor,
     InvalidMultiSelect,
+    InvalidInverterConfig,
     TypeMismatch,
 }
 
@@ -171,6 +303,7 @@ pub fn default_for_kind(kind: &AttributeKind) -> AttributeValue {
         AttributeKind::File { .. } => AttributeValue::File(String::new()),
         AttributeKind::Data { .. } => AttributeValue::Data(Vec::new()),
         AttributeKind::MultiSelect { .. } => AttributeValue::MultiSelect(Vec::new()),
+        AttributeKind::InverterConfig { .. } => AttributeValue::InverterConfig(Vec::new()),
     }
 }
 
@@ -249,6 +382,19 @@ pub fn validate_field(field: &AttributeField) -> Result<(), ValidationError> {
         (AttributeKind::MultiSelect { options }, AttributeValue::MultiSelect(selected)) => {
             if selected.iter().any(|index| *index >= options.len()) {
                 Err(ValidationError::InvalidMultiSelect)
+            } else if field.required && selected.is_empty() {
+                Err(ValidationError::Required)
+            } else {
+                Ok(())
+            }
+        }
+        (AttributeKind::InverterConfig { options }, AttributeValue::InverterConfig(selected)) => {
+            if !options.is_empty()
+                && selected
+                    .iter()
+                    .any(|name| !options.iter().any(|option| option == name))
+            {
+                Err(ValidationError::InvalidInverterConfig)
             } else if field.required && selected.is_empty() {
                 Err(ValidationError::Required)
             } else {
@@ -334,6 +480,7 @@ pub fn format_value(value: &AttributeValue) -> String {
             .map(|index| index.to_string())
             .collect::<Vec<_>>()
             .join(", "),
+        AttributeValue::InverterConfig(selected) => selected.join(", "),
     }
 }
 
@@ -346,6 +493,7 @@ pub fn validation_message(error: &ValidationError, labels: &AttributeDialogLabel
         ValidationError::InvalidBitWidth { .. } => labels.error_bitwidth.clone(),
         ValidationError::InvalidColor => labels.error_color.clone(),
         ValidationError::InvalidMultiSelect => labels.error_multiselect.clone(),
+        ValidationError::InvalidInverterConfig => labels.error_inverter.clone(),
         ValidationError::TypeMismatch => labels.error_type.clone(),
     }
 }
@@ -371,6 +519,7 @@ pub struct AttributeDialogLabels {
     pub error_bitwidth: String,
     pub error_color: String,
     pub error_multiselect: String,
+    pub error_inverter: String,
     pub error_type: String,
 }
 
@@ -396,6 +545,8 @@ pub struct AttributeDialogProps {
     pub focused: Option<usize>,
     pub labels: AttributeDialogLabels,
     pub width: Option<f32>,
+    /// Label of the header help button; `None` hides the button.
+    pub help_label: Option<String>,
 }
 
 impl Default for AttributeDialogProps {
@@ -409,6 +560,7 @@ impl Default for AttributeDialogProps {
             focused: None,
             labels: AttributeDialogLabels::default(),
             width: None,
+            help_label: None,
         }
     }
 }
@@ -446,6 +598,10 @@ pub struct FieldReset {
     pub index: usize,
 }
 
+/// Emitted when the header help button is clicked (COMP-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HelpRequested;
+
 /// Dialog-level actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogActionKind {
@@ -468,6 +624,7 @@ pub struct AttributeDialogHandlers {
     pub on_field_action: Option<Handler<FieldAction>>,
     pub on_field_reset: Option<Handler<FieldReset>>,
     pub on_action: Option<Handler<DialogAction>>,
+    pub on_help: Option<Handler<HelpRequested>>,
 }
 
 /// Renders the attribute form without callbacks.
@@ -564,6 +721,26 @@ fn render_header(
             );
         });
     }
+    let mut actions = div().flex().flex_row().items_center().gap(px(space::S1));
+    if let Some(label) = props.help_label.as_ref().filter(|label| !label.is_empty()) {
+        let mut help = widgets::button(
+            theme,
+            ElementId::Name(SharedString::from(format!("{}-help", props.id))),
+            label.clone(),
+            widgets::ButtonVariant::Ghost,
+            widgets::ButtonSize::Sm,
+            widgets::ControlState::new(),
+            None,
+        );
+        if let Some(callback) = &handlers.on_help {
+            let callback = callback.clone();
+            help = help.on_click(move |_, window, cx| {
+                callback(&HelpRequested, window, cx);
+            });
+        }
+        actions = actions.child(help);
+    }
+    actions = actions.child(close);
     div()
         .flex()
         .flex_row()
@@ -575,7 +752,7 @@ fn render_header(
         .border_b_1()
         .border_color(tokens.line)
         .child(text)
-        .child(close)
+        .child(actions)
 }
 
 fn render_field(
@@ -1058,6 +1235,55 @@ fn render_control(
             }
             column.into_any_element()
         }
+        (AttributeKind::InverterConfig { options }, AttributeValue::InverterConfig(selected)) => {
+            let mut column = div().flex().flex_col().gap(px(space::S1));
+            for option in options.iter() {
+                let checked = selected.iter().any(|name| name == option);
+                let callback = handlers.on_field_changed.clone();
+                let current = selected.clone();
+                let name = option.clone();
+                let state = widgets::ControlState {
+                    disabled: field.read_only,
+                    selected: checked,
+                };
+                column = column.child(widgets::checkbox_row(
+                    theme,
+                    ElementId::Name(SharedString::from(format!(
+                        "{}-field-{index}-inv-{option}",
+                        props.id
+                    ))),
+                    option.clone(),
+                    checked,
+                    false,
+                    state,
+                    None,
+                    move |event, window, cx| {
+                        if let Some(callback) = &callback {
+                            let mut next = current.clone();
+                            if event.0 {
+                                if !next.contains(&name) {
+                                    next.push(name.clone());
+                                }
+                            } else {
+                                next.retain(|item| item != &name);
+                            }
+                            callback(
+                                &FieldChanged {
+                                    index,
+                                    value: AttributeValue::InverterConfig(next),
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                ));
+            }
+            if options.is_empty() {
+                column = column.child(widgets::input_placeholder(theme, labels.empty.clone()));
+            }
+            column.into_any_element()
+        }
         _ => widgets::input_container(
             theme,
             ElementId::Name(SharedString::from(format!("{}-field-{index}", props.id))),
@@ -1241,6 +1467,12 @@ mod tests {
                 options: vec!["x".to_owned()]
             }),
             AttributeValue::MultiSelect(Vec::new())
+        );
+        assert_eq!(
+            default_for_kind(&AttributeKind::InverterConfig {
+                options: vec!["In_1".to_owned()]
+            }),
+            AttributeValue::InverterConfig(Vec::new())
         );
     }
 
@@ -1442,6 +1674,7 @@ mod tests {
             error_bitwidth: "bits".to_owned(),
             error_color: "color".to_owned(),
             error_multiselect: "multi".to_owned(),
+            error_inverter: "inverter".to_owned(),
             error_type: "type".to_owned(),
             ..AttributeDialogLabels::default()
         };
@@ -1463,6 +1696,173 @@ mod tests {
             validation_message(&ValidationError::InvalidColor, &labels),
             "color"
         );
+        assert_eq!(
+            validation_message(&ValidationError::InvalidInverterConfig, &labels),
+            "inverter"
+        );
+    }
+
+    #[test]
+    fn key_metadata_selects_typed_editors() {
+        let pins = vec!["In_1".to_owned(), "In_2".to_owned()];
+        assert_eq!(
+            kind_for_key("Bits", &pins),
+            AttributeKind::BitWidth { min: 1, max: 64 }
+        );
+        assert_eq!(
+            kind_for_key("AddrBits", &pins),
+            AttributeKind::BitWidth { min: 1, max: 32 }
+        );
+        assert_eq!(
+            kind_for_key("Inputs", &pins),
+            AttributeKind::Integer {
+                min: None,
+                max: None,
+                step: 1
+            }
+        );
+        assert_eq!(kind_for_key("isHighZ", &pins), AttributeKind::Boolean);
+        assert_eq!(kind_for_key("Color", &pins), AttributeKind::Color);
+        assert_eq!(
+            kind_for_key("Label", &pins),
+            AttributeKind::Text { placeholder: None }
+        );
+        assert_eq!(
+            kind_for_key("inverterConfig", &pins),
+            AttributeKind::InverterConfig {
+                options: pins.clone()
+            }
+        );
+        assert_eq!(
+            kind_for_key("Data", &pins),
+            AttributeKind::Data {
+                word_size: WordSize::Bits8
+            }
+        );
+        assert_eq!(
+            kind_for_key("rotation", &pins),
+            AttributeKind::Choice {
+                options: vec![
+                    "0".to_owned(),
+                    "90".to_owned(),
+                    "180".to_owned(),
+                    "270".to_owned()
+                ]
+            }
+        );
+        assert_eq!(
+            kind_for_key("GenericCode", &pins),
+            AttributeKind::Code {
+                language: HdlLanguage::Generic
+            }
+        );
+        assert_eq!(
+            kind_for_key("romFile", &pins),
+            AttributeKind::File {
+                filter: "*.hex, *.bin, *.txt, *.v, *.vhd, *.dig".to_owned()
+            }
+        );
+        assert_eq!(
+            kind_for_key("Selector Bits", &pins),
+            AttributeKind::Integer {
+                min: Some(1),
+                max: Some(8),
+                step: 1
+            }
+        );
+        assert_eq!(
+            kind_for_key("UnknownKey", &pins),
+            AttributeKind::Text { placeholder: None }
+        );
+    }
+
+    #[test]
+    fn key_defaults_follow_metadata() {
+        let bits = kind_for_key("Bits", &[]);
+        assert_eq!(
+            default_value_for_key("Bits", &bits),
+            AttributeValue::BitWidth(1)
+        );
+        let inputs = kind_for_key("Inputs", &[]);
+        assert_eq!(
+            default_value_for_key("Inputs", &inputs),
+            AttributeValue::Integer(2)
+        );
+        let value = kind_for_key("Value", &[]);
+        assert_eq!(
+            default_value_for_key("Value", &value),
+            AttributeValue::Integer(1)
+        );
+        let color = kind_for_key("Color", &[]);
+        assert_eq!(
+            default_value_for_key("Color", &color),
+            AttributeValue::Color("#FF0000".to_owned())
+        );
+        let highz = kind_for_key("isHighZ", &[]);
+        assert_eq!(
+            default_value_for_key("isHighZ", &highz),
+            AttributeValue::Boolean(false)
+        );
+        let invert = kind_for_key("invertOutput", &[]);
+        assert_eq!(
+            default_value_for_key("invertOutput", &invert),
+            AttributeValue::Boolean(true)
+        );
+        let splitting = kind_for_key("Input Splitting", &[]);
+        assert_eq!(
+            default_value_for_key("Input Splitting", &splitting),
+            AttributeValue::Text("4,4".to_owned())
+        );
+        let inverter = kind_for_key("inverterConfig", &["In_1".to_owned()]);
+        assert_eq!(
+            default_value_for_key("inverterConfig", &inverter),
+            AttributeValue::InverterConfig(Vec::new())
+        );
+        let rotation = kind_for_key("rotation", &[]);
+        assert_eq!(
+            default_value_for_key("rotation", &rotation),
+            AttributeValue::Choice(0)
+        );
+    }
+
+    #[test]
+    fn inverter_config_validation_and_formatting() {
+        let options = vec!["In_1".to_owned(), "In_2".to_owned()];
+        let mut field = AttributeField::new(
+            "inverterConfig",
+            "inverterConfig",
+            AttributeKind::InverterConfig {
+                options: options.clone(),
+            },
+            AttributeValue::InverterConfig(vec!["In_1".to_owned()]),
+        );
+        assert_eq!(validate_field(&field), Ok(()));
+        field.value = AttributeValue::InverterConfig(vec!["In_9".to_owned()]);
+        assert_eq!(
+            validate_field(&field),
+            Err(ValidationError::InvalidInverterConfig)
+        );
+        field.value = AttributeValue::InverterConfig(Vec::new());
+        assert_eq!(validate_field(&field), Ok(()));
+        field.required = true;
+        assert_eq!(validate_field(&field), Err(ValidationError::Required));
+        assert_eq!(
+            format_value(&AttributeValue::InverterConfig(vec![
+                "In_1".to_owned(),
+                "In_2".to_owned()
+            ])),
+            "In_1, In_2"
+        );
+        // An empty option list accepts any stored pin name.
+        let open = AttributeField::new(
+            "inverterConfig",
+            "inverterConfig",
+            AttributeKind::InverterConfig {
+                options: Vec::new(),
+            },
+            AttributeValue::InverterConfig(vec!["In_9".to_owned()]),
+        );
+        assert_eq!(validate_field(&open), Ok(()));
     }
 
     #[test]

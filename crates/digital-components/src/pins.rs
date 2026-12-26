@@ -1273,6 +1273,59 @@ fn raw_pins_generic(ports: &Ports, child: &CircuitData) -> Vec<RawPin> {
         .collect()
 }
 
+/// Java `MinimizedShape`: pins are placed on the halved child grid relative to
+/// the child's top-left pin, rounded to the nearest 20-unit grid step.
+fn raw_pins_minimized(
+    _el: &DigElement,
+    child: &CircuitData,
+    ports: &Ports,
+) -> Result<Vec<RawPin>, CoreError> {
+    let mut pin_map: Vec<(String, (i64, i64))> = Vec::new();
+    for e in &child.elements {
+        if !matches!(e.element_name.as_str(), "In" | "Out" | "Clock") {
+            continue;
+        }
+        let label = e.attributes.label();
+        if pin_map.iter().any(|(n, _)| n == &label) {
+            return Err(CoreError::new(format!("Pin '{label}' exists twice.")));
+        }
+        pin_map.push((label, e.pos));
+    }
+    let min = pin_map
+        .iter()
+        .map(|(_, p)| *p)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+        .unwrap_or((0, 0));
+    let to_grid = |pos: (i64, i64)| -> (i64, i64) {
+        let dx = (pos.0 - min.0) / 2;
+        let dy = (pos.1 - min.1) / 2;
+        let round = |v: i64| -> i64 {
+            let f = v as f32 / 20.0;
+            ((f + 0.5).floor() as i64) * 20
+        };
+        (round(dx), round(dy))
+    };
+    let mut raw = Vec::new();
+    for (port, dir) in ports
+        .inputs
+        .iter()
+        .map(|p| (p, PinDir::Input))
+        .chain(ports.outputs.iter().map(|p| (p, PinDir::Output)))
+    {
+        let pos = pin_map
+            .iter()
+            .find(|(n, _)| n == &port.name)
+            .map(|(_, p)| *p)
+            .ok_or_else(|| CoreError::new(format!("Pin '{}' not found.", port.name)))?;
+        raw.push(RawPin {
+            name: port.name.clone(),
+            dir,
+            pos: to_grid(pos),
+        });
+    }
+    Ok(raw)
+}
+
 fn raw_pins_custom(pins: &[(String, (i64, i64))], ports: &Ports) -> Result<Vec<RawPin>, CoreError> {
     let lookup = |name: &str| -> Result<(i64, i64), CoreError> {
         pins.iter()
@@ -1622,11 +1675,7 @@ pub fn custom_element_pins(
         },
         "LAYOUT" => raw_pins_layout(el, child, ports)?,
         "DIL" => raw_pins_dil(el, child, ports)?,
-        "MINIMIZED" => {
-            return Err(CoreError::new(
-                "Element not supported yet: shapeType MINIMIZED",
-            ));
-        }
+        "MINIMIZED" => raw_pins_minimized(el, child, ports)?,
         _ => raw_pins_generic(ports, child),
     };
     let rotation = el.attributes.rotation();

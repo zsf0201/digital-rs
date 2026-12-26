@@ -889,8 +889,8 @@ mod tests {
         for (key, expected) in [
             ("f4", CommandId::DemoMode),
             ("f5", CommandId::ToggleLeftPanel),
-            ("f6", CommandId::DataEditor),
-            ("f7", CommandId::Run),
+            ("f6", CommandId::DataTable),
+            ("f7", CommandId::FastForward),
             ("f8", CommandId::RunTests),
             ("f9", CommandId::TruthTable),
             ("f11", CommandId::TestRunner),

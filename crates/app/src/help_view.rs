@@ -129,6 +129,26 @@ impl HelpView {
         cx.notify();
     }
 
+    /// Opens the help entry for an element type (COMP-14). Accepts element
+    /// names such as `And`, `D_FF` or `7400`, as well as full entry ids.
+    /// Returns `true` when a matching entry was found and selected.
+    pub fn open_element(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let component_id = format!("component:{trimmed}");
+        if resolve_entry_index(&self.entries, &component_id).is_some() {
+            self.open_entry(&component_id, cx);
+            return true;
+        }
+        if resolve_entry_index(&self.entries, trimmed).is_some() {
+            self.open_entry(trimmed, cx);
+            return true;
+        }
+        false
+    }
+
     fn sync_selection(&mut self) {
         let hits = visible_hits(&self.entries, &self.query, self.category.as_deref());
         if hits.is_empty() {
@@ -569,6 +589,23 @@ mod tests {
         );
         assert_eq!(resolve_entry_index(&entries, "Add"), Some(add_index));
         assert_eq!(resolve_entry_index(&entries, "does-not-exist"), None);
+    }
+
+    #[test]
+    fn element_help_lookup_resolves_component_names() {
+        let entries = map_entries(Language::En);
+        for name in ["And", "D_FF", "7400", "Add"] {
+            let id = format!("component:{name}");
+            assert!(
+                resolve_entry_index(&entries, &id).is_some(),
+                "missing help for {name}"
+            );
+        }
+        assert_eq!(
+            resolve_entry_index(&entries, "component:NoSuchElement"),
+            None
+        );
+        assert_eq!(resolve_entry_index(&entries, "   "), None);
     }
 
     #[test]

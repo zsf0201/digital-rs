@@ -338,6 +338,7 @@ impl Configuration {
     }
 
     /// Creates files and runs the command's process (Java `executeCommand`).
+    /// `Command::timeout` (seconds, `<= 0` = unlimited) is enforced.
     pub fn run_command(
         &self,
         command: &Command,
@@ -353,8 +354,79 @@ impl Configuration {
         let dir = out_dir
             .map(|p| p.to_path_buf())
             .or_else(|| dig_file.parent().map(|p| p.to_path_buf()));
-        crate::external::start_process(dir.as_deref(), &args)
+        crate::external::start_process_with_timeout(dir.as_deref(), &args, command.timeout)
     }
+
+    /// Runs the command at `index` (see [`ToolchainMenuItem::command_index`]).
+    pub fn run_command_by_index(
+        &self,
+        index: usize,
+        dig_file: &Path,
+        model: Option<&HDLModel>,
+        out_dir: Option<&Path>,
+    ) -> Result<String, HdlError> {
+        let command = self
+            .commands
+            .get(index)
+            .ok_or_else(|| HdlError::new(format!("no command with index {index}")))?;
+        self.run_command(command, dig_file, model, out_dir)
+    }
+
+    /// Builds the menu model injected into the GUI menu bar (Java
+    /// `Main.checkIDEIntegration` + `Configuration.createMenu`).
+    pub fn menu(&self, tools: &HdlTools) -> ToolchainMenu {
+        ToolchainMenu {
+            title: self.name.clone(),
+            items: self
+                .commands
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ToolchainMenuItem {
+                    name: c.name.clone(),
+                    command_index: i,
+                    requires_hdl: c.hdl(),
+                    enabled: true,
+                })
+                .collect(),
+            tools: tools.menu_items(),
+        }
+    }
+
+    /// Loads a `.config` file and builds its menu; errors use the original
+    /// `msg_errorReadingToolchainConfig_N` wording.
+    pub fn load_menu(path: &Path, tools: &HdlTools) -> Result<ToolchainMenu, HdlError> {
+        load_toolchain(path, tools).map(|(_, menu)| menu)
+    }
+}
+
+/// Loads a toolchain `.config` file and returns both the configuration (for
+/// executing commands) and its GUI menu model (HDL-08).  Errors use the
+/// original `msg_errorReadingToolchainConfig_N` wording.
+pub fn load_toolchain(
+    path: &Path,
+    tools: &HdlTools,
+) -> Result<(Configuration, ToolchainMenu), HdlError> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        HdlError::new(format!(
+            "Error while reading the toolchain configuration {}: {e}",
+            path.display()
+        ))
+    })?;
+    let mut config = Configuration::load_str(&text).map_err(|e| {
+        HdlError::new(format!(
+            "Error while reading the toolchain configuration {}: {}",
+            path.display(),
+            e.0
+        ))
+    })?;
+    config.origin = Some(path.to_path_buf());
+    let menu = config.menu(tools);
+    Ok((config, menu))
+}
+
+/// Loads a toolchain `.config` file and builds the GUI menu model (HDL-08).
+pub fn load_toolchain_menu(path: &Path, tools: &HdlTools) -> Result<ToolchainMenu, HdlError> {
+    Configuration::load_menu(path, tools)
 }
 
 fn remove_suffix(name: &str) -> String {
@@ -564,6 +636,21 @@ pub struct HdlTools {
     pub vvp: Option<PathBuf>,
 }
 
+/// One detected HDL tool entry for the GUI menu (EXT-01 / EXT-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HdlToolMenuItem {
+    /// Stable id: `"ghdl"` or `"iverilog"`.
+    pub id: &'static str,
+    /// Canonical tool name (`"GHDL"`, `"Icarus Verilog"`).
+    pub name: &'static str,
+    /// Detected executable path, if any.
+    pub path: Option<PathBuf>,
+    /// Whether the tool is available.
+    pub available: bool,
+    /// Readable hint when the tool is missing.
+    pub hint: Option<String>,
+}
+
 impl HdlTools {
     /// Probes environment variables, `PATH` and common install locations.
     pub fn detect() -> Self {
@@ -575,136 +662,96 @@ impl HdlTools {
             vvp,
         }
     }
+
+    pub fn ghdl_available(&self) -> bool {
+        self.ghdl.is_some()
+    }
+
+    pub fn iverilog_available(&self) -> bool {
+        self.iverilog.is_some()
+    }
+
+    /// Detection results formatted for the GUI menu (GHDL / Icarus Verilog).
+    pub fn menu_items(&self) -> Vec<HdlToolMenuItem> {
+        vec![
+            HdlToolMenuItem {
+                id: "ghdl",
+                name: "GHDL",
+                path: self.ghdl.clone(),
+                available: self.ghdl.is_some(),
+                hint: if self.ghdl.is_none() {
+                    Some(
+                        "GHDL is not installed! Set DIGITAL_RS_GHDL or add ghdl to PATH."
+                            .to_string(),
+                    )
+                } else {
+                    None
+                },
+            },
+            HdlToolMenuItem {
+                id: "iverilog",
+                name: "Icarus Verilog",
+                path: self.iverilog.clone(),
+                available: self.iverilog.is_some(),
+                hint: if self.iverilog.is_none() {
+                    Some(
+                        "Icarus Verilog is not installed! Set DIGITAL_RS_IVERILOG or add iverilog to PATH."
+                            .to_string(),
+                    )
+                } else {
+                    None
+                },
+            },
+        ]
+    }
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            return Some(cand);
-        }
-        #[cfg(windows)]
-        if !name.to_ascii_lowercase().ends_with(".exe") {
-            let exe = dir.join(format!("{name}.exe"));
-            if exe.is_file() {
-                return Some(exe);
-            }
-        }
-    }
-    None
+/// One command entry of the injected toolchain menu (Java
+/// `Configuration.createMenu`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolchainMenuItem {
+    pub name: String,
+    /// Index into [`Configuration::commands`].
+    pub command_index: usize,
+    /// HDL language required by the command (`"vhdl"` / `"verilog"`).
+    pub requires_hdl: Option<String>,
+    pub enabled: bool,
 }
 
-fn find_tool(env_key: &str, names: &[&str], extra: &[&str]) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(env_key) {
-        let p = PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    for name in names {
-        let p = Path::new(name);
-        if p.is_absolute() {
-            if p.is_file() {
-                return Some(p.to_path_buf());
-            }
-        } else if let Some(found) = find_in_path(name) {
-            return Some(found);
-        }
-    }
-    for e in extra {
-        let p = Path::new(e);
-        if p.is_file() {
-            return Some(p.to_path_buf());
-        }
-    }
-    None
+/// Menu model injected into the GUI menu bar (HDL-08): the toolchain
+/// configuration's name and commands plus the detected GHDL / Icarus Verilog
+/// status entries (EXT-01 / EXT-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolchainMenu {
+    pub title: String,
+    pub items: Vec<ToolchainMenuItem>,
+    pub tools: Vec<HdlToolMenuItem>,
 }
 
-/// Scans the WinGet package directory for a GHDL installation.
-fn find_winget_ghdl() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA")?;
-    let packages = PathBuf::from(local)
-        .join("Microsoft")
-        .join("WinGet")
-        .join("Packages");
-    let entries = std::fs::read_dir(packages).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.starts_with("ghdl.ghdl") {
-            let bin = entry.path().join("bin");
-            for exe in ["ghdl.exe", "ghdl"] {
-                let cand = bin.join(exe);
-                if cand.is_file() {
-                    return Some(cand);
-                }
-            }
-        }
-    }
-    None
-}
+/// Re-export of [`digital_components::external::set_tool_paths`] for GUI
+/// settings (GHDL / Icarus Verilog executable paths).
+pub use digital_components::external::{set_tool_paths, tool_paths};
 
-/// Locates GHDL: `DIGITAL_RS_GHDL`, `ghdl` on `PATH`, WinGet packages, or
-/// common install locations.
+/// Locates GHDL: configured override, `DIGITAL_RS_GHDL`, `GHDL`, `PATH`,
+/// WinGet packages, or common install locations.
 pub fn find_ghdl() -> Option<PathBuf> {
-    find_tool(
-        "DIGITAL_RS_GHDL",
-        &["ghdl.exe", "ghdl"],
-        &[
-            r"C:\Program Files\ghdl\bin\ghdl.exe",
-            r"C:\msys64\ucrt64\bin\ghdl.exe",
-            r"C:\msys64\mingw64\bin\ghdl.exe",
-        ],
-    )
-    .or_else(find_winget_ghdl)
+    digital_components::external::find_ghdl()
 }
 
-/// Locates Icarus Verilog: `DIGITAL_RS_IVERILOG`, `iverilog` on `PATH`, or
-/// common install locations.
+/// Locates Icarus Verilog: configured override, `DIGITAL_RS_IVERILOG`,
+/// `IVERILOG`, `PATH`, or common install locations.
 pub fn find_iverilog() -> Option<PathBuf> {
-    find_tool(
-        "DIGITAL_RS_IVERILOG",
-        &["iverilog.exe", "iverilog"],
-        &[
-            r"E:\tools\iverilog\bin\iverilog.exe",
-            r"C:\iverilog\bin\iverilog.exe",
-            r"C:\Program Files\iverilog\bin\iverilog.exe",
-        ],
-    )
+    digital_components::external::find_iverilog()
 }
 
 /// Locates `vvp`, preferring the sibling of the given `iverilog` executable.
 pub fn find_vvp_for(iverilog: Option<&Path>) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("DIGITAL_RS_VVP") {
-        let p = PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Some(iv) = iverilog
-        && let Some(dir) = iv.parent()
-    {
-        for name in ["vvp.exe", "vvp"] {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    find_tool(
-        "DIGITAL_RS_VVP",
-        &["vvp.exe", "vvp"],
-        &[
-            r"E:\tools\iverilog\bin\vvp.exe",
-            r"C:\iverilog\bin\vvp.exe",
-            r"C:\Program Files\iverilog\bin\vvp.exe",
-        ],
-    )
+    digital_components::external::find_vvp_for(iverilog)
 }
 
 /// Locates `vvp` using the detected `iverilog` installation.
 pub fn find_vvp() -> Option<PathBuf> {
-    find_vvp_for(find_iverilog().as_deref())
+    digital_components::external::find_vvp()
 }
 
 /// Like [`find_ghdl`] but returns a readable error when GHDL is missing.
@@ -928,5 +975,146 @@ mod tests {
         if let Some(g) = &tools.ghdl {
             assert!(g.is_file(), "ghdl path is not a file: {}", g.display());
         }
+    }
+
+    #[test]
+    fn hdl_tools_menu_items_report_detection() {
+        let tools = HdlTools::detect();
+        let items = tools.menu_items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "ghdl");
+        assert_eq!(items[0].name, "GHDL");
+        assert_eq!(items[0].available, tools.ghdl_available());
+        assert_eq!(items[0].path, tools.ghdl);
+        if items[0].available {
+            assert!(items[0].hint.is_none());
+        } else {
+            assert!(
+                items[0]
+                    .hint
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("GHDL is not installed")
+            );
+        }
+        assert_eq!(items[1].id, "iverilog");
+        assert_eq!(items[1].name, "Icarus Verilog");
+        assert_eq!(items[1].available, tools.iverilog_available());
+        assert_eq!(items[1].path, tools.iverilog);
+        if items[1].available {
+            assert!(items[1].hint.is_none());
+        } else {
+            assert!(
+                items[1]
+                    .hint
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("Icarus Verilog is not installed")
+            );
+        }
+    }
+
+    #[test]
+    fn toolchain_menu_injection_from_config() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("data")
+            .join("BASYS3.config");
+        let tools = HdlTools::detect();
+        let menu = load_toolchain_menu(&path, &tools).unwrap();
+        let (config, menu_with_config) = load_toolchain(&path, &tools).unwrap();
+        assert_eq!(config.name, "BASYS3");
+        assert_eq!(menu_with_config, menu);
+        assert_eq!(menu.title, "BASYS3");
+        let names: Vec<&str> = menu.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Export VHDL",
+                "Export VHDL & Start Vivado",
+                "Export Verilog",
+                "Export Verilog & Start Vivado"
+            ]
+        );
+        assert_eq!(menu.items[0].requires_hdl.as_deref(), Some("vhdl"));
+        assert_eq!(menu.items[2].requires_hdl.as_deref(), Some("verilog"));
+        assert!(menu.items.iter().all(|i| i.enabled));
+        assert_eq!(menu.items[1].command_index, 1);
+        assert_eq!(menu.tools.len(), 2);
+        assert_eq!(menu.tools[0].id, "ghdl");
+        assert_eq!(menu.tools[1].id, "iverilog");
+    }
+
+    #[test]
+    fn toolchain_menu_reports_config_read_errors() {
+        let tools = HdlTools::detect();
+        let missing = std::env::temp_dir().join("digital_rs_missing_toolchain_config.xml");
+        let err = load_toolchain_menu(&missing, &tools).unwrap_err();
+        assert!(
+            err.0
+                .contains("Error while reading the toolchain configuration"),
+            "{}",
+            err.0
+        );
+        assert!(err.0.contains("digital_rs_missing_toolchain_config.xml"));
+
+        let bad = std::env::temp_dir().join(format!(
+            "digital_rs_bad_toolchain_config_{}.xml",
+            std::process::id()
+        ));
+        std::fs::write(&bad, "<not-a-toolchain/>").unwrap();
+        let err = load_toolchain_menu(&bad, &tools).unwrap_err();
+        assert!(
+            err.0
+                .contains("Error while reading the toolchain configuration"),
+            "{}",
+            err.0
+        );
+        let _ = std::fs::remove_file(&bad);
+    }
+
+    #[test]
+    fn toolchain_run_command_executes_and_enforces_timeout() {
+        let dir =
+            std::env::temp_dir().join(format!("digital_rs_toolchain_run_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dig = dir.join("test.dig");
+        std::fs::write(&dig, "").unwrap();
+
+        #[cfg(windows)]
+        let (ok_args, slow_args) = (
+            "<arg>cmd</arg><arg>/C</arg><arg>echo</arg><arg>hello</arg>",
+            "<arg>cmd</arg><arg>/C</arg><arg>ping</arg><arg>-n</arg><arg>5</arg><arg>127.0.0.1</arg>",
+        );
+        #[cfg(not(windows))]
+        let (ok_args, slow_args) = (
+            "<arg>sh</arg><arg>-c</arg><arg>echo hello</arg>",
+            "<arg>sleep</arg><arg>5</arg>",
+        );
+        let xml = format!(
+            r#"<toolchain name="Test"><commands>
+<command name="Say">{ok_args}</command>
+<command name="Slow" timeout="1">{slow_args}</command>
+</commands></toolchain>"#
+        );
+        let config = Configuration::load_str(&xml).unwrap();
+        let out = config
+            .run_command_by_index(0, &dig, None, Some(&dir))
+            .unwrap();
+        assert!(out.contains("hello"), "output: {out}");
+        let err = config
+            .run_command_by_index(1, &dig, None, Some(&dir))
+            .unwrap_err();
+        assert!(err.0.contains("does not return"), "error: {}", err.0);
+        let err = config
+            .run_command_by_index(9, &dig, None, Some(&dir))
+            .unwrap_err();
+        assert!(
+            err.0.contains("no command with index 9"),
+            "error: {}",
+            err.0
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

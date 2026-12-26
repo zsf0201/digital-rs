@@ -1243,6 +1243,25 @@ pub fn export_png_file(
         .map_err(|_| format!("Error writing file {}.", out_path.display()))
 }
 
+/// Renders `data` to a GIF at `scale` (one frame for a static circuit).
+pub fn export_gif_file(
+    data: &digital_formats::CircuitData,
+    library: &Library,
+    opts: &SvgOptions,
+    scale: f32,
+    out_path: &Path,
+) -> Result<(), String> {
+    let svg = svg::export_svg(data, library, opts, None)?;
+    digital_formats::write_svg_frames_gif(
+        out_path,
+        &[svg],
+        scale,
+        digital_formats::DEFAULT_GIF_DELAY_MS,
+        true,
+    )
+    .map_err(|e| e.message)
+}
+
 /// Packs `circuit_path`, its subcircuits and external files into a ZIP file.
 pub fn export_zip_file(
     circuit_path: &Path,

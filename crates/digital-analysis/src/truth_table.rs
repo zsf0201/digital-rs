@@ -3,7 +3,7 @@
 use crate::error::AnalysisError;
 use crate::expression::format::FormatToExpression;
 use crate::expression::text::format_latex_expression;
-use crate::expression::{ComplexityVisitor, Expression};
+use crate::expression::{ComplexityVisitor, ContextFiller, Expression};
 use crate::info::{Bus, ModelAnalyserInfo};
 use crate::quinemc::primeselector::{PrimeSelector, PrimeSelectorDefault};
 use crate::quinemc::{QuineMcCluskey, QuineMcCluskeyExam};
@@ -273,6 +273,64 @@ impl TruthTable {
         Self::with_vars(crate::expression::vars(n))
     }
 
+    /// Java `new TruthTable(n).addResult()`: a combinatorial table with `n`
+    /// inputs (`A`, `B`, …) and one auto-named result column (`Y`).
+    pub fn new_combinatorial(n: usize) -> Self {
+        let mut table = Self::with_var_count(n);
+        table.add_result_auto();
+        table
+    }
+
+    /// Java `TableDialog.SizeSequentialAction`: an `n`-bit sequential table
+    /// with state inputs `Q_{n-1}^n … Q_0^n` and next-state results
+    /// `Q_{n-1}{n+1} … Q_0{n+1}` encoding an incrementing counter.
+    pub fn new_sequential(n: usize) -> Self {
+        let vars: Vec<String> = (0..n).rev().map(|i| format!("Q_{i}^n")).collect();
+        let mut table = Self::with_vars(vars.clone());
+        let rows = 1usize << n;
+        let mut bit = n as i32 - 1;
+        for var in &vars {
+            let mut values = vec![0u8; rows];
+            for (row, value) in values.iter_mut().enumerate() {
+                *value = (((row + 1) >> bit) & 1) as u8;
+            }
+            table.add_result_with_values(
+                crate::analyser::add_one(var),
+                BoolTable::ByteArray(values),
+            );
+            bit -= 1;
+        }
+        table
+    }
+
+    /// Java `TableDialog.SizeSequentialBidirectionalAction`: an `n`-bit
+    /// bidirectional counter table with inputs `D, Q_{n-1}^n … Q_0^n` and
+    /// next-state results `Q_{n-1}{n+1} … Q_0{n+1}` (`D = 0` increments,
+    /// `D = 1` decrements).
+    pub fn new_sequential_bidirectional(n: usize) -> Self {
+        let mut vars = vec!["D".to_string()];
+        vars.extend((0..n).rev().map(|i| format!("Q_{i}^n")));
+        let mut table = Self::with_vars(vars.clone());
+        let rows = 1usize << (n + 1);
+        let mut bit = n as i32 - 1;
+        for var in vars.iter().skip(1) {
+            let mut values = vec![0u8; rows];
+            for (row, value) in values.iter_mut().enumerate() {
+                *value = if row >= rows / 2 {
+                    (((row - 1) >> bit) & 1) as u8
+                } else {
+                    (((row + 1) >> bit) & 1) as u8
+                };
+            }
+            table.add_result_with_values(
+                crate::analyser::add_one(var),
+                BoolTable::ByteArray(values),
+            );
+            bit -= 1;
+        }
+        table
+    }
+
     pub fn rows(&self) -> usize {
         1usize << self.variables.len()
     }
@@ -437,6 +495,61 @@ impl TruthTable {
         }
         self.variables.remove(index);
         true
+    }
+
+    /// Java `ReorderInputs.reorder`: reorders (and optionally deletes) the
+    /// input variables. Variables not listed in `names` are removed by fixing
+    /// them to `0`; at least two inputs must remain.
+    pub fn reorder_inputs(&mut self, names: &[String]) -> Result<(), AnalysisError> {
+        let mut new_vars: Vec<String> = Vec::new();
+        let mut deleted_vars: Vec<String> = self.variables.clone();
+        for name in names {
+            if let Some(pos) = deleted_vars.iter().position(|v| v == name) {
+                new_vars.push(deleted_vars.remove(pos));
+            }
+        }
+        if new_vars.len() < 2 {
+            return Err(AnalysisError::new("Two inputs are required!"));
+        }
+        let old_table = self.create_deep_copy();
+        self.clear(new_vars.clone());
+        for name in old_table.get_result_names() {
+            self.add_result(name);
+        }
+        let mut filler = ContextFiller::from_vars(new_vars);
+        for v in &deleted_vars {
+            filler.set(v.clone(), false);
+        }
+        for row in 0..self.rows() {
+            filler.set_context_to(row);
+            for t in 0..self.results.len() {
+                let value = old_table.get_by_context(t, &filler)?;
+                self.set_by_context(t, &filler, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Java `ReorderOutputs.reorder`: reorders (and optionally deletes) the
+    /// result columns. At least one result must remain.
+    pub fn reorder_outputs(&mut self, names: &[String]) -> Result<(), AnalysisError> {
+        let old_table = self.create_deep_copy();
+        let vars = old_table.variables.clone();
+        self.clear(vars);
+        for name in names {
+            if let Some(i) = old_table.results.iter().position(|r| &r.name == name) {
+                self.add_result_with_values(
+                    old_table.results[i].name.clone(),
+                    old_table.results[i].values.clone(),
+                );
+            }
+        }
+        if self.results.is_empty() {
+            return Err(AnalysisError::new(
+                "Table too small: One result is required!",
+            ));
+        }
+        Ok(())
     }
 
     pub fn get_column_name(&self, column_index: usize) -> &str {
@@ -1040,5 +1153,111 @@ mod tests {
         let text = FormatToExpression::Java.format(&expr);
         assert!(text.contains('A') && text.contains('B'), "{text}");
         assert!(tt.minimize_result(1).is_err());
+    }
+
+    #[test]
+    fn new_combinatorial_table_has_auto_result() {
+        let tt = TruthTable::new_combinatorial(2);
+        assert_eq!(tt.vars(), &["A".to_string(), "B".to_string()]);
+        assert_eq!(tt.get_result_names(), vec!["Y".to_string()]);
+        assert_eq!(tt.rows(), 4);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn new_sequential_table_matches_table_dialog() {
+        let tt = TruthTable::new_sequential(2);
+        assert_eq!(tt.vars(), &["Q_1^n".to_string(), "Q_0^n".to_string()]);
+        assert_eq!(
+            tt.get_result_names(),
+            vec!["Q_1^{n+1}".to_string(), "Q_0^{n+1}".to_string()]
+        );
+        assert_eq!(tt.rows(), 4);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1, 1, 0]);
+        assert_eq!(tt.get_result(1).to_byte_array(), vec![1, 0, 1, 0]);
+
+        let tt = TruthTable::new_sequential(3);
+        assert_eq!(tt.rows(), 8);
+        assert_eq!(
+            tt.get_result(0).to_byte_array(),
+            vec![0, 0, 0, 1, 1, 1, 1, 0]
+        );
+        assert_eq!(
+            tt.get_result(1).to_byte_array(),
+            vec![0, 1, 1, 0, 0, 1, 1, 0]
+        );
+        assert_eq!(
+            tt.get_result(2).to_byte_array(),
+            vec![1, 0, 1, 0, 1, 0, 1, 0]
+        );
+    }
+
+    #[test]
+    fn new_sequential_bidirectional_table_matches_table_dialog() {
+        let tt = TruthTable::new_sequential_bidirectional(2);
+        assert_eq!(
+            tt.vars(),
+            &["D".to_string(), "Q_1^n".to_string(), "Q_0^n".to_string()]
+        );
+        assert_eq!(
+            tt.get_result_names(),
+            vec!["Q_1^{n+1}".to_string(), "Q_0^{n+1}".to_string()]
+        );
+        assert_eq!(tt.rows(), 8);
+        assert_eq!(
+            tt.get_result(0).to_byte_array(),
+            vec![0, 1, 1, 0, 1, 0, 0, 1]
+        );
+        assert_eq!(
+            tt.get_result(1).to_byte_array(),
+            vec![1, 0, 1, 0, 1, 0, 1, 0]
+        );
+    }
+
+    #[test]
+    fn reorder_inputs_swaps_and_deletes_variables() {
+        let mut tt = TruthTable::with_vars(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
+        tt.add_result_with_values("Y", BoolTable::ByteArray(vec![0, 1, 1, 1, 1, 1, 1, 1]));
+
+        // Swap A and B, delete C (fixed to 0): Y = A | B.
+        tt.reorder_inputs(&["B".to_string(), "A".to_string()])
+            .unwrap();
+        assert_eq!(tt.vars(), &["B".to_string(), "A".to_string()]);
+        assert_eq!(tt.rows(), 4);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1, 1, 1]);
+
+        // Reorder C first and delete B (fixed to 0): Y = A | C.
+        let mut tt = TruthTable::with_vars(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
+        tt.add_result_with_values("Y", BoolTable::ByteArray(vec![0, 1, 1, 1, 1, 1, 1, 1]));
+        tt.reorder_inputs(&["C".to_string(), "A".to_string()])
+            .unwrap();
+        assert_eq!(tt.vars(), &["C".to_string(), "A".to_string()]);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1, 1, 1]);
+
+        let err = tt.reorder_inputs(&["A".to_string()]).unwrap_err();
+        assert_eq!(err.message, "Two inputs are required!");
+    }
+
+    #[test]
+    fn reorder_outputs_swaps_and_deletes_results() {
+        let mut tt = TruthTable::with_vars(vec!["A".to_string(), "B".to_string()]);
+        tt.add_result_with_values("Y1", BoolTable::ByteArray(vec![0, 1, 1, 0]));
+        tt.add_result_with_values("Y2", BoolTable::ByteArray(vec![0, 0, 0, 1]));
+
+        tt.reorder_outputs(&["Y2".to_string(), "Y1".to_string()])
+            .unwrap();
+        assert_eq!(
+            tt.get_result_names(),
+            vec!["Y2".to_string(), "Y1".to_string()]
+        );
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 0, 0, 1]);
+        assert_eq!(tt.get_result(1).to_byte_array(), vec![0, 1, 1, 0]);
+
+        tt.reorder_outputs(&["Y1".to_string()]).unwrap();
+        assert_eq!(tt.get_result_names(), vec!["Y1".to_string()]);
+        assert_eq!(tt.get_result(0).to_byte_array(), vec![0, 1, 1, 0]);
+
+        let err = tt.reorder_outputs(&[]).unwrap_err();
+        assert_eq!(err.message, "Table too small: One result is required!");
     }
 }

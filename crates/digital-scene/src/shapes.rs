@@ -17,6 +17,21 @@ pub(crate) const HALF_SIZE: f32 = 10.0;
 /// Half extent of the square input/output/clock bodies (Java `OUT_SIZE`).
 pub(crate) const IO_HALF: f32 = 15.0;
 
+/// Scale applied to the embedded child circuit of a `MINIMIZED` shape.
+pub(crate) const MINIMIZED_SCALE: f32 = 0.5;
+/// Stroke-width scale for the embedded child circuit and dashed outer frame.
+pub(crate) const MINIMIZED_STROKE_SCALE: f32 = 0.5;
+/// Font-size scale for text inside the embedded child circuit.
+pub(crate) const MINIMIZED_FONT_SCALE: f32 = 0.5;
+/// Smallest font size used for text inside a `MINIMIZED` shape.
+pub(crate) const MINIMIZED_MIN_FONT: f32 = 6.0;
+/// Dash length of the `MINIMIZED` outer frame.
+pub(crate) const MINIMIZED_DASH_LEN: f32 = 4.0;
+/// Gap length of the `MINIMIZED` outer frame.
+pub(crate) const MINIMIZED_DASH_GAP: f32 = 4.0;
+/// Font size of the instance label and short name of a `MINIMIZED` shape.
+pub(crate) const MINIMIZED_LABEL_SIZE: f32 = 12.0;
+
 /// Applies mirror (negate y), rotation by 90° steps and translation in the
 /// same order as `element_pins` (`mirror -> rotate -> translate`).
 pub(crate) fn transform_point(p: Vec2, origin: Vec2, rotation: u8, mirror: bool) -> Vec2 {

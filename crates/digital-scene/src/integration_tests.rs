@@ -266,6 +266,144 @@ fn custom_pin_resolver_and_subcircuit_children() {
 }
 
 #[test]
+fn minimized_shape_builds_child_geometry_pins_and_draws() {
+    let mut a_in = Attrs::new();
+    a_in.insert("Label", AttrValue::text("A"));
+    let mut b_in = Attrs::new();
+    b_in.insert("Label", AttrValue::text("B"));
+    let mut y_out = Attrs::new();
+    y_out.insert("Label", AttrValue::text("Y"));
+    let mut child_attrs = Attrs::new();
+    child_attrs.insert("Label", AttrValue::text("MyBlock"));
+    let child = CircuitData {
+        version: "1".to_string(),
+        attributes: child_attrs,
+        elements: vec![
+            elem("In", a_in, (0, 0)),
+            elem("In", b_in, (0, 40)),
+            elem("And", Attrs::new(), (100, 40)),
+            elem("Out", y_out, (200, 40)),
+        ],
+        wires: vec![DigWire {
+            p1: (0, 0),
+            p2: (100, 40),
+        }],
+        origin: None,
+    };
+
+    let mut attrs = Attrs::new();
+    attrs.insert("Label", AttrValue::text("U1"));
+    attrs.insert("shapeType", AttrValue::text("MINIMIZED"));
+    let parent = circuit(vec![elem("sub/MyBlock.dig", attrs, (500, 600))], vec![]);
+    let scene = Schematic::from_circuit_with_children(&parent, |name| {
+        if name == "sub/MyBlock.dig" {
+            Some(&child)
+        } else {
+            None
+        }
+    });
+    let el = &scene.elements[0];
+    assert_eq!(el.shape, ElementShape::Minimized);
+    let m = el.minimized.as_ref().expect("minimized geometry");
+    assert_eq!(m.name, "MyBlock");
+    assert_eq!(m.label, "U1");
+    assert_eq!(m.min, Vec2::new(0.0, 0.0));
+    assert_eq!(m.outer.len(), 4);
+    assert_eq!(el.pins.len(), 3);
+    assert_eq!(el.pins[0].name, "A");
+    assert_eq!(el.pins[0].dir, PinDir::Input);
+    assert_eq!(el.pins[0].pos, (500, 600));
+    assert_eq!(el.pins[1].name, "B");
+    assert_eq!(el.pins[1].pos, (500, 620));
+    assert_eq!(el.pins[2].name, "Y");
+    assert_eq!(el.pins[2].dir, PinDir::Output);
+    assert_eq!(el.pins[2].pos, (600, 620));
+    assert!(el.body.w > 0.0 && el.body.h > 0.0);
+
+    let camera = Camera {
+        center: Vec2::new(550.0, 610.0),
+        zoom: 1.0,
+        viewport_w: 800.0,
+        viewport_h: 600.0,
+    };
+    let palette = Palette::default();
+    let list = build_draw_list(&scene, &camera, &palette, &DrawOptions::default());
+    let texts: Vec<&str> = list
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"U1"));
+    assert!(texts.contains(&"MyBlock"));
+    let dashed = list
+        .iter()
+        .filter(|c| matches!(c, DrawCommand::Line { color, .. } if *color == palette.body_stroke))
+        .count();
+    assert!(
+        dashed >= 4,
+        "expected dashed outer frame, got {dashed} lines"
+    );
+
+    let low_camera = Camera {
+        zoom: 0.3,
+        ..camera
+    };
+    let low = build_draw_list(&scene, &low_camera, &palette, &DrawOptions::default());
+    assert!(low.iter().any(|c| matches!(
+        c,
+        DrawCommand::Path {
+            closed: true,
+            stroke: Some(_),
+            ..
+        }
+    )));
+    assert!(low.iter().any(|c| matches!(
+        c,
+        DrawCommand::Text { text, .. } if text == "U1"
+    )));
+}
+
+#[test]
+fn minimized_shape_loader_and_rotated_mirrored_pins() {
+    let mut a_in = Attrs::new();
+    a_in.insert("Label", AttrValue::text("A"));
+    let mut b_in = Attrs::new();
+    b_in.insert("Label", AttrValue::text("B"));
+    let mut y_out = Attrs::new();
+    y_out.insert("Label", AttrValue::text("Y"));
+    let child = circuit(
+        vec![
+            elem("In", a_in, (0, 0)),
+            elem("In", b_in, (0, 40)),
+            elem("Out", y_out, (200, 40)),
+        ],
+        vec![],
+    );
+    let mut attrs = Attrs::new();
+    attrs.insert("rotation", AttrValue::text("1"));
+    attrs.insert("mirror", AttrValue::text("true"));
+    attrs.insert("shapeType", AttrValue::text("MINIMIZED"));
+    let parent = circuit(vec![elem("sub/MyBlock.dig", attrs, (500, 600))], vec![]);
+    let scene = Schematic::from_circuit_with_loader(&parent, |name| {
+        if name == "sub/MyBlock.dig" {
+            Some(child.clone())
+        } else {
+            None
+        }
+    });
+    let el = &scene.elements[0];
+    assert_eq!(el.shape, ElementShape::Minimized);
+    assert_eq!(el.rotation, 1);
+    assert!(el.mirror);
+    assert_eq!(el.pins[0].pos, (500, 600));
+    assert_eq!(el.pins[1].pos, (480, 600));
+    assert_eq!(el.pins[2].pos, (480, 500));
+    assert!(el.minimized.is_some());
+}
+
+#[test]
 fn real_corpus_circuit_builds_and_draws_when_present() {
     let path = Path::new("D:/digital-ref/Digital/src/test/resources/dig/test/highz.dig");
     if !path.exists() {

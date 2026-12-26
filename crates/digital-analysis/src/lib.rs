@@ -42,6 +42,10 @@ pub use dependency::{CycleDetector, DependencyAnalyser, PathLenAnalyser, SignalG
 pub use error::{
     AnalysisError, BuilderError, ExpressionError, FuseMapError, ParseError, PinMapError,
 };
+pub use expression::jk::{
+    CollectListener, ExpressionListener, JkEquations, JkListener, OptimizeJkListener,
+    is_sequential_var, jk_equations, jk_results, optimize_jk_results,
+};
 pub use expression::modify::{
     Identity, NAnd, NInputs, NOr, modify_expression, modify_expression_all,
 };

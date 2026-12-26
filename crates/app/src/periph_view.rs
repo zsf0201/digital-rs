@@ -77,6 +77,10 @@ const KNOB_ROWS: f32 = 4.0;
 const PROBE_VALUE_WIDTH_SCALE: f32 = 1.2;
 /// Probe bit-width column width in `layout.row` units.
 const PROBE_BITS_WIDTH_ROWS: f32 = 1.6;
+/// Height of one Probe row in `layout.row` units (matches `widgets::list_row`).
+const PROBE_ROW_HEIGHT_ROWS: f32 = 1.0;
+/// Width of the Probe row reorder buttons in `layout.control` units.
+const PROBE_MOVE_BUTTON_CONTROL_SCALE: f32 = 0.9;
 /// Maximum framebuffer columns painted per frame.
 const MAX_PAINT_COLS: usize = 320;
 /// Maximum framebuffer rows painted per frame.
@@ -302,12 +306,19 @@ enum DragState {
         pointer: (f32, f32),
         origin: Placement,
     },
+    ProbeRow {
+        label: String,
+        index: usize,
+        pointer: (f32, f32),
+    },
 }
 
 impl DragState {
     fn label(&self) -> &str {
         match self {
-            DragState::Move { label, .. } | DragState::Resize { label, .. } => label,
+            DragState::Move { label, .. }
+            | DragState::Resize { label, .. }
+            | DragState::ProbeRow { label, .. } => label,
         }
     }
 }
@@ -353,6 +364,7 @@ pub struct PeriphView {
     focused: Option<String>,
     z_counter: u64,
     probe_rows: Vec<ProbeRow>,
+    probe_order: Vec<String>,
     probe_open: bool,
     drag: Option<DragState>,
     input_target: Option<InputTarget>,
@@ -392,6 +404,7 @@ impl PeriphView {
             focused: None,
             z_counter: 0,
             probe_rows: Vec::new(),
+            probe_order: Vec::new(),
             probe_open: false,
             drag: None,
             input_target: None,
@@ -795,17 +808,210 @@ impl PeriphView {
     }
 
     fn set_probe_rows_inner(&mut self, rows: Vec<ProbeRow>) {
+        let selected_name = self.selected_probe_name(PROBE_KEY);
+        let mut rows = rows;
+        order_probe_rows(&mut rows, &self.probe_order);
         self.probe_rows = rows;
         let len = self.probe_rows.len();
-        if let Some(window) = self.window_mut(PROBE_KEY)
-            && let Some(selected) = window.selected_probe
-        {
-            window.selected_probe = if len == 0 {
-                None
-            } else {
-                Some(selected.min(len - 1))
-            };
+        let new_selected =
+            selected_name.and_then(|name| self.probe_rows.iter().position(|row| row.name == name));
+        if let Some(window) = self.window_mut(PROBE_KEY) {
+            if new_selected.is_some() {
+                window.selected_probe = new_selected;
+            }
+            if let Some(selected) = window.selected_probe {
+                window.selected_probe = if len == 0 {
+                    None
+                } else {
+                    Some(selected.min(len - 1))
+                };
+            }
         }
+    }
+
+    /// Saved Probe row order (signal names, Java `measurementOrdering`).
+    pub fn probe_order(&self) -> &[String] {
+        &self.probe_order
+    }
+
+    /// Replaces the saved Probe row order and reorders the current rows.
+    pub fn set_probe_order(&mut self, order: Vec<String>, cx: &mut Context<Self>) {
+        self.set_probe_order_inner(order);
+        cx.notify();
+    }
+
+    fn set_probe_order_inner(&mut self, order: Vec<String>) {
+        self.probe_order = order;
+        let order = self.probe_order.clone();
+        order_probe_rows(&mut self.probe_rows, &order);
+    }
+
+    /// Moves a Probe row to another index and remembers the new order.
+    pub fn move_probe_row(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
+        let moved = self.move_probe_row_inner(from, to);
+        if moved {
+            cx.notify();
+        }
+        moved
+    }
+
+    fn move_probe_row_inner(&mut self, from: usize, to: usize) -> bool {
+        let len = self.probe_rows.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let row = self.probe_rows.remove(from);
+        self.probe_rows.insert(to, row);
+        self.probe_order = self.probe_rows.iter().map(|row| row.name.clone()).collect();
+        true
+    }
+
+    /// Moves a Probe row one position up.
+    pub fn move_probe_row_up(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let moved = self.move_probe_row_up_inner(index);
+        if moved {
+            cx.notify();
+        }
+        moved
+    }
+
+    fn move_probe_row_up_inner(&mut self, index: usize) -> bool {
+        if index == 0 {
+            return false;
+        }
+        self.move_probe_row_inner(index, index - 1)
+    }
+
+    /// Moves a Probe row one position down.
+    pub fn move_probe_row_down(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let moved = self.move_probe_row_down_inner(index);
+        if moved {
+            cx.notify();
+        }
+        moved
+    }
+
+    fn move_probe_row_down_inner(&mut self, index: usize) -> bool {
+        self.move_probe_row_inner(index, index + 1)
+    }
+
+    /// Serializes remembered window placements and the Probe row order as JSON
+    /// so the shell can persist them across sessions.
+    pub fn to_config(&self) -> String {
+        let mut out = String::from("{\"placements\":{");
+        let mut keys: Vec<&String> = self.placements.keys().collect();
+        keys.sort();
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let p = self.placements[*key];
+            out.push_str(&format!(
+                "{}:{{\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}",
+                json_string(key),
+                json_number(p.x),
+                json_number(p.y),
+                json_number(p.w),
+                json_number(p.h)
+            ));
+        }
+        out.push_str("},\"probe_order\":[");
+        for (i, name) in self.probe_order.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&json_string(name));
+        }
+        out.push_str("]}");
+        out
+    }
+
+    /// Restores placements and the Probe row order from [`Self::to_config`].
+    #[allow(clippy::wrong_self_convention)]
+    pub fn from_config(&mut self, config: &str, cx: &mut Context<Self>) -> bool {
+        let restored = self.from_config_inner(config);
+        if restored {
+            cx.notify();
+        }
+        restored
+    }
+
+    #[allow(clippy::wrong_self_convention)]
+    fn from_config_inner(&mut self, config: &str) -> bool {
+        let Some(value) = parse_json(config) else {
+            return false;
+        };
+        if !matches!(value, JsonValue::Object(_)) {
+            return false;
+        }
+        let mut new_placements = None;
+        if let Some(placements) = value.get("placements") {
+            let JsonValue::Object(entries) = placements else {
+                return false;
+            };
+            let mut restored = HashMap::new();
+            for (label, p) in entries {
+                let (Some(x), Some(y), Some(w), Some(h)) = (
+                    p.get("x").and_then(JsonValue::as_f64),
+                    p.get("y").and_then(JsonValue::as_f64),
+                    p.get("w").and_then(JsonValue::as_f64),
+                    p.get("h").and_then(JsonValue::as_f64),
+                ) else {
+                    continue;
+                };
+                restored.insert(
+                    label.clone(),
+                    Placement::new(x as f32, y as f32, w as f32, h as f32),
+                );
+            }
+            new_placements = Some(restored);
+        }
+        let mut new_order = None;
+        if let Some(order) = value.get("probe_order") {
+            let JsonValue::Array(items) = order else {
+                return false;
+            };
+            new_order = Some(
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        if let Some(placements) = new_placements {
+            self.placements = placements;
+        }
+        if let Some(order) = new_order {
+            self.probe_order = order;
+        }
+        for window in &mut self.windows {
+            if let Some(placement) = self.placements.get(&window.label).copied() {
+                window.placement = placement;
+            }
+        }
+        order_probe_rows(&mut self.probe_rows, &self.probe_order);
+        true
+    }
+
+    /// Clears everything tied to a simulation run (handles, windows, probe
+    /// rows) while keeping remembered placements and the Probe row order.
+    /// Mirrors Java `WindowPosManager.shutdown`.
+    pub fn clear_handles(&mut self) {
+        self.instances.clear();
+        self.windows.clear();
+        self.dismissed.clear();
+        self.focused = None;
+        self.probe_rows.clear();
+        self.probe_open = false;
+        self.drag = None;
+        self.input_target = None;
+        self.z_counter = 0;
+    }
+
+    /// Called by the shell when the simulation stops.
+    pub fn on_simulation_stopped(&mut self, cx: &mut Context<Self>) {
+        self.clear_handles();
+        cx.notify();
     }
 
     /// True while the Probe window is open.
@@ -1289,19 +1495,42 @@ impl PeriphView {
     }
 
     fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some((label, start, origin, resize)) = self.drag.as_ref().map(|drag| match drag {
+        let Some(drag) = self.drag.clone() else {
+            return;
+        };
+        if let DragState::ProbeRow {
+            label,
+            index,
+            pointer,
+        } = drag
+        {
+            let pointer_now = self.local_pos(ev.position);
+            let row_h = (design().layout.row * PROBE_ROW_HEIGHT_ROWS).max(1.0);
+            let delta = ((pointer_now.1 - pointer.1) / row_h).round() as isize;
+            let max_index = self.probe_rows.len().saturating_sub(1) as isize;
+            let target = (index as isize + delta).clamp(0, max_index) as usize;
+            if target != index && self.move_probe_row_inner(index, target) {
+                self.drag = Some(DragState::ProbeRow {
+                    label,
+                    index: target,
+                    pointer: pointer_now,
+                });
+            }
+            cx.notify();
+            return;
+        }
+        let (label, start, origin, resize) = match drag {
             DragState::Move {
                 label,
                 pointer,
                 origin,
-            } => (label.clone(), *pointer, *origin, false),
+            } => (label, pointer, origin, false),
             DragState::Resize {
                 label,
                 pointer,
                 origin,
-            } => (label.clone(), *pointer, *origin, true),
-        }) else {
-            return;
+            } => (label, pointer, origin, true),
+            DragState::ProbeRow { .. } => return,
         };
         let pointer = self.local_pos(ev.position);
         let dx = pointer.0 - start.0;
@@ -2671,6 +2900,14 @@ impl PeriphView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tokens.ink2)
                     .child(t(lang, "periph.probe_bits")),
+            )
+            .child(
+                div()
+                    .w(px(theme.layout.control
+                        * PROBE_MOVE_BUTTON_CONTROL_SCALE
+                        * 2.0
+                        + space::S0))
+                    .flex_shrink_0(),
             );
         let mut list = div()
             .id(ElementId::Name(SharedString::from(format!(
@@ -2689,17 +2926,71 @@ impl PeriphView {
                 None,
             ));
         } else {
+            let move_w = theme.layout.control * PROBE_MOVE_BUTTON_CONTROL_SCALE;
+            let row_count = self.probe_rows.len();
             for (index, row) in self.probe_rows.iter().enumerate() {
                 let selected = window.selected_probe == Some(index);
                 let label = window.label.clone();
+                let label_drag = window.label.clone();
+                let row_id = format!("periph-probe-row-{}-{}", window.label, index);
+                let up = widgets::button(
+                    theme,
+                    ElementId::Name(SharedString::from(format!("{row_id}-up"))),
+                    "\u{2191}",
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                    ControlState::new().with_disabled(index == 0),
+                    None,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let up = if index == 0 {
+                    up
+                } else {
+                    up.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.move_probe_row_up(index, cx);
+                    }))
+                };
+                let down = widgets::button(
+                    theme,
+                    ElementId::Name(SharedString::from(format!("{row_id}-down"))),
+                    "\u{2193}",
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                    ControlState::new().with_disabled(index + 1 >= row_count),
+                    None,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let down = if index + 1 >= row_count {
+                    down
+                } else {
+                    down.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.move_probe_row_down(index, cx);
+                    }))
+                };
                 let row_el = widgets::list_row(
                     theme,
-                    ElementId::Name(SharedString::from(format!(
-                        "periph-probe-row-{}-{}",
-                        window.label, index
-                    ))),
+                    ElementId::Name(SharedString::from(row_id)),
                     ControlState::new().with_selected(selected),
                     None,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.focus_window_inner(&label_drag);
+                        if let Some(handle) = &this.focus_handle {
+                            window.focus(handle, cx);
+                        }
+                        let pointer = this.local_pos(ev.position);
+                        this.drag = Some(DragState::ProbeRow {
+                            label: label_drag.clone(),
+                            index,
+                            pointer,
+                        });
+                        cx.notify();
+                    }),
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     if this.select_probe_row_inner(&label, index) {
@@ -2730,6 +3021,15 @@ impl PeriphView {
                         .text_size(px(theme.sizes.xs))
                         .text_color(tokens.ink3)
                         .child(row.bits.to_string()),
+                )
+                .child(
+                    div()
+                        .w(px(move_w))
+                        .flex()
+                        .flex_row()
+                        .gap(px(space::S0))
+                        .child(up)
+                        .child(down),
                 );
                 list = list.child(row_el);
             }
@@ -2819,6 +3119,322 @@ impl Render for PeriphView {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Java `OrderMerger`: returns the permutation that moves the names listed in
+/// `order` to the front in that order, keeping all other names in place.
+fn merge_order(order: &[String], names: &[String]) -> Vec<usize> {
+    let mut list: Vec<usize> = (0..names.len()).collect();
+    if order.is_empty() {
+        return list;
+    }
+    let mut n = 0usize;
+    for wanted in order {
+        let mut found = None;
+        for (i, &row_index) in list.iter().enumerate().skip(n) {
+            if &names[row_index] == wanted {
+                found = Some(i);
+                break;
+            }
+        }
+        if let Some(found) = found {
+            let row_index = list.remove(found);
+            list.insert(n, row_index);
+            n += 1;
+        }
+    }
+    list
+}
+
+fn order_probe_rows(rows: &mut Vec<ProbeRow>, order: &[String]) {
+    if order.is_empty() || rows.is_empty() {
+        return;
+    }
+    let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
+    let perm = merge_order(order, &names);
+    let old = std::mem::take(rows);
+    let mut slots: Vec<Option<ProbeRow>> = old.into_iter().map(Some).collect();
+    for index in perm {
+        if let Some(row) = slots[index].take() {
+            rows.push(row);
+        }
+    }
+}
+
+fn json_number(value: f32) -> String {
+    if value.is_finite() {
+        format!("{value}")
+    } else {
+        "0".to_string()
+    }
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum JsonValue {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+    Array(Vec<JsonValue>),
+    Object(Vec<(String, JsonValue)>),
+}
+
+impl JsonValue {
+    fn get(&self, key: &str) -> Option<&JsonValue> {
+        match self {
+            JsonValue::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            JsonValue::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            JsonValue::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self) -> Option<JsonValue> {
+        self.skip_ws();
+        match self.peek()? {
+            b'{' => self.parse_object(),
+            b'[' => self.parse_array(),
+            b'"' => self.parse_string().map(JsonValue::String),
+            b't' => self.expect_literal("true").map(|_| JsonValue::Bool(true)),
+            b'f' => self.expect_literal("false").map(|_| JsonValue::Bool(false)),
+            b'n' => self.expect_literal("null").map(|_| JsonValue::Null),
+            _ => self.parse_number(),
+        }
+    }
+
+    fn expect_literal(&mut self, literal: &str) -> Option<()> {
+        let end = self.pos + literal.len();
+        if self.bytes.get(self.pos..end)? == literal.as_bytes() {
+            self.pos = end;
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn parse_object(&mut self) -> Option<JsonValue> {
+        self.pos += 1;
+        let mut entries = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Some(JsonValue::Object(entries));
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'"') {
+                return None;
+            }
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return None;
+            }
+            self.pos += 1;
+            let value = self.parse_value()?;
+            entries.push((key, value));
+            self.skip_ws();
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    return Some(JsonValue::Object(entries));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_array(&mut self) -> Option<JsonValue> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Some(JsonValue::Array(items));
+        }
+        loop {
+            let value = self.parse_value()?;
+            items.push(value);
+            self.skip_ws();
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b']' => {
+                    self.pos += 1;
+                    return Some(JsonValue::Array(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        loop {
+            let b = self.peek()?;
+            self.pos += 1;
+            match b {
+                b'"' => return Some(out),
+                b'\\' => {
+                    let esc = self.peek()?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let code = self.parse_hex4()?;
+                            if (0xD800..0xDC00).contains(&code) {
+                                if self.peek() == Some(b'\\') {
+                                    self.pos += 1;
+                                    if self.peek() != Some(b'u') {
+                                        return None;
+                                    }
+                                    self.pos += 1;
+                                    let low = self.parse_hex4()?;
+                                    if !(0xDC00..0xE000).contains(&low) {
+                                        return None;
+                                    }
+                                    let combined =
+                                        0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                    out.push(char::from_u32(combined)?);
+                                } else {
+                                    return None;
+                                }
+                            } else {
+                                out.push(char::from_u32(code)?);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                b if b < 0x20 => return None,
+                _ => {
+                    let start = self.pos - 1;
+                    let len = utf8_len(b);
+                    let end = start + len;
+                    let chunk = self.bytes.get(start..end)?;
+                    out.push_str(std::str::from_utf8(chunk).ok()?);
+                    self.pos = end;
+                }
+            }
+        }
+    }
+
+    fn parse_hex4(&mut self) -> Option<u32> {
+        let end = self.pos + 4;
+        let chunk = self.bytes.get(self.pos..end)?;
+        let text = std::str::from_utf8(chunk).ok()?;
+        let value = u32::from_str_radix(text, 16).ok()?;
+        self.pos = end;
+        Some(value)
+    }
+
+    fn parse_number(&mut self) -> Option<JsonValue> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let text = std::str::from_utf8(self.bytes.get(start..self.pos)?).ok()?;
+        text.parse::<f64>().ok().map(JsonValue::Number)
+    }
+}
+
+fn utf8_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first >> 5 == 0b110 {
+        2
+    } else if first >> 4 == 0b1110 {
+        3
+    } else {
+        4
+    }
+}
+
+fn parse_json(text: &str) -> Option<JsonValue> {
+    let mut parser = JsonParser::new(text);
+    let value = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos == parser.bytes.len() {
+        Some(value)
+    } else {
+        None
+    }
+}
 
 fn instance_keys(instances: &[PeripheralInstance]) -> Vec<String> {
     let mut used: HashMap<String, usize> = HashMap::new();
@@ -3705,5 +4321,193 @@ mod tests {
         let rows = probe_rows_from_model(&model);
         let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["A", "Y", "out", "out"]);
+    }
+
+    fn probe_row(name: &str) -> ProbeRow {
+        ProbeRow {
+            name: name.to_string(),
+            value: "0".to_string(),
+            bits: 1,
+            editable: true,
+            high_z: false,
+        }
+    }
+
+    fn probe_names(view: &PeriphView) -> Vec<&str> {
+        view.probe_rows()
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn probe_order_merges_and_moves_rows() {
+        let mut view = PeriphView::new_inner(Language::En);
+        view.set_probe_rows_inner(vec![
+            probe_row("a"),
+            probe_row("b"),
+            probe_row("c"),
+            probe_row("d"),
+        ]);
+        // OrderMerger moves listed names to the front, keeping the rest.
+        view.set_probe_order_inner(vec!["c".into(), "a".into(), "missing".into()]);
+        assert_eq!(probe_names(&view), vec!["c", "a", "b", "d"]);
+        assert_eq!(
+            view.probe_order(),
+            &["c".to_string(), "a".to_string(), "missing".to_string()]
+        );
+
+        // New rows are merged into the saved order; unknown names stay at the end.
+        view.set_probe_rows_inner(vec![
+            probe_row("a"),
+            probe_row("b"),
+            probe_row("c"),
+            probe_row("d"),
+            probe_row("e"),
+        ]);
+        assert_eq!(probe_names(&view), vec!["c", "a", "b", "d", "e"]);
+
+        assert!(view.move_probe_row_inner(0, 2));
+        assert_eq!(probe_names(&view), vec!["a", "b", "c", "d", "e"]);
+        assert_eq!(
+            view.probe_order(),
+            &[
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+                "e".to_string()
+            ]
+        );
+        assert!(!view.move_probe_row_inner(0, 0));
+        assert!(!view.move_probe_row_inner(0, 99));
+        assert!(!view.move_probe_row_inner(99, 0));
+        assert!(view.move_probe_row_up_inner(2));
+        assert_eq!(probe_names(&view), vec!["a", "c", "b", "d", "e"]);
+        assert!(!view.move_probe_row_up_inner(0));
+        assert!(view.move_probe_row_down_inner(0));
+        assert_eq!(probe_names(&view), vec!["c", "a", "b", "d", "e"]);
+        assert!(!view.move_probe_row_down_inner(4));
+    }
+
+    #[test]
+    fn probe_selection_follows_row_across_reorder() {
+        let mut view = PeriphView::new_inner(Language::En);
+        view.set_probe_rows_inner(vec![probe_row("a"), probe_row("b"), probe_row("c")]);
+        view.open_probe_inner();
+        assert!(view.select_probe_row_inner(PROBE_KEY, 1));
+        assert_eq!(view.selected_probe_name(PROBE_KEY).as_deref(), Some("b"));
+        view.set_probe_order_inner(vec!["c".into(), "b".into(), "a".into()]);
+        assert_eq!(probe_names(&view), vec!["c", "b", "a"]);
+        assert_eq!(view.selected_probe_name(PROBE_KEY).as_deref(), Some("b"));
+        assert_eq!(view.window(PROBE_KEY).unwrap().selected_probe, Some(1));
+    }
+
+    #[test]
+    fn config_roundtrip_persists_placements_and_order() {
+        let mut view = PeriphView::new_inner(Language::En);
+        view.set_instances_inner(vec![terminal_instance("term"), keyboard_instance("kb")]);
+        view.move_window_inner("term", 120.0, 80.0);
+        view.resize_window_inner("term", 400.0, 300.0);
+        view.open_probe_inner();
+        view.set_probe_rows_inner(vec![probe_row("a"), probe_row("b"), probe_row("c")]);
+        assert!(view.move_probe_row_inner(2, 0));
+        let config = view.to_config();
+        assert!(config.contains("\"placements\""));
+        assert!(config.contains("\"probe_order\":[\"c\",\"a\",\"b\"]"));
+
+        let mut restored = PeriphView::new_inner(Language::En);
+        assert!(restored.from_config_inner(&config));
+        assert_eq!(
+            restored.placement("term"),
+            Some(Placement::new(120.0, 80.0, 400.0, 300.0))
+        );
+        assert!(restored.placement("kb").is_some());
+        assert!(restored.placement(PROBE_KEY).is_some());
+        assert_eq!(
+            restored.probe_order(),
+            &["c".to_string(), "a".to_string(), "b".to_string()]
+        );
+        restored.set_probe_rows_inner(vec![probe_row("a"), probe_row("b"), probe_row("c")]);
+        assert_eq!(probe_names(&restored), vec!["c", "a", "b"]);
+
+        // Open windows pick up the restored placement.
+        restored.set_instances_inner(vec![terminal_instance("term")]);
+        assert_eq!(
+            restored.window("term").unwrap().placement,
+            Placement::new(120.0, 80.0, 400.0, 300.0)
+        );
+
+        // Invalid input is rejected and leaves the state untouched.
+        let before = restored.to_config();
+        assert!(!restored.from_config_inner("not json"));
+        assert!(!restored.from_config_inner("[]"));
+        assert!(!restored.from_config_inner("{\"placements\":[]}"));
+        assert_eq!(restored.to_config(), before);
+    }
+
+    #[test]
+    fn config_escapes_labels_and_handles_unicode() {
+        let mut view = PeriphView::new_inner(Language::En);
+        view.set_instances_inner(vec![terminal_instance("a\"b\\c\n")]);
+        let key = instance_keys(&view.instances).remove(0);
+        view.move_window_inner(&key, 10.0, 20.0);
+        let config = view.to_config();
+        let mut restored = PeriphView::new_inner(Language::En);
+        assert!(restored.from_config_inner(&config));
+        assert_eq!(
+            restored.placement(&key),
+            Some(Placement::new(
+                10.0,
+                20.0,
+                view.placement(&key).unwrap().w,
+                view.placement(&key).unwrap().h
+            ))
+        );
+        let parsed =
+            parse_json("{\"s\":\"\\u4e2d\\u6587\",\"n\":-1.5e2,\"b\":true,\"z\":null}").unwrap();
+        assert_eq!(parsed.get("s").and_then(JsonValue::as_str), Some("中文"));
+        assert_eq!(parsed.get("n").and_then(JsonValue::as_f64), Some(-150.0));
+        assert_eq!(parsed.get("b"), Some(&JsonValue::Bool(true)));
+        assert_eq!(parsed.get("z"), Some(&JsonValue::Null));
+    }
+
+    #[test]
+    fn simulation_stopped_clears_handles_but_keeps_placements() {
+        let mut view = PeriphView::new_inner(Language::En);
+        view.set_instances_inner(vec![terminal_instance("term"), keyboard_instance("kb")]);
+        view.move_window_inner("term", 60.0, 70.0);
+        view.open_probe_inner();
+        view.set_probe_rows_inner(vec![probe_row("a"), probe_row("b")]);
+        assert!(view.move_probe_row_inner(1, 0));
+        assert!(view.select_probe_row_inner(PROBE_KEY, 0));
+        view.dismissed.insert("kb".to_string());
+
+        view.clear_handles();
+        assert!(view.instances().is_empty());
+        assert!(view.windows().is_empty());
+        assert!(view.probe_rows().is_empty());
+        assert!(!view.probe_open());
+        assert!(view.focused().is_none());
+        assert!(view.dismissed.is_empty());
+        assert!(view.drag.is_none());
+        assert!(view.input_target.is_none());
+        assert_eq!(
+            view.placement("term"),
+            Some(Placement::new(
+                60.0,
+                70.0,
+                view.placement("term").unwrap().w,
+                view.placement("term").unwrap().h
+            ))
+        );
+        assert!(view.placement(PROBE_KEY).is_some());
+        assert_eq!(view.probe_order(), &["b".to_string(), "a".to_string()]);
+
+        // A new simulation run reopens windows with the remembered placement.
+        view.set_instances_inner(vec![terminal_instance("term")]);
+        let term = view.window("term").unwrap();
+        assert_eq!(term.placement.x, 60.0);
+        assert_eq!(term.placement.y, 70.0);
     }
 }

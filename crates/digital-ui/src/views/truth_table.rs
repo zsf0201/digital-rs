@@ -92,12 +92,30 @@ pub struct TruthTableLabels {
     pub output: String,
     pub fixed: String,
     pub kmap_hint: String,
+    pub new_combinatorial: String,
+    pub new_sequential: String,
+    pub new_bidirectional: String,
+    pub reorder_inputs: String,
+    pub reorder_outputs: String,
+    pub move_left: String,
+    pub move_right: String,
+    pub delete_input: String,
+    pub delete_output: String,
 }
 
 impl TruthTableLabels {
     pub fn from_lang(lang: Language) -> Self {
         Self {
             empty: t(lang, "palette.empty").to_owned(),
+            new_combinatorial: t(lang, "truth.new_combinatorial").to_owned(),
+            new_sequential: t(lang, "truth.new_sequential").to_owned(),
+            new_bidirectional: t(lang, "truth.new_bidirectional").to_owned(),
+            reorder_inputs: t(lang, "truth.reorder_inputs").to_owned(),
+            reorder_outputs: t(lang, "truth.reorder_outputs").to_owned(),
+            move_left: t(lang, "truth.move_left").to_owned(),
+            move_right: t(lang, "truth.move_right").to_owned(),
+            delete_input: t(lang, "truth.remove_input").to_owned(),
+            delete_output: t(lang, "truth.remove_output").to_owned(),
             ..Self::default()
         }
     }
@@ -221,6 +239,79 @@ pub struct TruthTableHandlers {
     pub on_kmap_var_drag_start: Option<Handler<KmapVarDragStart>>,
     pub on_kmap_var_swap: Option<Handler<KmapVarSwap>>,
     pub on_kmap_var_cancel: Option<Handler<KmapVarDragCancel>>,
+}
+
+/// Kind of table created by the "new table" actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TruthTableKind {
+    Combinatorial,
+    Sequential,
+    Bidirectional,
+}
+
+impl TruthTableKind {
+    fn key(self) -> &'static str {
+        match self {
+            TruthTableKind::Combinatorial => "combinatorial",
+            TruthTableKind::Sequential => "sequential",
+            TruthTableKind::Bidirectional => "bidirectional",
+        }
+    }
+}
+
+/// Emitted when a new-table button is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewTableRequested {
+    pub kind: TruthTableKind,
+}
+
+/// Emitted when an input column is moved left or right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReorderInputsRequested {
+    /// New order as original input indices.
+    pub order: Vec<usize>,
+}
+
+/// Emitted when an output column is moved left or right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReorderOutputsRequested {
+    /// New order as original output indices.
+    pub order: Vec<usize>,
+}
+
+/// Emitted when an input column is deleted from the reorder bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeleteInputRequested {
+    pub index: usize,
+}
+
+/// Emitted when an output column is deleted from the reorder bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeleteOutputRequested {
+    pub index: usize,
+}
+
+/// Optional UI affordances for the truth table view. All flags default to
+/// `false`, so existing callers keep the plain table layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TruthTableActions {
+    /// Show the "new combinatorial / sequential / bidirectional" buttons in
+    /// the header.
+    pub show_new_buttons: bool,
+    /// Show the input reorder bar above the table.
+    pub reorder_inputs: bool,
+    /// Show the output reorder bar above the table.
+    pub reorder_outputs: bool,
+}
+
+/// Optional callbacks for the actions in [`TruthTableActions`].
+#[derive(Clone, Default)]
+pub struct TruthTableActionHandlers {
+    pub on_new_table: Option<Handler<NewTableRequested>>,
+    pub on_reorder_inputs: Option<Handler<ReorderInputsRequested>>,
+    pub on_reorder_outputs: Option<Handler<ReorderOutputsRequested>>,
+    pub on_delete_input: Option<Handler<DeleteInputRequested>>,
+    pub on_delete_output: Option<Handler<DeleteOutputRequested>>,
 }
 
 /// Optional scroll handles for the truth table list. Passing handles lets the
@@ -478,6 +569,28 @@ pub fn cell_value(rows: &[TruthRow], bits: &[BitValue], output: usize) -> BitVal
         .unwrap_or(BitValue::DontCare)
 }
 
+/// Returns the identity order `0..len` with positions `from` and `to` swapped.
+pub fn reorder_order(len: usize, from: usize, to: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..len).collect();
+    if from < len && to < len && from != to {
+        order.swap(from, to);
+    }
+    order
+}
+
+/// Returns the new column order after moving `index` by `delta` positions, or
+/// `None` when the move would leave the table or is a no-op.
+pub fn move_order(len: usize, index: usize, delta: isize) -> Option<Vec<usize>> {
+    if index >= len {
+        return None;
+    }
+    let target = index.checked_add_signed(delta)?;
+    if target >= len || target == index {
+        return None;
+    }
+    Some(reorder_order(len, index, target))
+}
+
 /// Builds the Karnaugh-map grids for `output` using the identity layout.
 pub fn karnaugh_grids(inputs: &[String], rows: &[TruthRow], output: usize) -> Vec<KarnaughGrid> {
     karnaugh_grids_with_layout(
@@ -645,6 +758,29 @@ pub fn render_with_kmap(
     scroll: &TruthTableScroll,
     kmap: &KarnaughProps,
 ) -> Div {
+    render_with_actions(
+        theme,
+        props,
+        handlers,
+        scroll,
+        kmap,
+        TruthTableActions::default(),
+        TruthTableActionHandlers::default(),
+    )
+}
+
+/// Renders the truth table + Karnaugh map with callbacks, scroll handles,
+/// Karnaugh-map options and optional table actions (new-table buttons and
+/// input/output reorder bars).
+pub fn render_with_actions(
+    theme: &Theme,
+    props: &TruthTableProps,
+    handlers: TruthTableHandlers,
+    scroll: &TruthTableScroll,
+    kmap: &KarnaughProps,
+    actions: TruthTableActions,
+    action_handlers: TruthTableActionHandlers,
+) -> Div {
     let tokens = &theme.tokens;
     let root = div()
         .flex()
@@ -652,7 +788,13 @@ pub fn render_with_kmap(
         .size_full()
         .bg(tokens.bg)
         .text_color(tokens.ink)
-        .child(render_header(theme, props, &handlers));
+        .child(render_header(
+            theme,
+            props,
+            &handlers,
+            actions,
+            &action_handlers,
+        ));
     if props.rows.is_empty() {
         return root.child(div().flex_1().flex().items_center().justify_center().child(
             widgets::empty_state(theme, props.labels.empty.clone(), None),
@@ -676,14 +818,27 @@ pub fn render_with_kmap(
         .flex_1()
         .min_h(px(0.))
         .p(px(space::S3))
-        .child(render_table(theme, props, &handlers, scroll));
+        .child(render_table(
+            theme,
+            props,
+            &handlers,
+            scroll,
+            actions,
+            &action_handlers,
+        ));
     if !grids.is_empty() {
         body = body.child(render_karnaugh(theme, props, &grids, &handlers, kmap));
     }
     root.child(body)
 }
 
-fn render_header(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHandlers) -> Div {
+fn render_header(
+    theme: &Theme,
+    props: &TruthTableProps,
+    handlers: &TruthTableHandlers,
+    actions: TruthTableActions,
+    action_handlers: &TruthTableActionHandlers,
+) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
     let mut left = div().flex().flex_row().items_center().gap(px(space::S2));
@@ -709,6 +864,38 @@ fn render_header(theme: &Theme, props: &TruthTableProps, handlers: &TruthTableHa
                 props.outputs.len()
             )),
     );
+    if actions.show_new_buttons {
+        for (kind, label) in [
+            (TruthTableKind::Combinatorial, &labels.new_combinatorial),
+            (TruthTableKind::Sequential, &labels.new_sequential),
+            (TruthTableKind::Bidirectional, &labels.new_bidirectional),
+        ] {
+            if label.is_empty() {
+                continue;
+            }
+            let id = ElementId::Name(SharedString::from(format!(
+                "{}-new-{}",
+                props.id,
+                kind.key()
+            )));
+            let mut button = widgets::button(
+                theme,
+                id,
+                label.clone(),
+                widgets::ButtonVariant::Secondary,
+                widgets::ButtonSize::Sm,
+                widgets::ControlState::new(),
+                None,
+            );
+            if let Some(callback) = action_handlers.on_new_table.clone() {
+                button = button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    callback(&NewTableRequested { kind }, window, cx);
+                });
+            }
+            left = left.child(button);
+        }
+    }
     let mut right = div().flex().flex_row().items_center().gap(px(space::S2));
     if props.outputs.len() > 1 {
         if !labels.output.is_empty() {
@@ -760,6 +947,8 @@ fn render_table(
     props: &TruthTableProps,
     handlers: &TruthTableHandlers,
     scroll: &TruthTableScroll,
+    actions: TruthTableActions,
+    action_handlers: &TruthTableActionHandlers,
 ) -> Div {
     let tokens = &theme.tokens;
     let labels = &props.labels;
@@ -960,7 +1149,7 @@ fn render_table(
     }
     hscroll = hscroll.child(header).child(list);
 
-    div()
+    let mut panel = div()
         .flex()
         .flex_col()
         .flex_1()
@@ -979,8 +1168,250 @@ fn render_table(
                 labels.truth_table.clone()
             },
             None,
-        ))
-        .child(hscroll)
+        ));
+    if actions.reorder_inputs || actions.reorder_outputs {
+        panel = panel.child(render_reorder_bar(theme, props, actions, action_handlers));
+    }
+    panel.child(hscroll)
+}
+
+#[derive(Clone, Copy)]
+enum ReorderTarget {
+    Inputs,
+    Outputs,
+}
+
+impl ReorderTarget {
+    fn key(self) -> &'static str {
+        match self {
+            ReorderTarget::Inputs => "in",
+            ReorderTarget::Outputs => "out",
+        }
+    }
+}
+
+fn render_reorder_bar(
+    theme: &Theme,
+    props: &TruthTableProps,
+    actions: TruthTableActions,
+    action_handlers: &TruthTableActionHandlers,
+) -> Div {
+    let tokens = &theme.tokens;
+    let mut bar = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(space::S2))
+        .px(px(space::S3))
+        .py(px(space::S2))
+        .bg(tokens.raised)
+        .border_b_1()
+        .border_color(tokens.line)
+        .text_size(px(theme.sizes.xs))
+        .text_color(tokens.ink2);
+    if actions.reorder_inputs {
+        bar = bar.child(render_reorder_group(
+            theme,
+            props,
+            ReorderTarget::Inputs,
+            action_handlers,
+        ));
+    }
+    if actions.reorder_outputs {
+        bar = bar.child(render_reorder_group(
+            theme,
+            props,
+            ReorderTarget::Outputs,
+            action_handlers,
+        ));
+    }
+    bar
+}
+
+fn render_reorder_group(
+    theme: &Theme,
+    props: &TruthTableProps,
+    target: ReorderTarget,
+    action_handlers: &TruthTableActionHandlers,
+) -> Div {
+    let tokens = &theme.tokens;
+    let labels = &props.labels;
+    let (names, title, min_count) = match target {
+        ReorderTarget::Inputs => (&props.inputs, &labels.reorder_inputs, 2usize),
+        ReorderTarget::Outputs => (&props.outputs, &labels.reorder_outputs, 1usize),
+    };
+    let mut group = div().flex().flex_row().items_center().gap(px(space::S1));
+    if !title.is_empty() {
+        group = group.child(
+            div()
+                .text_color(tokens.ink3)
+                .whitespace_nowrap()
+                .child(title.clone()),
+        );
+    }
+    for (index, name) in names.iter().enumerate() {
+        let mut chip = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S0))
+            .px(px(space::S1))
+            .rounded(px(theme.radii.xs))
+            .bg(tokens.surface)
+            .border_1()
+            .border_color(tokens.line)
+            .child(
+                div()
+                    .font_family(theme.fonts.mono.clone())
+                    .text_color(tokens.ink)
+                    .whitespace_nowrap()
+                    .child(name.clone()),
+            );
+
+        let left_state = if index == 0 {
+            widgets::ControlState::disabled()
+        } else {
+            widgets::ControlState::new()
+        };
+        let left_id = ElementId::Name(SharedString::from(format!(
+            "{}-{}-left-{}",
+            props.id,
+            target.key(),
+            index
+        )));
+        let mut left = widgets::icon_button_glyph(
+            theme,
+            left_id,
+            "\u{2190}",
+            widgets::ButtonVariant::Ghost,
+            widgets::ButtonSize::Sm,
+            left_state,
+            None,
+        );
+        if let Some(order) = move_order(names.len(), index, -1) {
+            left = attach_reorder_click(left, target, order, action_handlers);
+        }
+        chip = chip.child(left);
+
+        let right_state = if index + 1 >= names.len() {
+            widgets::ControlState::disabled()
+        } else {
+            widgets::ControlState::new()
+        };
+        let right_id = ElementId::Name(SharedString::from(format!(
+            "{}-{}-right-{}",
+            props.id,
+            target.key(),
+            index
+        )));
+        let mut right = widgets::icon_button_glyph(
+            theme,
+            right_id,
+            "\u{2192}",
+            widgets::ButtonVariant::Ghost,
+            widgets::ButtonSize::Sm,
+            right_state,
+            None,
+        );
+        if let Some(order) = move_order(names.len(), index, 1) {
+            right = attach_reorder_click(right, target, order, action_handlers);
+        }
+        chip = chip.child(right);
+
+        let delete_state = if names.len() <= min_count {
+            widgets::ControlState::disabled()
+        } else {
+            widgets::ControlState::new()
+        };
+        let delete_id = ElementId::Name(SharedString::from(format!(
+            "{}-{}-delete-{}",
+            props.id,
+            target.key(),
+            index
+        )));
+        let mut delete = widgets::icon_button_glyph(
+            theme,
+            delete_id,
+            "\u{00d7}",
+            widgets::ButtonVariant::Ghost,
+            widgets::ButtonSize::Sm,
+            delete_state,
+            None,
+        );
+        if names.len() > min_count {
+            delete = attach_delete_click(delete, target, index, action_handlers);
+        }
+        chip = chip.child(delete);
+        group = group.child(chip);
+    }
+    group
+}
+
+fn attach_reorder_click(
+    button: gpui::Stateful<Div>,
+    target: ReorderTarget,
+    order: Vec<usize>,
+    action_handlers: &TruthTableActionHandlers,
+) -> gpui::Stateful<Div> {
+    match target {
+        ReorderTarget::Inputs => {
+            if let Some(callback) = action_handlers.on_reorder_inputs.clone() {
+                return button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    callback(
+                        &ReorderInputsRequested {
+                            order: order.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            }
+        }
+        ReorderTarget::Outputs => {
+            if let Some(callback) = action_handlers.on_reorder_outputs.clone() {
+                return button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    callback(
+                        &ReorderOutputsRequested {
+                            order: order.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            }
+        }
+    }
+    button
+}
+
+fn attach_delete_click(
+    button: gpui::Stateful<Div>,
+    target: ReorderTarget,
+    index: usize,
+    action_handlers: &TruthTableActionHandlers,
+) -> gpui::Stateful<Div> {
+    match target {
+        ReorderTarget::Inputs => {
+            if let Some(callback) = action_handlers.on_delete_input.clone() {
+                return button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    callback(&DeleteInputRequested { index }, window, cx);
+                });
+            }
+        }
+        ReorderTarget::Outputs => {
+            if let Some(callback) = action_handlers.on_delete_output.clone() {
+                return button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    callback(&DeleteOutputRequested { index }, window, cx);
+                });
+            }
+        }
+    }
+    button
 }
 
 fn render_karnaugh(
@@ -1687,8 +2118,51 @@ mod tests {
     fn labels_use_i18n_defaults() {
         let zh = TruthTableLabels::from_lang(Language::Zh);
         assert_eq!(zh.empty, t(Language::Zh, "palette.empty"));
+        assert_eq!(
+            zh.new_combinatorial,
+            t(Language::Zh, "truth.new_combinatorial")
+        );
+        assert_eq!(zh.new_sequential, t(Language::Zh, "truth.new_sequential"));
+        assert_eq!(
+            zh.new_bidirectional,
+            t(Language::Zh, "truth.new_bidirectional")
+        );
+        assert_eq!(zh.reorder_inputs, t(Language::Zh, "truth.reorder_inputs"));
+        assert_eq!(zh.reorder_outputs, t(Language::Zh, "truth.reorder_outputs"));
+        assert_eq!(zh.move_left, t(Language::Zh, "truth.move_left"));
+        assert_eq!(zh.move_right, t(Language::Zh, "truth.move_right"));
+        assert_eq!(zh.delete_input, t(Language::Zh, "truth.remove_input"));
+        assert_eq!(zh.delete_output, t(Language::Zh, "truth.remove_output"));
         let en = TruthTableLabels::from_lang(Language::En);
         assert_eq!(en.empty, t(Language::En, "palette.empty"));
+        assert_eq!(
+            en.new_combinatorial,
+            t(Language::En, "truth.new_combinatorial")
+        );
+        assert_eq!(en.delete_input, t(Language::En, "truth.remove_input"));
+    }
+
+    #[test]
+    fn reorder_helpers_swap_and_move_columns() {
+        assert_eq!(reorder_order(4, 1, 3), vec![0, 3, 2, 1]);
+        assert_eq!(reorder_order(3, 0, 0), vec![0, 1, 2]);
+        assert_eq!(reorder_order(3, 0, 9), vec![0, 1, 2]);
+        assert_eq!(move_order(4, 1, -1), Some(vec![1, 0, 2, 3]));
+        assert_eq!(move_order(4, 1, 1), Some(vec![0, 2, 1, 3]));
+        assert_eq!(move_order(4, 0, -1), None);
+        assert_eq!(move_order(4, 3, 1), None);
+        assert_eq!(move_order(4, 9, 1), None);
+        assert_eq!(move_order(4, 1, 0), None);
+        let actions = TruthTableActions::default();
+        assert!(!actions.show_new_buttons);
+        assert!(!actions.reorder_inputs);
+        assert!(!actions.reorder_outputs);
+        let handlers = TruthTableActionHandlers::default();
+        assert!(handlers.on_new_table.is_none());
+        assert!(handlers.on_reorder_inputs.is_none());
+        assert!(handlers.on_reorder_outputs.is_none());
+        assert!(handlers.on_delete_input.is_none());
+        assert!(handlers.on_delete_output.is_none());
     }
 
     #[test]

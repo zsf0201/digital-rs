@@ -10,13 +10,41 @@ use digital_scene::{
 use digital_ui::widgets::space;
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    App, BorderStyle, Bounds, Context, CursorStyle, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, PathStyle, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    StrokeOptions, TextRun, Window, canvas, div, font, point, prelude::*, px, quad, rgba, size,
+    App, BorderStyle, Bounds, Context, CursorStyle, DragMoveEvent, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, ScrollDelta, ScrollEvent,
+    SharedString, StrokeOptions, TextRun, Window, canvas, div, font, point, prelude::*, px, quad,
+    rgba, size,
 };
 
+use crate::document::merge_wire_segments;
+use crate::library::LibraryDragItem;
 use crate::skin;
+
+const WIRE_SNAP_RADIUS_PX: f32 = 12.0;
+const WIRE_ENDPOINT_RADIUS_PX: f32 = 8.0;
+const WIRE_MIDPOINT_RADIUS_PX: f32 = 7.0;
+const DRAG_THRESHOLD_PX: f32 = 2.0;
+const WIRE_PREVIEW_WIDTH: f32 = 2.0;
+const WIRE_BEND_DOT_RADIUS: f32 = 3.0;
+const SNAP_PIN_RADIUS: f32 = 6.0;
+const SNAP_PIN_STROKE: f32 = 1.5;
+const WIRE_HANDLE_RADIUS: f32 = 4.0;
+const WIRE_HANDLE_STROKE: f32 = 1.5;
+const WIRE_MIDPOINT_HANDLE_RADIUS: f32 = 3.0;
+const PIPETTE_HIGHLIGHT_PAD: f32 = 4.0;
+const PIPETTE_HIGHLIGHT_STROKE: f32 = 2.0;
+const DROP_PREVIEW_W: f32 = 64.0;
+const DROP_PREVIEW_H: f32 = 40.0;
+const DROP_PREVIEW_STROKE: f32 = 1.5;
+const DROP_PREVIEW_FONT_SIZE: f32 = 12.0;
+const SCROLLBAR_THICKNESS: f32 = 10.0;
+const SCROLLBAR_MARGIN: f32 = 4.0;
+const SCROLLBAR_GAP: f32 = 2.0;
+const SCROLLBAR_MIN_THUMB: f32 = 24.0;
+const SCROLLBAR_MIN_BORDER: f32 = 200.0;
+const SCROLLBAR_BORDER_FRACTION: f32 = 0.1;
+const SCROLLBAR_EPSILON: f32 = 0.5;
 
 /// Active canvas tool mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +52,42 @@ pub enum CanvasTool {
     Select,
     Wire,
     Place(String),
+    Pipette(PipetteMode),
+}
+
+/// Wire drawing mode (Java `MouseControllerWireRect` / `MouseControllerWireDiag`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireMode {
+    Rect,
+    Diag,
+}
+
+/// Pipette behaviour: copy attributes onto the target or replace its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipetteMode {
+    Copy,
+    Replace,
+}
+
+/// Which endpoint of a wire is being dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    P1,
+    P2,
+}
+
+/// How a wire split was triggered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitTrigger {
+    ClickPoint,
+    Midpoint,
+}
+
+/// Scrollbar axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollAxis {
+    Horizontal,
+    Vertical,
 }
 
 /// User-intent events emitted to the parent shell (which owns the document).
@@ -48,6 +112,29 @@ pub enum CanvasEvent {
         y: i64,
     },
     CancelMode,
+    SplitWire {
+        wire: usize,
+        point: (i64, i64),
+    },
+    MoveWireEndpoint {
+        wire: usize,
+        p1: (i64, i64),
+        p2: (i64, i64),
+    },
+    MergeWires {
+        a: usize,
+        b: usize,
+    },
+    PipetteApply {
+        mode: PipetteMode,
+        src: usize,
+        dst: usize,
+    },
+    PlaceElement {
+        element_name: String,
+        x: i64,
+        y: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,6 +143,23 @@ struct CanvasMetrics {
     origin_y: f32,
     width: f32,
     height: f32,
+}
+
+/// Geometry of one scrollbar (track and thumb) in canvas pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollbarBar {
+    pub axis: ScrollAxis,
+    pub track: Rect,
+    pub thumb: Rect,
+    pub bounds: Rect,
+    pub view: Rect,
+}
+
+/// Horizontal and vertical scrollbar geometry for the current camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollbarLayout {
+    pub horizontal: Option<ScrollbarBar>,
+    pub vertical: Option<ScrollbarBar>,
 }
 
 enum DragState {
@@ -67,6 +171,19 @@ enum DragState {
         start_world: Vec2,
         current_world: Vec2,
         moved: bool,
+    },
+    WireEndpoint {
+        wire: usize,
+        which: Endpoint,
+        fixed: Vec2,
+        original: (Vec2, Vec2),
+        current: Vec2,
+        moved: bool,
+        snap_pin: Option<(usize, usize)>,
+    },
+    Scrollbar {
+        axis: ScrollAxis,
+        grab_offset: f32,
     },
 }
 
@@ -84,10 +201,22 @@ struct HighlightRect {
     current: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ScrollbarColors {
+    track: Rgba,
+    thumb: Rgba,
+    thumb_active: Rgba,
+    radius: f32,
+}
+
 struct PaintFrame {
     dl: DrawList,
     font_ui: String,
     highlights: Vec<HighlightRect>,
+    scrollbars: ScrollbarLayout,
+    scrollbar_colors: ScrollbarColors,
+    scrollbar_active: Option<ScrollAxis>,
+    scrollbar_hover: Option<ScrollAxis>,
 }
 
 /// Interactive schematic editor canvas entity.
@@ -109,9 +238,19 @@ pub struct SchematicCanvas {
     marquee: Option<Rect>,
     marquee_start: Option<Vec2>,
     wire_start: Option<Vec2>,
+    wire_mode: WireMode,
+    wire_bend_horizontal: bool,
+    wire_bend_manual: bool,
+    wire_snap_pin: Option<(usize, usize)>,
     mouse_world: Vec2,
     drag: Option<DragState>,
     press_on_in: Option<usize>,
+    pending_click: Option<(Vec2, Vec2, bool, usize)>,
+    last_placed: Option<String>,
+    pipette_source: Option<usize>,
+    drag_preview: Option<(String, Vec2)>,
+    scrollbar_hover: Option<ScrollAxis>,
+    scrollbar_active: Option<ScrollAxis>,
     pending_fit: bool,
     pending_reset: bool,
     locked: bool,
@@ -154,9 +293,19 @@ impl SchematicCanvas {
             marquee: None,
             marquee_start: None,
             wire_start: None,
+            wire_mode: WireMode::Rect,
+            wire_bend_horizontal: true,
+            wire_bend_manual: false,
+            wire_snap_pin: None,
             mouse_world: Vec2::ZERO,
             drag: None,
             press_on_in: None,
+            pending_click: None,
+            last_placed: None,
+            pipette_source: None,
+            drag_preview: None,
+            scrollbar_hover: None,
+            scrollbar_active: None,
             pending_fit: false,
             pending_reset: false,
             locked: false,
@@ -170,6 +319,11 @@ impl SchematicCanvas {
         self.scene = scene;
         self.clamp_selection();
         self.clamp_highlights();
+        if let Some(src) = self.pipette_source
+            && self.scene.element_by_index(src).is_none()
+        {
+            self.pipette_source = None;
+        }
         cx.notify();
     }
 
@@ -189,11 +343,88 @@ impl SchematicCanvas {
     pub fn set_tool(&mut self, tool: CanvasTool, cx: &mut Context<Self>) {
         if self.tool != tool {
             self.wire_start = None;
+            self.wire_snap_pin = None;
+            self.wire_bend_manual = false;
             self.marquee = None;
             self.marquee_start = None;
+            self.pending_click = None;
+            if !matches!(tool, CanvasTool::Pipette(_)) {
+                self.pipette_source = None;
+            }
             self.tool = tool;
             cx.notify();
         }
+    }
+
+    /// Current wire drawing mode (rect or diagonal).
+    pub fn wire_mode(&self) -> WireMode {
+        self.wire_mode
+    }
+
+    /// Sets the wire drawing mode used by the Wire tool.
+    pub fn set_wire_mode(&mut self, mode: WireMode, cx: &mut Context<Self>) {
+        if self.wire_mode != mode {
+            self.wire_mode = mode;
+            cx.notify();
+        }
+    }
+
+    /// Flips the bend direction of the in-progress rect wire (Java `F`).
+    /// Returns `true` when a wire is being drawn and the corner was flipped.
+    pub fn flip_wire_corner(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.wire_start.is_none() {
+            return false;
+        }
+        self.wire_bend_horizontal = !self.wire_bend_horizontal;
+        self.wire_bend_manual = true;
+        cx.notify();
+        true
+    }
+
+    /// Element name of the most recently placed element (for `L` repeat).
+    pub fn last_placed(&self) -> Option<&str> {
+        self.last_placed.as_deref()
+    }
+
+    /// Re-enters placement mode with the most recently placed element.
+    /// Returns `false` when nothing has been placed yet.
+    pub fn repeat_last_placement(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tool) = repeat_placement_tool(self.last_placed.as_deref()) else {
+            return false;
+        };
+        self.set_tool(tool, cx);
+        true
+    }
+
+    /// Snapped world coordinates at the center of the viewport (used for
+    /// double-click placement from the component tree).
+    pub fn viewport_center_snapped(&self) -> (i64, i64) {
+        let p = snap_point(self.camera.center);
+        (p.x.round() as i64, p.y.round() as i64)
+    }
+
+    /// Element index currently picked as the pipette source, if any.
+    pub fn pipette_source(&self) -> Option<usize> {
+        self.pipette_source
+    }
+
+    /// Scrollbar geometry for the current camera and scene bounds.
+    pub fn scrollbar_layout(&self) -> ScrollbarLayout {
+        scrollbar_layout(&self.camera, self.scene.bbox)
+    }
+
+    /// Emits [`CanvasEvent::MergeWires`] when two selected wires are collinear
+    /// and adjacent. Returns `true` when an event was emitted.
+    pub fn merge_selected_wires(&mut self, cx: &mut Context<Self>) -> bool {
+        if !edit_allowed(self.locked) {
+            return false;
+        }
+        let Some((a, b)) = mergeable_wire_pair(&self.scene.wires, &self.selected_wires) else {
+            return false;
+        };
+        cx.emit(CanvasEvent::MergeWires { a, b });
+        cx.notify();
+        true
     }
 
     pub fn set_show_grid(&mut self, show: bool, lines: bool, cx: &mut Context<Self>) {
@@ -272,10 +503,16 @@ impl SchematicCanvas {
         self.locked = locked;
         if locked {
             self.wire_start = None;
+            self.wire_snap_pin = None;
+            self.wire_bend_manual = false;
             self.marquee = None;
             self.marquee_start = None;
             self.drag = None;
             self.press_on_in = None;
+            self.pending_click = None;
+            self.pipette_source = None;
+            self.drag_preview = None;
+            self.scrollbar_active = None;
         }
         cx.notify();
     }
@@ -457,49 +694,141 @@ impl SchematicCanvas {
             return;
         }
 
+        let layout = scrollbar_layout(&self.camera, self.scene.bbox);
+        if let Some((axis, grab_offset)) = scrollbar_hit(&layout, local) {
+            self.drag = Some(DragState::Scrollbar { axis, grab_offset });
+            self.scrollbar_active = Some(axis);
+            cx.notify();
+            return;
+        }
+
         match self.tool.clone() {
-            CanvasTool::Place(_) => {
+            CanvasTool::Place(name) => {
                 if !edit_allowed(self.locked) {
                     return;
                 }
-                let p = snap_point(world);
-                cx.emit(CanvasEvent::PlaceAt {
-                    x: p.x.round() as i64,
-                    y: p.y.round() as i64,
-                });
+                self.last_placed = Some(name);
+                if let Some(ev) = place_at_event(&self.tool, world) {
+                    cx.emit(ev);
+                }
             }
             CanvasTool::Wire => {
                 if !edit_allowed(self.locked) {
                     return;
                 }
-                let target = self.wire_endpoint_for(local, world);
+                let (target, snap_pin) = wire_target(&self.scene, world, self.camera.zoom);
                 if let Some(start) = self.wire_start.take() {
-                    cx.emit(CanvasEvent::AddWire {
-                        p1: (start.x.round() as i64, start.y.round() as i64),
-                        p2: (target.x.round() as i64, target.y.round() as i64),
-                    });
+                    let first_horizontal = if self.wire_bend_manual {
+                        self.wire_bend_horizontal
+                    } else {
+                        auto_first_horizontal(start, target)
+                    };
+                    let events = wire_click_events(start, target, self.wire_mode, first_horizontal);
+                    let mut added = false;
+                    for ev in events {
+                        if let CanvasEvent::AddWire { p1, p2 } = &ev
+                            && p1 != p2
+                        {
+                            added = true;
+                        }
+                        cx.emit(ev);
+                    }
+                    let end_on_pin = snap_pin.is_some();
+                    let end_on_wire = matches!(
+                        self.scene.hit_test_screen(local, &self.camera),
+                        Some(Hit::Wire(_))
+                    );
+                    if added && (end_on_pin || end_on_wire) {
+                        self.wire_start = None;
+                        self.wire_bend_manual = false;
+                        self.wire_snap_pin = None;
+                        cx.emit(CanvasEvent::CancelMode);
+                    } else if added {
+                        self.wire_start = Some(target);
+                        self.wire_bend_manual = false;
+                        self.wire_bend_horizontal = true;
+                        self.wire_snap_pin = snap_pin;
+                    } else {
+                        self.wire_start = None;
+                        self.wire_bend_manual = false;
+                        self.wire_snap_pin = None;
+                    }
                 } else {
                     self.wire_start = Some(target);
+                    self.wire_bend_manual = false;
+                    self.wire_bend_horizontal = true;
+                    self.wire_snap_pin = snap_pin;
                 }
                 cx.notify();
             }
-            CanvasTool::Select => self.select_mouse_down(local, world, ev.modifiers.shift, cx),
+            CanvasTool::Pipette(mode) => {
+                if !edit_allowed(self.locked) {
+                    return;
+                }
+                let hit = match self.scene.hit_test_screen(local, &self.camera) {
+                    Some(Hit::Pin { element, .. }) | Some(Hit::Element(element)) => Some(element),
+                    _ => None,
+                };
+                let (next_source, event) = pipette_click(mode, self.pipette_source, hit);
+                self.pipette_source = next_source;
+                if let Some(ev) = event {
+                    cx.emit(ev);
+                    cx.emit(CanvasEvent::CancelMode);
+                }
+                cx.notify();
+            }
+            CanvasTool::Select => {
+                self.select_mouse_down(local, world, ev.modifiers.shift, ev.click_count, cx)
+            }
         }
     }
 
-    fn wire_endpoint_for(&self, local: Vec2, world: Vec2) -> Vec2 {
-        match self.scene.hit_test_screen(local, &self.camera) {
-            Some(Hit::Pin { element, pin_index }) => self
-                .scene
-                .element_by_index(element)
-                .and_then(|el| el.pin_world_pos(pin_index))
-                .map(snap_point)
-                .unwrap_or_else(|| snap_point(world)),
-            _ => snap_point(world),
+    fn select_mouse_down(
+        &mut self,
+        local: Vec2,
+        world: Vec2,
+        shift: bool,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.press_on_in = None;
+        if let Some((wire, which, endpoint)) =
+            nearest_wire_endpoint(&self.scene.wires, world, self.camera.zoom)
+        {
+            if !shift {
+                self.selected_elements.clear();
+                self.selected_wires = vec![wire];
+                self.emit_selection(cx);
+            }
+            let original = self.scene.wires[wire];
+            let fixed = match which {
+                Endpoint::P1 => original.1,
+                Endpoint::P2 => original.0,
+            };
+            self.drag = Some(DragState::WireEndpoint {
+                wire,
+                which,
+                fixed,
+                original,
+                current: endpoint,
+                moved: false,
+                snap_pin: None,
+            });
+            self.pending_click = Some((local, world, shift, click_count));
+            cx.notify();
+            return;
         }
+        self.select_click_at(local, world, shift, click_count, cx);
     }
 
-    fn select_mouse_down(&mut self, local: Vec2, world: Vec2, shift: bool, cx: &mut Context<Self>) {
+    fn select_click_at(
+        &mut self,
+        local: Vec2,
+        world: Vec2,
+        shift: bool,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.press_on_in = None;
         match self.scene.hit_test_screen(local, &self.camera) {
             Some(Hit::Pin { element, .. }) | Some(Hit::Element(element)) => {
@@ -533,6 +862,39 @@ impl SchematicCanvas {
                 });
             }
             Some(Hit::Wire(wi)) => {
+                if edit_allowed(self.locked) {
+                    if click_count >= 2
+                        && self.selected_wires.contains(&wi)
+                        && let Some((a, b)) =
+                            mergeable_wire_pair(&self.scene.wires, &self.selected_wires)
+                    {
+                        cx.emit(CanvasEvent::MergeWires { a, b });
+                        cx.notify();
+                        return;
+                    }
+                    let (p1, p2) = self.scene.wires[wi];
+                    let selected = self.selected_wires.contains(&wi);
+                    let near_mid = near_wire_midpoint(p1, p2, world, self.camera.zoom);
+                    if let Some(trigger) = wire_split_trigger(selected, click_count, near_mid) {
+                        let point = match trigger {
+                            SplitTrigger::ClickPoint => split_point_for_wire(
+                                (p1.x.round() as i64, p1.y.round() as i64),
+                                (p2.x.round() as i64, p2.y.round() as i64),
+                                world,
+                                true,
+                            ),
+                            SplitTrigger::Midpoint => split_point_for_wire(
+                                (p1.x.round() as i64, p1.y.round() as i64),
+                                (p2.x.round() as i64, p2.y.round() as i64),
+                                Vec2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5),
+                                false,
+                            ),
+                        };
+                        cx.emit(CanvasEvent::SplitWire { wire: wi, point });
+                        cx.notify();
+                        return;
+                    }
+                }
                 if shift {
                     if let Some(pos) = self.selected_wires.iter().position(|&i| i == wi) {
                         self.selected_wires.remove(pos);
@@ -578,16 +940,64 @@ impl SchematicCanvas {
                 ..
             }) => {
                 *current_world = world;
-                if (world.x - start_world.x).abs() > 2.0 || (world.y - start_world.y).abs() > 2.0 {
+                if (world.x - start_world.x).abs() > DRAG_THRESHOLD_PX
+                    || (world.y - start_world.y).abs() > DRAG_THRESHOLD_PX
+                {
                     *moved = true;
                     self.press_on_in = None;
+                }
+            }
+            Some(DragState::WireEndpoint {
+                fixed,
+                current,
+                moved,
+                snap_pin,
+                ..
+            }) => {
+                let fixed = *fixed;
+                let (target, pin) = wire_target(&self.scene, world, self.camera.zoom);
+                *current = target;
+                *snap_pin = pin;
+                if (world.x - fixed.x).abs() > DRAG_THRESHOLD_PX
+                    || (world.y - fixed.y).abs() > DRAG_THRESHOLD_PX
+                {
+                    *moved = true;
+                }
+                self.wire_snap_pin = pin;
+            }
+            Some(DragState::Scrollbar { axis, grab_offset }) => {
+                let axis = *axis;
+                let grab = *grab_offset;
+                let layout = scrollbar_layout(&self.camera, self.scene.bbox);
+                if let Some(center) =
+                    scrollbar_drag_center(&self.camera, &layout, axis, local, grab)
+                {
+                    self.camera.center = center;
                 }
             }
             None => {
                 if let Some(start) = self.marquee_start {
                     self.marquee = Some(Rect::from_two(start, world));
                 } else {
-                    self.hover = self.scene.hit_test_screen(local, &self.camera);
+                    let layout = scrollbar_layout(&self.camera, self.scene.bbox);
+                    if let Some((axis, _)) = scrollbar_hit(&layout, local) {
+                        self.scrollbar_hover = Some(axis);
+                        self.hover = None;
+                    } else {
+                        self.scrollbar_hover = None;
+                        self.hover = self.scene.hit_test_screen(local, &self.camera);
+                    }
+                    if matches!(self.tool, CanvasTool::Wire) {
+                        let (target, pin) = wire_target(&self.scene, world, self.camera.zoom);
+                        self.wire_snap_pin = pin;
+                        if let Some(start) = self.wire_start
+                            && !self.wire_bend_manual
+                        {
+                            self.wire_bend_horizontal = auto_first_horizontal(start, target);
+                        }
+                    } else {
+                        self.wire_snap_pin = None;
+                    }
                 }
             }
         }
@@ -605,25 +1015,56 @@ impl SchematicCanvas {
         if ev.button != MouseButton::Left {
             return;
         }
-        if let Some(DragState::Move {
-            indices,
-            start_world,
-            current_world,
-            moved,
-        }) = self.drag.take()
-        {
-            if moved {
-                if edit_allowed(self.locked) {
-                    let raw_dx = (current_world.x - start_world.x).round() as i64;
-                    let raw_dy = (current_world.y - start_world.y).round() as i64;
-                    let (dx, dy) = snap_delta(raw_dx, raw_dy);
-                    if dx != 0 || dy != 0 {
-                        cx.emit(CanvasEvent::MoveElements { indices, dx, dy });
+        match self.drag.take() {
+            Some(DragState::Move {
+                indices,
+                start_world,
+                current_world,
+                moved,
+            }) => {
+                if moved {
+                    if edit_allowed(self.locked) {
+                        let raw_dx = (current_world.x - start_world.x).round() as i64;
+                        let raw_dy = (current_world.y - start_world.y).round() as i64;
+                        let (dx, dy) = snap_delta(raw_dx, raw_dy);
+                        if dx != 0 || dy != 0 {
+                            cx.emit(CanvasEvent::MoveElements { indices, dx, dy });
+                        }
+                    }
+                } else if let Some(idx) = self.press_on_in.take() {
+                    cx.emit(CanvasEvent::ToggleInput(idx));
+                }
+            }
+            Some(DragState::WireEndpoint {
+                wire,
+                which,
+                original,
+                current,
+                moved,
+                ..
+            }) => {
+                self.wire_snap_pin = None;
+                if moved {
+                    self.pending_click = None;
+                    if edit_allowed(self.locked) {
+                        let new_pos = (current.x.round() as i64, current.y.round() as i64);
+                        if let Some(ev) = endpoint_drag_event(wire, original, which, new_pos) {
+                            cx.emit(ev);
+                        }
+                    }
+                } else if let Some((local, world, shift, click_count)) = self.pending_click.take() {
+                    self.select_click_at(local, world, shift, click_count, cx);
+                    if let Some(DragState::Move { .. }) = self.drag.take()
+                        && let Some(idx) = self.press_on_in.take()
+                    {
+                        cx.emit(CanvasEvent::ToggleInput(idx));
                     }
                 }
-            } else if let Some(idx) = self.press_on_in.take() {
-                cx.emit(CanvasEvent::ToggleInput(idx));
             }
+            Some(DragState::Scrollbar { .. }) => {
+                self.scrollbar_active = None;
+            }
+            Some(DragState::Pan { .. }) | None => {}
         }
         self.press_on_in = None;
         if let (Some(start), Some(rect)) = (self.marquee_start.take(), self.marquee.take()) {
@@ -642,22 +1083,103 @@ impl SchematicCanvas {
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape" {
+        let key = ev.keystroke.key.as_str();
+        if key == "escape" {
             let interacting = self.wire_start.is_some()
                 || self.marquee.is_some()
                 || self.marquee_start.is_some()
                 || self.drag.is_some()
+                || self.pipette_source.is_some()
+                || self.drag_preview.is_some()
                 || !matches!(self.tool, CanvasTool::Select);
             if interacting {
                 self.wire_start = None;
+                self.wire_snap_pin = None;
+                self.wire_bend_manual = false;
                 self.marquee = None;
                 self.marquee_start = None;
                 self.drag = None;
+                self.pending_click = None;
+                self.pipette_source = None;
+                self.drag_preview = None;
+                self.scrollbar_active = None;
                 cx.stop_propagation();
                 cx.emit(CanvasEvent::CancelMode);
                 cx.notify();
             }
+            return;
         }
+        if matches!(self.tool, CanvasTool::Wire) {
+            if key == "d" {
+                self.wire_mode = match self.wire_mode {
+                    WireMode::Rect => WireMode::Diag,
+                    WireMode::Diag => WireMode::Rect,
+                };
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if key == "f" && self.wire_start.is_some() {
+                self.wire_bend_horizontal = !self.wire_bend_horizontal;
+                self.wire_bend_manual = true;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        if key == "m" && matches!(self.tool, CanvasTool::Select) && self.merge_selected_wires(cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn on_library_drag_move(
+        &mut self,
+        ev: &DragMoveEvent<LibraryDragItem>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !edit_allowed(self.locked) {
+            self.drag_preview = None;
+            cx.notify();
+            return;
+        }
+        let origin = Vec2::new(ev.bounds.origin.x.as_f32(), ev.bounds.origin.y.as_f32());
+        let size = Vec2::new(
+            ev.bounds.size.width.as_f32(),
+            ev.bounds.size.height.as_f32(),
+        );
+        let local = Vec2::new(
+            ev.event.position.x.as_f32() - origin.x,
+            ev.event.position.y.as_f32() - origin.y,
+        );
+        if local.x >= 0.0 && local.y >= 0.0 && local.x <= size.x && local.y <= size.y {
+            let world = snap_point(self.camera.screen_to_world(local));
+            self.drag_preview = Some((ev.drag(cx).element_name.clone(), world));
+        } else {
+            self.drag_preview = None;
+        }
+        cx.notify();
+    }
+
+    fn on_library_drop(
+        &mut self,
+        item: &LibraryDragItem,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !edit_allowed(self.locked) {
+            self.drag_preview = None;
+            cx.notify();
+            return;
+        }
+        let world = self
+            .drag_preview
+            .take()
+            .map(|(_, world)| world)
+            .unwrap_or_else(|| snap_point(self.camera.center));
+        self.last_placed = Some(item.element_name.clone());
+        cx.emit(drop_place_event(item, world));
+        cx.notify();
     }
 }
 
@@ -684,9 +1206,476 @@ fn canvas_cursor(tool: &CanvasTool, dragging_pan: bool, locked: bool) -> CursorS
     } else {
         match tool {
             CanvasTool::Select => CursorStyle::Arrow,
-            CanvasTool::Wire | CanvasTool::Place(_) => CursorStyle::Crosshair,
+            CanvasTool::Wire | CanvasTool::Place(_) | CanvasTool::Pipette(_) => {
+                CursorStyle::Crosshair
+            }
         }
     }
+}
+
+fn auto_first_horizontal(start: Vec2, end: Vec2) -> bool {
+    (end.x - start.x).abs() >= (end.y - start.y).abs()
+}
+
+fn wire_bend_point(start: Vec2, end: Vec2, first_horizontal: bool) -> Vec2 {
+    if first_horizontal {
+        Vec2::new(end.x, start.y)
+    } else {
+        Vec2::new(start.x, end.y)
+    }
+}
+
+fn wire_segments(
+    start: Vec2,
+    end: Vec2,
+    mode: WireMode,
+    first_horizontal: bool,
+) -> Vec<(Vec2, Vec2)> {
+    if start == end {
+        return Vec::new();
+    }
+    match mode {
+        WireMode::Diag => vec![(start, end)],
+        WireMode::Rect => {
+            if start.x == end.x || start.y == end.y {
+                return vec![(start, end)];
+            }
+            let bend = wire_bend_point(start, end, first_horizontal);
+            let mut out = Vec::new();
+            if start != bend {
+                out.push((start, bend));
+            }
+            if bend != end {
+                out.push((bend, end));
+            }
+            out
+        }
+    }
+}
+
+fn wire_click_events(
+    start: Vec2,
+    end: Vec2,
+    mode: WireMode,
+    first_horizontal: bool,
+) -> Vec<CanvasEvent> {
+    wire_segments(start, end, mode, first_horizontal)
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let p1 = (a.x.round() as i64, a.y.round() as i64);
+            let p2 = (b.x.round() as i64, b.y.round() as i64);
+            (p1 != p2).then_some(CanvasEvent::AddWire { p1, p2 })
+        })
+        .collect()
+}
+
+fn nearest_pin(
+    scene: &Schematic,
+    world: Vec2,
+    zoom: f32,
+    radius_px: f32,
+) -> Option<(usize, usize, Vec2)> {
+    let z = if zoom.is_finite() && zoom > 1e-6 {
+        zoom
+    } else {
+        1.0
+    };
+    let radius = radius_px / z;
+    let mut best: Option<(f32, usize, usize, Vec2)> = None;
+    for el in &scene.elements {
+        for (pin_index, pin) in el.pins.iter().enumerate() {
+            let pos = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+            let d = world.distance(pos);
+            if d > radius {
+                continue;
+            }
+            let better = match best {
+                Some((bd, be, bp, _)) => {
+                    d < bd - 1e-4
+                        || ((d - bd).abs() <= 1e-4
+                            && (el.index < be || (el.index == be && pin_index < bp)))
+                }
+                None => true,
+            };
+            if better {
+                best = Some((d, el.index, pin_index, pos));
+            }
+        }
+    }
+    best.map(|(_, element, pin_index, pos)| (element, pin_index, pos))
+}
+
+fn wire_target(scene: &Schematic, world: Vec2, zoom: f32) -> (Vec2, Option<(usize, usize)>) {
+    if let Some((element, pin_index, pos)) = nearest_pin(scene, world, zoom, WIRE_SNAP_RADIUS_PX) {
+        (pos, Some((element, pin_index)))
+    } else {
+        (snap_point(world), None)
+    }
+}
+
+fn nearest_wire_endpoint(
+    wires: &[(Vec2, Vec2)],
+    world: Vec2,
+    zoom: f32,
+) -> Option<(usize, Endpoint, Vec2)> {
+    let z = if zoom.is_finite() && zoom > 1e-6 {
+        zoom
+    } else {
+        1.0
+    };
+    let radius = WIRE_ENDPOINT_RADIUS_PX / z;
+    let mut best: Option<(f32, usize, Endpoint, Vec2)> = None;
+    for (wi, &(a, b)) in wires.iter().enumerate() {
+        for (which, pos) in [(Endpoint::P1, a), (Endpoint::P2, b)] {
+            let d = world.distance(pos);
+            if d > radius {
+                continue;
+            }
+            let better = match best {
+                Some((bd, bw, be, _)) => {
+                    d < bd - 1e-4
+                        || ((d - bd).abs() <= 1e-4
+                            && (wi < bw || (wi == bw && (which as u8) < (be as u8))))
+                }
+                None => true,
+            };
+            if better {
+                best = Some((d, wi, which, pos));
+            }
+        }
+    }
+    best.map(|(_, wire, which, pos)| (wire, which, pos))
+}
+
+fn wire_midpoint(p1: (i64, i64), p2: (i64, i64)) -> (i64, i64) {
+    ((p1.0 + p2.0) / 2, (p1.1 + p2.1) / 2)
+}
+
+fn project_point_to_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
+    let ab = b - a;
+    let len_sq = ab.length_sq();
+    if len_sq <= 1e-9 {
+        return a;
+    }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    a + ab * t
+}
+
+fn split_point_for_wire(p1: (i64, i64), p2: (i64, i64), click: Vec2, snap: bool) -> (i64, i64) {
+    let a = Vec2::new(p1.0 as f32, p1.1 as f32);
+    let b = Vec2::new(p2.0 as f32, p2.1 as f32);
+    let proj = project_point_to_segment(click, a, b);
+    let mut x = proj.x.round() as i64;
+    let mut y = proj.y.round() as i64;
+    if snap {
+        let g = digital_scene::GRID as i64;
+        if g > 0 {
+            x = (x as f32 / g as f32).round() as i64 * g;
+            y = (y as f32 / g as f32).round() as i64 * g;
+        }
+    }
+    if p1.1 == p2.1 {
+        y = p1.1;
+        x = x.clamp(p1.0.min(p2.0), p1.0.max(p2.0));
+    } else if p1.0 == p2.0 {
+        x = p1.0;
+        y = y.clamp(p1.1.min(p2.1), p1.1.max(p2.1));
+    } else {
+        x = x.clamp(p1.0.min(p2.0), p1.0.max(p2.0));
+        y = y.clamp(p1.1.min(p2.1), p1.1.max(p2.1));
+    }
+    if (x, y) == p1 || (x, y) == p2 {
+        let mid = wire_midpoint(p1, p2);
+        if mid != p1 && mid != p2 {
+            return mid;
+        }
+    }
+    (x, y)
+}
+
+fn near_wire_midpoint(p1: Vec2, p2: Vec2, world: Vec2, zoom: f32) -> bool {
+    let z = if zoom.is_finite() && zoom > 1e-6 {
+        zoom
+    } else {
+        1.0
+    };
+    let mid = Vec2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
+    world.distance(mid) <= WIRE_MIDPOINT_RADIUS_PX / z
+}
+
+fn wire_split_trigger(
+    selected: bool,
+    click_count: usize,
+    near_midpoint: bool,
+) -> Option<SplitTrigger> {
+    if click_count >= 2 {
+        Some(SplitTrigger::ClickPoint)
+    } else if selected && near_midpoint {
+        Some(SplitTrigger::Midpoint)
+    } else {
+        None
+    }
+}
+
+fn endpoint_drag_event(
+    wire: usize,
+    original: (Vec2, Vec2),
+    which: Endpoint,
+    new_pos: (i64, i64),
+) -> Option<CanvasEvent> {
+    let p1 = (original.0.x.round() as i64, original.0.y.round() as i64);
+    let p2 = (original.1.x.round() as i64, original.1.y.round() as i64);
+    let (np1, np2) = match which {
+        Endpoint::P1 => (new_pos, p2),
+        Endpoint::P2 => (p1, new_pos),
+    };
+    if np1 == np2 || (np1 == p1 && np2 == p2) {
+        return None;
+    }
+    Some(CanvasEvent::MoveWireEndpoint {
+        wire,
+        p1: np1,
+        p2: np2,
+    })
+}
+
+fn wires_mergeable(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
+    let to_i = |p: Vec2| (p.x.round() as i64, p.y.round() as i64);
+    merge_wire_segments((to_i(a.0), to_i(a.1)), (to_i(b.0), to_i(b.1))).is_some()
+}
+
+fn mergeable_wire_pair(wires: &[(Vec2, Vec2)], selected: &[usize]) -> Option<(usize, usize)> {
+    let mut unique: Vec<usize> = Vec::new();
+    for &i in selected {
+        if i < wires.len() && !unique.contains(&i) {
+            unique.push(i);
+        }
+    }
+    for i in 0..unique.len() {
+        for j in (i + 1)..unique.len() {
+            let (a, b) = (unique[i], unique[j]);
+            if wires_mergeable(wires[a], wires[b]) {
+                return Some((a.min(b), a.max(b)));
+            }
+        }
+    }
+    None
+}
+
+fn pipette_click(
+    mode: PipetteMode,
+    source: Option<usize>,
+    hit: Option<usize>,
+) -> (Option<usize>, Option<CanvasEvent>) {
+    let Some(dst) = hit else {
+        return (source, None);
+    };
+    match source {
+        None => (Some(dst), None),
+        Some(src) if src == dst => (Some(src), None),
+        Some(src) => (None, Some(CanvasEvent::PipetteApply { mode, src, dst })),
+    }
+}
+
+fn repeat_placement_tool(last: Option<&str>) -> Option<CanvasTool> {
+    last.map(|name| CanvasTool::Place(name.to_string()))
+}
+
+fn place_at_event(tool: &CanvasTool, world: Vec2) -> Option<CanvasEvent> {
+    if let CanvasTool::Place(_) = tool {
+        let p = snap_point(world);
+        Some(CanvasEvent::PlaceAt {
+            x: p.x.round() as i64,
+            y: p.y.round() as i64,
+        })
+    } else {
+        None
+    }
+}
+
+fn drop_place_event(item: &LibraryDragItem, world: Vec2) -> CanvasEvent {
+    let p = snap_point(world);
+    CanvasEvent::PlaceElement {
+        element_name: item.element_name.clone(),
+        x: p.x.round() as i64,
+        y: p.y.round() as i64,
+    }
+}
+
+fn scrollable_bounds(scene_bbox: Rect) -> Rect {
+    let bx = (scene_bbox.w * SCROLLBAR_BORDER_FRACTION).max(SCROLLBAR_MIN_BORDER);
+    let by = (scene_bbox.h * SCROLLBAR_BORDER_FRACTION).max(SCROLLBAR_MIN_BORDER);
+    Rect::new(
+        scene_bbox.x - bx,
+        scene_bbox.y - by,
+        scene_bbox.w + 2.0 * bx,
+        scene_bbox.h + 2.0 * by,
+    )
+}
+
+fn scrollbar_thumb(track: Rect, axis: ScrollAxis, bounds: Rect, view: Rect) -> Rect {
+    let (track_start, track_len, view_start, view_size, bounds_start, bounds_size) = match axis {
+        ScrollAxis::Horizontal => (track.x, track.w, view.x, view.w, bounds.x, bounds.w),
+        ScrollAxis::Vertical => (track.y, track.h, view.y, view.h, bounds.y, bounds.h),
+    };
+    if track_len <= 0.0 {
+        return track;
+    }
+    let total = bounds_size.max(1.0);
+    let view_size = view_size.clamp(0.0, total);
+    let ratio = (view_size / total).clamp(0.0, 1.0);
+    let thumb_len = (track_len * ratio).max(SCROLLBAR_MIN_THUMB).min(track_len);
+    let max_scroll = (total - view_size).max(0.0);
+    let scroll = (view_start - bounds_start).clamp(0.0, max_scroll);
+    let frac = if max_scroll > 0.0 {
+        scroll / max_scroll
+    } else {
+        0.0
+    };
+    let thumb_start = track_start + (track_len - thumb_len) * frac;
+    match axis {
+        ScrollAxis::Horizontal => Rect::new(thumb_start, track.y, thumb_len, track.h),
+        ScrollAxis::Vertical => Rect::new(track.x, thumb_start, track.w, thumb_len),
+    }
+}
+
+/// Computes horizontal/vertical scrollbar geometry from the camera viewport
+/// and the scene's world bounding box.
+pub fn scrollbar_layout(camera: &Camera, scene_bbox: Rect) -> ScrollbarLayout {
+    if camera.viewport_w <= 0.0 || camera.viewport_h <= 0.0 {
+        return ScrollbarLayout::default();
+    }
+    let view = camera.visible_world_rect();
+    let bounds = scrollable_bounds(scene_bbox);
+    let need_h =
+        view.x > bounds.x + SCROLLBAR_EPSILON || view.right() < bounds.right() - SCROLLBAR_EPSILON;
+    let need_v = view.y > bounds.y + SCROLLBAR_EPSILON
+        || view.bottom() < bounds.bottom() - SCROLLBAR_EPSILON;
+    if !need_h && !need_v {
+        return ScrollbarLayout::default();
+    }
+    let mut layout = ScrollbarLayout::default();
+    if need_h {
+        let w = camera.viewport_w
+            - 2.0 * SCROLLBAR_MARGIN
+            - if need_v {
+                SCROLLBAR_THICKNESS + SCROLLBAR_GAP
+            } else {
+                0.0
+            };
+        let track = Rect::new(
+            SCROLLBAR_MARGIN,
+            camera.viewport_h - SCROLLBAR_MARGIN - SCROLLBAR_THICKNESS,
+            w.max(0.0),
+            SCROLLBAR_THICKNESS,
+        );
+        if track.w > 0.0 {
+            let thumb = scrollbar_thumb(track, ScrollAxis::Horizontal, bounds, view);
+            layout.horizontal = Some(ScrollbarBar {
+                axis: ScrollAxis::Horizontal,
+                track,
+                thumb,
+                bounds,
+                view,
+            });
+        }
+    }
+    if need_v {
+        let h = camera.viewport_h
+            - 2.0 * SCROLLBAR_MARGIN
+            - if need_h {
+                SCROLLBAR_THICKNESS + SCROLLBAR_GAP
+            } else {
+                0.0
+            };
+        let track = Rect::new(
+            camera.viewport_w - SCROLLBAR_MARGIN - SCROLLBAR_THICKNESS,
+            SCROLLBAR_MARGIN,
+            SCROLLBAR_THICKNESS,
+            h.max(0.0),
+        );
+        if track.h > 0.0 {
+            let thumb = scrollbar_thumb(track, ScrollAxis::Vertical, bounds, view);
+            layout.vertical = Some(ScrollbarBar {
+                axis: ScrollAxis::Vertical,
+                track,
+                thumb,
+                bounds,
+                view,
+            });
+        }
+    }
+    layout
+}
+
+fn scrollbar_hit(layout: &ScrollbarLayout, local: Vec2) -> Option<(ScrollAxis, f32)> {
+    for bar in [layout.horizontal, layout.vertical].into_iter().flatten() {
+        if bar.thumb.contains(local) {
+            let grab = match bar.axis {
+                ScrollAxis::Horizontal => local.x - bar.thumb.x,
+                ScrollAxis::Vertical => local.y - bar.thumb.y,
+            };
+            return Some((bar.axis, grab));
+        }
+        if bar.track.contains(local) {
+            let grab = match bar.axis {
+                ScrollAxis::Horizontal => bar.thumb.w * 0.5,
+                ScrollAxis::Vertical => bar.thumb.h * 0.5,
+            };
+            return Some((bar.axis, grab));
+        }
+    }
+    None
+}
+
+fn scrollbar_drag_center(
+    camera: &Camera,
+    layout: &ScrollbarLayout,
+    axis: ScrollAxis,
+    pointer: Vec2,
+    grab_offset: f32,
+) -> Option<Vec2> {
+    let bar = match axis {
+        ScrollAxis::Horizontal => layout.horizontal?,
+        ScrollAxis::Vertical => layout.vertical?,
+    };
+    let (track_start, track_len, thumb_len, pointer_coord, view_size, bounds_start, bounds_size) =
+        match axis {
+            ScrollAxis::Horizontal => (
+                bar.track.x,
+                bar.track.w,
+                bar.thumb.w,
+                pointer.x,
+                bar.view.w,
+                bar.bounds.x,
+                bar.bounds.w,
+            ),
+            ScrollAxis::Vertical => (
+                bar.track.y,
+                bar.track.h,
+                bar.thumb.h,
+                pointer.y,
+                bar.view.h,
+                bar.bounds.y,
+                bar.bounds.h,
+            ),
+        };
+    let max_thumb_start = (track_start + track_len - thumb_len).max(track_start);
+    let thumb_start = (pointer_coord - grab_offset).clamp(track_start, max_thumb_start);
+    let frac = if track_len > thumb_len {
+        (thumb_start - track_start) / (track_len - thumb_len)
+    } else {
+        0.0
+    };
+    let total = bounds_size.max(1.0);
+    let view_size = view_size.clamp(0.0, total);
+    let max_scroll = (total - view_size).max(0.0);
+    let new_view_start = bounds_start + frac * max_scroll;
+    let new_center = new_view_start + view_size * 0.5;
+    Some(match axis {
+        ScrollAxis::Horizontal => Vec2::new(new_center, camera.center.y),
+        ScrollAxis::Vertical => Vec2::new(camera.center.x, new_center),
+    })
 }
 
 fn apply_view_state(camera: &mut Camera, center: Vec2, zoom: f32) -> bool {
@@ -727,6 +1716,169 @@ fn compute_highlight_rects(
     out
 }
 
+fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camera) {
+    let palette = &this.palette;
+    let preview = if let Some(DragState::WireEndpoint {
+        fixed,
+        current,
+        snap_pin,
+        ..
+    }) = &this.drag
+    {
+        Some((*fixed, *current, WireMode::Diag, true, *snap_pin))
+    } else if let Some(start) = this.wire_start {
+        let (target, pin) = wire_target(&this.scene, this.mouse_world, cam.zoom);
+        let first_horizontal = if this.wire_bend_manual {
+            this.wire_bend_horizontal
+        } else {
+            auto_first_horizontal(start, target)
+        };
+        Some((start, target, this.wire_mode, first_horizontal, pin))
+    } else {
+        None
+    };
+    if let Some((start, end, mode, first_horizontal, snap_pin)) = preview {
+        for (a, b) in wire_segments(start, end, mode, first_horizontal) {
+            dl.push(DrawCommand::Line {
+                from: cam.world_to_screen(a),
+                to: cam.world_to_screen(b),
+                color: palette.accent,
+                width: WIRE_PREVIEW_WIDTH,
+            });
+        }
+        if mode == WireMode::Rect && start != end {
+            let bend = wire_bend_point(start, end, first_horizontal);
+            if bend != start && bend != end {
+                dl.push(DrawCommand::Circle {
+                    center: cam.world_to_screen(bend),
+                    radius: WIRE_BEND_DOT_RADIUS,
+                    fill: Some(palette.accent),
+                    stroke: None,
+                    width: 0.0,
+                });
+            }
+        }
+        if let Some((element, pin_index)) = snap_pin
+            && let Some(pos) = this
+                .scene
+                .element_by_index(element)
+                .and_then(|el| el.pin_world_pos(pin_index))
+        {
+            dl.push(DrawCommand::Circle {
+                center: cam.world_to_screen(pos),
+                radius: SNAP_PIN_RADIUS,
+                fill: Some(palette.accent_soft),
+                stroke: Some(palette.accent),
+                width: SNAP_PIN_STROKE,
+            });
+        }
+    }
+    for &wi in &this.selected_wires {
+        if let Some(&(a, b)) = this.scene.wires.get(wi) {
+            for p in [a, b] {
+                dl.push(DrawCommand::Circle {
+                    center: cam.world_to_screen(p),
+                    radius: WIRE_HANDLE_RADIUS,
+                    fill: Some(palette.handle_fill),
+                    stroke: Some(palette.accent),
+                    width: WIRE_HANDLE_STROKE,
+                });
+            }
+            let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            dl.push(DrawCommand::Circle {
+                center: cam.world_to_screen(mid),
+                radius: WIRE_MIDPOINT_HANDLE_RADIUS,
+                fill: Some(palette.accent),
+                stroke: None,
+                width: 0.0,
+            });
+        }
+    }
+    if let Some(src) = this.pipette_source
+        && let Some(el) = this.scene.element_by_index(src)
+    {
+        let rect = Rect::from_two(
+            cam.world_to_screen(el.body.min()),
+            cam.world_to_screen(el.body.max()),
+        )
+        .expand(PIPETTE_HIGHLIGHT_PAD);
+        dl.push(DrawCommand::Rect {
+            rect,
+            fill: Some(palette.accent_soft),
+            stroke: Some(palette.accent),
+            width: PIPETTE_HIGHLIGHT_STROKE,
+        });
+    }
+    if let Some((name, world)) = &this.drag_preview {
+        let p = cam.world_to_screen(*world);
+        let rect = Rect::new(
+            p.x - DROP_PREVIEW_W * 0.5,
+            p.y - DROP_PREVIEW_H * 0.5,
+            DROP_PREVIEW_W,
+            DROP_PREVIEW_H,
+        );
+        dl.push(DrawCommand::Rect {
+            rect,
+            fill: Some(palette.accent_soft),
+            stroke: Some(palette.accent),
+            width: DROP_PREVIEW_STROKE,
+        });
+        dl.push(DrawCommand::Text {
+            text: name.clone(),
+            position: Vec2::new(p.x, p.y + DROP_PREVIEW_FONT_SIZE * 0.33),
+            size: DROP_PREVIEW_FONT_SIZE,
+            color: palette.label,
+            align: TextAlign::Center,
+        });
+    }
+}
+
+fn to_bounds(rect: Rect, origin: Point<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            px(origin.x.as_f32() + rect.x),
+            px(origin.y.as_f32() + rect.y),
+        ),
+        size(px(rect.w.max(0.0)), px(rect.h.max(0.0))),
+    )
+}
+
+fn paint_scrollbars(
+    layout: &ScrollbarLayout,
+    colors: &ScrollbarColors,
+    active: Option<ScrollAxis>,
+    hover: Option<ScrollAxis>,
+    origin: Point<Pixels>,
+    window: &mut Window,
+) {
+    for bar in [layout.horizontal, layout.vertical].into_iter().flatten() {
+        let track = to_bounds(bar.track, origin);
+        window.paint_quad(quad(
+            track,
+            px(colors.radius),
+            colors.track,
+            px(0.),
+            rgba(0),
+            BorderStyle::Solid,
+        ));
+        let is_active = active == Some(bar.axis) || hover == Some(bar.axis);
+        let thumb_color = if is_active {
+            colors.thumb_active
+        } else {
+            colors.thumb
+        };
+        let thumb = to_bounds(bar.thumb, origin);
+        window.paint_quad(quad(
+            thumb,
+            px(colors.radius),
+            thumb_color,
+            px(0.),
+            rgba(0),
+            BorderStyle::Solid,
+        ));
+    }
+}
+
 impl Render for SchematicCanvas {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
@@ -747,7 +1899,24 @@ impl Render for SchematicCanvas {
                     width: w,
                     height: h,
                 };
-                let (dl, cam, font_ui, pending_fit, pending_reset, highlights) = {
+                let theme = Theme::of(cx).clone();
+                let scrollbar_colors = ScrollbarColors {
+                    track: skin::alpha(theme.tokens.ink, 0.08),
+                    thumb: skin::alpha(theme.tokens.ink3, 0.55),
+                    thumb_active: theme.tokens.accent,
+                    radius: theme.radii.xs,
+                };
+                let (
+                    dl,
+                    cam,
+                    font_ui,
+                    pending_fit,
+                    pending_reset,
+                    highlights,
+                    scrollbars,
+                    scrollbar_active,
+                    scrollbar_hover,
+                ) = {
                     let this = entity.read(cx);
                     let mut cam = this.camera;
                     cam.set_viewport(w, h);
@@ -771,20 +1940,22 @@ impl Render for SchematicCanvas {
                         selected_wires: &this.selected_wires,
                         hover: this.hover,
                         marquee: this.marquee,
-                        wire_preview: this.wire_start.map(|s| (s, snap_point(this.mouse_world))),
+                        wire_preview: None,
                         wire_levels: if this.wire_levels.is_empty() {
                             None
                         } else {
                             Some(this.wire_levels.as_slice())
                         },
                     };
-                    let dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
+                    let mut dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
+                    append_canvas_overlays(&mut dl, this, &cam);
                     let highlights = compute_highlight_rects(
                         &this.scene,
                         &cam,
                         &this.highlighted_elements,
                         this.highlight_current,
                     );
+                    let scrollbars = scrollbar_layout(&cam, this.scene.bbox);
                     (
                         dl,
                         cam,
@@ -792,6 +1963,9 @@ impl Render for SchematicCanvas {
                         pending_fit,
                         pending_reset,
                         highlights,
+                        scrollbars,
+                        this.scrollbar_active,
+                        this.scrollbar_hover,
                     )
                 };
                 if pending_fit || pending_reset {
@@ -806,6 +1980,10 @@ impl Render for SchematicCanvas {
                     dl,
                     font_ui,
                     highlights,
+                    scrollbars,
+                    scrollbar_colors,
+                    scrollbar_active,
+                    scrollbar_hover,
                 }
             }
         };
@@ -814,16 +1992,27 @@ impl Render for SchematicCanvas {
             move |bounds: Bounds<Pixels>, frame: PaintFrame, window: &mut Window, cx: &mut App| {
                 paint_commands(&frame.dl, bounds.origin, &frame.font_ui, window, cx);
                 paint_highlights(&frame.highlights, bounds.origin, window, cx);
+                paint_scrollbars(
+                    &frame.scrollbars,
+                    &frame.scrollbar_colors,
+                    frame.scrollbar_active,
+                    frame.scrollbar_hover,
+                    bounds.origin,
+                    window,
+                );
             };
 
-        let dragging_pan = matches!(self.drag, Some(DragState::Pan { .. }));
+        let dragging = matches!(
+            self.drag,
+            Some(DragState::Pan { .. } | DragState::Scrollbar { .. })
+        );
         let bg = self.palette.canvas_bg;
         let mut root = div()
             .relative()
             .size_full()
             .overflow_hidden()
             .bg(rgba(bg))
-            .cursor(canvas_cursor(&self.tool, dragging_pan, self.locked))
+            .cursor(canvas_cursor(&self.tool, dragging, self.locked))
             .key_context("SchematicCanvas")
             .track_focus(&self.focus_handle(cx))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -837,6 +2026,8 @@ impl Render for SchematicCanvas {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_drag_move::<LibraryDragItem>(cx.listener(Self::on_library_drag_move))
+            .on_drop::<LibraryDragItem>(cx.listener(Self::on_library_drop))
             .child(
                 canvas(prepaint, paint)
                     .absolute()
@@ -1105,6 +2296,11 @@ mod tests {
             CanvasTool::Place("And".to_string()),
             CanvasTool::Place("Or".to_string())
         );
+        assert_ne!(
+            CanvasTool::Pipette(PipetteMode::Copy),
+            CanvasTool::Pipette(PipetteMode::Replace)
+        );
+        assert_ne!(CanvasTool::Pipette(PipetteMode::Copy), CanvasTool::Select);
     }
 
     fn sample_schematic() -> Schematic {
@@ -1214,5 +2410,430 @@ mod tests {
         };
         assert!(indicator.locked);
         assert_eq!(indicator.label_key, "canvas.locked");
+    }
+
+    #[test]
+    fn wire_segments_rect_and_diag() {
+        let start = Vec2::new(0.0, 0.0);
+        let end = Vec2::new(100.0, 50.0);
+        assert!(auto_first_horizontal(start, end));
+        assert!(!auto_first_horizontal(start, Vec2::new(50.0, 100.0)));
+        assert!(auto_first_horizontal(start, Vec2::new(50.0, 50.0)));
+
+        let segs = wire_segments(start, end, WireMode::Rect, true);
+        assert_eq!(
+            segs,
+            vec![
+                (Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)),
+                (Vec2::new(100.0, 0.0), Vec2::new(100.0, 50.0)),
+            ]
+        );
+        let segs = wire_segments(start, end, WireMode::Rect, false);
+        assert_eq!(
+            segs,
+            vec![
+                (Vec2::new(0.0, 0.0), Vec2::new(0.0, 50.0)),
+                (Vec2::new(0.0, 50.0), Vec2::new(100.0, 50.0)),
+            ]
+        );
+        assert_eq!(
+            wire_segments(start, end, WireMode::Diag, true),
+            vec![(start, end)]
+        );
+        assert_eq!(
+            wire_segments(start, Vec2::new(100.0, 0.0), WireMode::Rect, false),
+            vec![(start, Vec2::new(100.0, 0.0))]
+        );
+        assert!(wire_segments(start, start, WireMode::Rect, true).is_empty());
+    }
+
+    #[test]
+    fn wire_click_events_emit_expected_events() {
+        let start = Vec2::new(0.0, 0.0);
+        let end = Vec2::new(100.0, 50.0);
+        assert_eq!(
+            wire_click_events(start, end, WireMode::Rect, true),
+            vec![
+                CanvasEvent::AddWire {
+                    p1: (0, 0),
+                    p2: (100, 0)
+                },
+                CanvasEvent::AddWire {
+                    p1: (100, 0),
+                    p2: (100, 50)
+                },
+            ]
+        );
+        assert_eq!(
+            wire_click_events(start, end, WireMode::Rect, false),
+            vec![
+                CanvasEvent::AddWire {
+                    p1: (0, 0),
+                    p2: (0, 50)
+                },
+                CanvasEvent::AddWire {
+                    p1: (0, 50),
+                    p2: (100, 50)
+                },
+            ]
+        );
+        assert_eq!(
+            wire_click_events(start, end, WireMode::Diag, true),
+            vec![CanvasEvent::AddWire {
+                p1: (0, 0),
+                p2: (100, 50)
+            }]
+        );
+        assert_eq!(
+            wire_click_events(start, Vec2::new(100.0, 0.0), WireMode::Rect, false),
+            vec![CanvasEvent::AddWire {
+                p1: (0, 0),
+                p2: (100, 0)
+            }]
+        );
+        assert!(wire_click_events(start, start, WireMode::Rect, true).is_empty());
+    }
+
+    #[test]
+    fn wire_target_snaps_to_nearest_pin_and_grid() {
+        let scene = sample_schematic();
+        let element = scene.element_by_index(0).unwrap();
+        assert!(!element.pins.is_empty());
+        for (pin_index, pin) in element.pins.iter().enumerate() {
+            let pin_pos = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+            let near = pin_pos + Vec2::new(3.0, 2.0);
+            let (target, snapped) = wire_target(&scene, near, 1.0);
+            assert_eq!(target, pin_pos);
+            assert_eq!(snapped, Some((0, pin_index)));
+        }
+        let far = Vec2::new(1000.0, 1000.0);
+        let (target, snapped) = wire_target(&scene, far, 1.0);
+        assert_eq!(snapped, None);
+        assert_eq!(target, snap_point(far));
+    }
+
+    #[test]
+    fn split_point_projects_and_snaps() {
+        assert_eq!(
+            split_point_for_wire((0, 0), (40, 0), Vec2::new(17.0, 3.0), true),
+            (20, 0)
+        );
+        assert_eq!(
+            split_point_for_wire((0, 0), (40, 0), Vec2::new(0.0, 0.0), true),
+            (20, 0)
+        );
+        assert_eq!(
+            split_point_for_wire((0, 0), (0, 40), Vec2::new(3.0, 17.0), true),
+            (0, 20)
+        );
+        assert_eq!(
+            split_point_for_wire((0, 0), (40, 40), Vec2::new(21.0, 19.0), true),
+            (20, 20)
+        );
+        assert_eq!(
+            split_point_for_wire((0, 0), (40, 0), Vec2::new(20.0, 0.0), false),
+            (20, 0)
+        );
+        assert_eq!(wire_midpoint((0, 0), (30, 0)), (15, 0));
+    }
+
+    #[test]
+    fn wire_split_trigger_rules() {
+        assert_eq!(wire_split_trigger(false, 1, true), None);
+        assert_eq!(
+            wire_split_trigger(true, 1, true),
+            Some(SplitTrigger::Midpoint)
+        );
+        assert_eq!(wire_split_trigger(true, 1, false), None);
+        assert_eq!(
+            wire_split_trigger(false, 2, false),
+            Some(SplitTrigger::ClickPoint)
+        );
+        assert_eq!(
+            wire_split_trigger(true, 2, true),
+            Some(SplitTrigger::ClickPoint)
+        );
+    }
+
+    #[test]
+    fn nearest_wire_endpoint_and_drag_event() {
+        let wires = vec![
+            (Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0)),
+            (Vec2::new(40.0, 0.0), Vec2::new(40.0, 40.0)),
+        ];
+        assert_eq!(
+            nearest_wire_endpoint(&wires, Vec2::new(3.0, 2.0), 1.0),
+            Some((0, Endpoint::P1, Vec2::new(0.0, 0.0)))
+        );
+        assert_eq!(
+            nearest_wire_endpoint(&wires, Vec2::new(39.0, 1.0), 1.0),
+            Some((0, Endpoint::P2, Vec2::new(40.0, 0.0)))
+        );
+        assert_eq!(
+            nearest_wire_endpoint(&wires, Vec2::new(100.0, 100.0), 1.0),
+            None
+        );
+        let original = (Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0));
+        assert_eq!(
+            endpoint_drag_event(0, original, Endpoint::P2, (60, 0)),
+            Some(CanvasEvent::MoveWireEndpoint {
+                wire: 0,
+                p1: (0, 0),
+                p2: (60, 0)
+            })
+        );
+        assert_eq!(endpoint_drag_event(0, original, Endpoint::P1, (0, 0)), None);
+        assert_eq!(
+            endpoint_drag_event(0, original, Endpoint::P2, (40, 0)),
+            None
+        );
+    }
+
+    #[test]
+    fn mergeable_wire_pair_and_event() {
+        let wires = vec![
+            (Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0)),
+            (Vec2::new(20.0, 0.0), Vec2::new(40.0, 0.0)),
+            (Vec2::new(0.0, 20.0), Vec2::new(20.0, 20.0)),
+        ];
+        assert_eq!(mergeable_wire_pair(&wires, &[0, 1]), Some((0, 1)));
+        assert_eq!(mergeable_wire_pair(&wires, &[0, 2]), None);
+        assert_eq!(mergeable_wire_pair(&wires, &[0, 1, 2]), Some((0, 1)));
+        assert_eq!(mergeable_wire_pair(&wires, &[1]), None);
+        assert_eq!(
+            CanvasEvent::MergeWires { a: 0, b: 1 },
+            CanvasEvent::MergeWires { a: 0, b: 1 }
+        );
+    }
+
+    #[test]
+    fn pipette_click_emits_apply_event() {
+        assert_eq!(pipette_click(PipetteMode::Copy, None, None), (None, None));
+        assert_eq!(
+            pipette_click(PipetteMode::Copy, None, Some(0)),
+            (Some(0), None)
+        );
+        assert_eq!(
+            pipette_click(PipetteMode::Copy, Some(0), Some(0)),
+            (Some(0), None)
+        );
+        assert_eq!(
+            pipette_click(PipetteMode::Copy, Some(0), Some(1)),
+            (
+                None,
+                Some(CanvasEvent::PipetteApply {
+                    mode: PipetteMode::Copy,
+                    src: 0,
+                    dst: 1
+                })
+            )
+        );
+        assert_eq!(
+            pipette_click(PipetteMode::Replace, Some(2), Some(3)),
+            (
+                None,
+                Some(CanvasEvent::PipetteApply {
+                    mode: PipetteMode::Replace,
+                    src: 2,
+                    dst: 3
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn repeat_last_placement_and_place_events() {
+        assert_eq!(repeat_placement_tool(None), None);
+        assert_eq!(
+            repeat_placement_tool(Some("And")),
+            Some(CanvasTool::Place("And".to_string()))
+        );
+        assert_eq!(
+            place_at_event(&CanvasTool::Place("And".into()), Vec2::new(23.0, 27.0)),
+            Some(CanvasEvent::PlaceAt { x: 20, y: 30 })
+        );
+        assert_eq!(
+            place_at_event(&CanvasTool::Select, Vec2::new(23.0, 27.0)),
+            None
+        );
+        let item = LibraryDragItem::new("Or", "Or");
+        assert_eq!(
+            drop_place_event(&item, Vec2::new(23.0, 27.0)),
+            CanvasEvent::PlaceElement {
+                element_name: "Or".to_string(),
+                x: 20,
+                y: 30
+            }
+        );
+    }
+
+    #[test]
+    fn scrollbar_layout_hides_when_circuit_fits() {
+        let camera = Camera {
+            center: Vec2::new(0.0, 0.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&camera, Rect::new(0.0, 0.0, 100.0, 100.0));
+        assert_eq!(layout, ScrollbarLayout::default());
+        let empty = Camera::default();
+        assert_eq!(
+            scrollbar_layout(&empty, Rect::new(0.0, 0.0, 1000.0, 1000.0)),
+            ScrollbarLayout::default()
+        );
+    }
+
+    #[test]
+    fn scrollbar_layout_positions_thumbs() {
+        let camera = Camera {
+            center: Vec2::new(1000.0, 500.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&camera, Rect::new(0.0, 0.0, 2000.0, 1000.0));
+        let h = layout.horizontal.unwrap();
+        assert_eq!(h.axis, ScrollAxis::Horizontal);
+        assert_eq!(h.track, Rect::new(4.0, 586.0, 780.0, 10.0));
+        assert!((h.thumb.x - 264.0).abs() < 0.01);
+        assert!((h.thumb.y - 586.0).abs() < 0.01);
+        assert!((h.thumb.w - 260.0).abs() < 0.01);
+        assert!((h.thumb.h - 10.0).abs() < 0.01);
+
+        let v = layout.vertical.unwrap();
+        assert_eq!(v.axis, ScrollAxis::Vertical);
+        assert_eq!(v.track, Rect::new(786.0, 4.0, 10.0, 580.0));
+        assert!((v.thumb.x - 786.0).abs() < 0.01);
+        assert!((v.thumb.y - 169.7143).abs() < 0.01);
+        assert!((v.thumb.w - 10.0).abs() < 0.01);
+        assert!((v.thumb.h - 248.5714).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrollbar_layout_single_axis() {
+        let camera = Camera {
+            center: Vec2::new(1000.0, 0.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&camera, Rect::new(0.0, 0.0, 2000.0, 100.0));
+        let h = layout.horizontal.unwrap();
+        assert_eq!(h.track, Rect::new(4.0, 586.0, 792.0, 10.0));
+        assert!((h.thumb.x - 268.0).abs() < 0.01);
+        assert!((h.thumb.w - 264.0).abs() < 0.01);
+        assert!(layout.vertical.is_none());
+    }
+
+    #[test]
+    fn scrollbar_hit_detects_thumb_and_track() {
+        let camera = Camera {
+            center: Vec2::new(1000.0, 500.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&camera, Rect::new(0.0, 0.0, 2000.0, 1000.0));
+        assert_eq!(
+            scrollbar_hit(&layout, Vec2::new(300.0, 590.0)),
+            Some((ScrollAxis::Horizontal, 36.0))
+        );
+        assert_eq!(
+            scrollbar_hit(&layout, Vec2::new(10.0, 590.0)),
+            Some((ScrollAxis::Horizontal, 130.0))
+        );
+        let v = layout.vertical.unwrap();
+        assert_eq!(
+            scrollbar_hit(&layout, Vec2::new(790.0, 100.0)),
+            Some((ScrollAxis::Vertical, v.thumb.h * 0.5))
+        );
+        assert_eq!(scrollbar_hit(&layout, Vec2::new(400.0, 300.0)), None);
+    }
+
+    #[test]
+    fn scrollbar_drag_maps_thumb_to_center() {
+        let camera = Camera {
+            center: Vec2::new(1000.0, 500.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&camera, Rect::new(0.0, 0.0, 2000.0, 1000.0));
+        let start = scrollbar_drag_center(
+            &camera,
+            &layout,
+            ScrollAxis::Horizontal,
+            Vec2::new(4.0, 590.0),
+            0.0,
+        )
+        .unwrap();
+        assert!((start.x - 200.0).abs() < 0.01);
+        assert!((start.y - 500.0).abs() < 0.01);
+        let end = scrollbar_drag_center(
+            &camera,
+            &layout,
+            ScrollAxis::Horizontal,
+            Vec2::new(524.0, 590.0),
+            0.0,
+        )
+        .unwrap();
+        assert!((end.x - 1800.0).abs() < 0.01);
+        let grabbed = scrollbar_drag_center(
+            &camera,
+            &layout,
+            ScrollAxis::Horizontal,
+            Vec2::new(300.0, 590.0),
+            36.0,
+        )
+        .unwrap();
+        assert!((grabbed.x - 1000.0).abs() < 0.01);
+        let top = scrollbar_drag_center(
+            &camera,
+            &layout,
+            ScrollAxis::Vertical,
+            Vec2::new(790.0, 4.0),
+            0.0,
+        )
+        .unwrap();
+        assert!((top.y - 100.0).abs() < 0.01);
+        assert!((top.x - 1000.0).abs() < 0.01);
+        let bottom = scrollbar_drag_center(
+            &camera,
+            &layout,
+            ScrollAxis::Vertical,
+            Vec2::new(790.0, 335.4286),
+            0.0,
+        )
+        .unwrap();
+        assert!((bottom.y - 900.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrollbar_thumbs_reach_track_ends() {
+        let scene = Rect::new(0.0, 0.0, 2000.0, 1000.0);
+        let start_cam = Camera {
+            center: Vec2::new(200.0, 100.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&start_cam, scene);
+        let h = layout.horizontal.unwrap();
+        let v = layout.vertical.unwrap();
+        assert!((h.thumb.x - 4.0).abs() < 0.01);
+        assert!((v.thumb.y - 4.0).abs() < 0.01);
+
+        let end_cam = Camera {
+            center: Vec2::new(1800.0, 900.0),
+            zoom: 1.0,
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+        };
+        let layout = scrollbar_layout(&end_cam, scene);
+        let h = layout.horizontal.unwrap();
+        let v = layout.vertical.unwrap();
+        assert!((h.thumb.x - 524.0).abs() < 0.01);
+        assert!((v.thumb.y - 335.4286).abs() < 0.01);
     }
 }

@@ -650,6 +650,7 @@ fn kill_writer_config(target: &Path, expected_a: &Path, expected_b: &Path, ready
         right_panel: true,
         recent_files: recent("A"),
         extra: Default::default(),
+        ..Default::default()
     };
     let cfg_b = AppConfig {
         theme: ThemeChoice::Graphite,
@@ -659,6 +660,7 @@ fn kill_writer_config(target: &Path, expected_a: &Path, expected_b: &Path, ready
         right_panel: true,
         recent_files: recent("B"),
         extra: Default::default(),
+        ..Default::default()
     };
     save_to(expected_a, &cfg_a).unwrap();
     save_to(expected_b, &cfg_b).unwrap();

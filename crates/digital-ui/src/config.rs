@@ -19,7 +19,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::i18n::Language;
+use crate::remote::DEFAULT_REMOTE_PORT;
 use crate::tokens::ThemeId;
+
+/// Maximum number of entries kept in [`AppConfig::recent_files`].
+pub const MAX_RECENT_FILES: usize = 10;
+/// Font scale bounds accepted by [`AppConfig::effective_font_scale`].
+pub const FONT_SCALE_MIN: f32 = 0.5;
+pub const FONT_SCALE_MAX: f32 = 4.0;
+/// Default and bounds for the simulation step budget.
+pub const DEFAULT_MAX_STEPS: u32 = 1000;
+pub const MIN_MAX_STEPS: u32 = 500;
+pub const MAX_MAX_STEPS: u32 = 100_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +83,72 @@ impl ThemeChoice {
     }
 }
 
+/// Last known main-window position and size in logical pixels (GUI-06).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowBoundsConfig {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Default for WindowBoundsConfig {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            w: 1440.0,
+            h: 900.0,
+        }
+    }
+}
+
+impl WindowBoundsConfig {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// True when every component is finite and the size is positive.
+    pub fn is_valid(&self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.w.is_finite()
+            && self.h.is_finite()
+            && self.w > 0.0
+            && self.h > 0.0
+    }
+
+    /// Clamps the size to at least `min_w` × `min_h` and sanitises the origin.
+    pub fn clamped(self, min_w: f32, min_h: f32) -> Self {
+        let x = if self.x.is_finite() { self.x } else { 0.0 };
+        let y = if self.y.is_finite() { self.y } else { 0.0 };
+        let w = if self.w.is_finite() {
+            self.w.max(min_w)
+        } else {
+            min_w
+        };
+        let h = if self.h.is_finite() {
+            self.h.max(min_h)
+        } else {
+            min_h
+        };
+        Self { x, y, w, h }
+    }
+}
+
+/// Runtime value of one settings-dialog control, keyed by the matching
+/// [`AppConfig`] field name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingValue {
+    Bool(bool),
+    Integer(i64),
+    Float(f32),
+    Text(String),
+    Theme(ThemeChoice),
+    Language(Language),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -81,6 +158,54 @@ pub struct AppConfig {
     pub left_panel: bool,
     pub right_panel: bool,
     pub recent_files: Vec<String>,
+    /// Appearance: UI font scale (1.0 = 100 %).
+    pub font_scale: f32,
+    /// Appearance: disable transitions regardless of the system setting.
+    pub reduce_motion: bool,
+    /// Appearance: draw wire bit-width badges.
+    pub show_wire_width: bool,
+    /// Editor: connect a placed element to nearby wires automatically.
+    pub auto_wire: bool,
+    /// Editor: show pin names on the canvas.
+    pub show_pin_names: bool,
+    /// Editor: snap dragged elements and wires to the grid.
+    pub snap_to_grid: bool,
+    /// Editor: Ctrl + wheel zooms the canvas.
+    pub wheel_zoom: bool,
+    /// Editor: ask for a new label when renaming a tab.
+    pub rename_tabs: bool,
+    /// Editor: ask for a new net name when renaming a tunnel.
+    pub rename_tunnels: bool,
+    /// Editor: accept `=` as `+` in expression input.
+    pub equals_as_plus: bool,
+    /// Simulation: run clocks in real time.
+    pub realtime_clock: bool,
+    /// Simulation: maximum steps executed per simulation tick.
+    pub max_steps: u32,
+    /// Simulation: recover from oscillating networks instead of failing.
+    pub oscillation_recovery: bool,
+    /// Files: periodically save the open document.
+    pub auto_save: bool,
+    /// Files: offer to restore the last session on startup.
+    pub auto_recover: bool,
+    /// Files: number of entries kept in [`AppConfig::recent_files`].
+    pub recent_limit: usize,
+    /// Tutorial: the first-run tutorial has been completed or skipped.
+    pub tutorial_seen: bool,
+    /// Last main-window bounds, restored on startup (GUI-06).
+    pub window_bounds: Option<WindowBoundsConfig>,
+    /// Updates: check for a new release on startup.
+    pub check_update_on_startup: bool,
+    /// Remote control: start the TCP server on launch.
+    pub remote_enabled: bool,
+    /// Remote control: TCP port.
+    pub remote_port: u16,
+    /// HDL toolchain configuration file (`.config`) injected into the menu bar.
+    pub toolchain_config: String,
+    /// Optional GHDL executable override (EXT-01).
+    pub ghdl_path: String,
+    /// Optional Icarus Verilog executable override (EXT-02).
+    pub iverilog_path: String,
     /// Unknown keys read from the config file, preserved verbatim on save.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -95,17 +220,199 @@ impl Default for AppConfig {
             left_panel: true,
             right_panel: true,
             recent_files: Vec::new(),
+            font_scale: 1.0,
+            reduce_motion: false,
+            show_wire_width: false,
+            auto_wire: true,
+            show_pin_names: true,
+            snap_to_grid: true,
+            wheel_zoom: true,
+            rename_tabs: true,
+            rename_tunnels: true,
+            equals_as_plus: false,
+            realtime_clock: false,
+            max_steps: DEFAULT_MAX_STEPS,
+            oscillation_recovery: true,
+            auto_save: false,
+            auto_recover: false,
+            recent_limit: MAX_RECENT_FILES,
+            tutorial_seen: false,
+            window_bounds: None,
+            check_update_on_startup: false,
+            remote_enabled: false,
+            remote_port: DEFAULT_REMOTE_PORT,
+            toolchain_config: String::new(),
+            ghdl_path: String::new(),
+            iverilog_path: String::new(),
             extra: BTreeMap::new(),
         }
     }
 }
 
 impl AppConfig {
+    /// Effective recent-file cap (1..=[`MAX_RECENT_FILES`]).
+    pub fn effective_recent_limit(&self) -> usize {
+        self.recent_limit.clamp(1, MAX_RECENT_FILES)
+    }
+
+    /// Adds `path` at the front of the recent list, de-duplicating and
+    /// truncating to the configured limit.
     pub fn add_recent(&mut self, path: &Path) {
         let text = path.to_string_lossy().into_owned();
+        if text.is_empty() {
+            return;
+        }
         self.recent_files.retain(|p| p != &text);
         self.recent_files.insert(0, text);
-        self.recent_files.truncate(10);
+        self.recent_files.truncate(self.effective_recent_limit());
+    }
+
+    /// Removes one entry from the recent list; returns `true` when removed.
+    pub fn remove_recent(&mut self, path: &Path) -> bool {
+        self.remove_recent_entry(&path.to_string_lossy())
+    }
+
+    /// Removes one entry by its stored string; returns `true` when removed.
+    pub fn remove_recent_entry(&mut self, path: &str) -> bool {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.len() != before
+    }
+
+    /// Drops recent entries whose file no longer exists; returns the number
+    /// of removed entries.
+    pub fn prune_missing(&mut self) -> usize {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|p| Path::new(p).exists());
+        before - self.recent_files.len()
+    }
+
+    /// Existing recent entries, newest first.
+    pub fn existing_recent(&self) -> Vec<&str> {
+        self.recent_files
+            .iter()
+            .map(String::as_str)
+            .filter(|p| Path::new(p).exists())
+            .collect()
+    }
+
+    /// Sets the recent-file cap (clamped to 1..=[`MAX_RECENT_FILES`]) and
+    /// truncates the list accordingly.
+    pub fn set_recent_limit(&mut self, limit: usize) {
+        self.recent_limit = limit.clamp(1, MAX_RECENT_FILES);
+        self.recent_files.truncate(self.recent_limit);
+    }
+
+    /// Font scale clamped to the supported range.
+    pub fn effective_font_scale(&self) -> f32 {
+        if self.font_scale.is_finite() {
+            self.font_scale.clamp(FONT_SCALE_MIN, FONT_SCALE_MAX)
+        } else {
+            1.0
+        }
+    }
+
+    /// Simulation step budget clamped to the supported range.
+    pub fn effective_max_steps(&self) -> u32 {
+        self.max_steps.clamp(MIN_MAX_STEPS, MAX_MAX_STEPS)
+    }
+
+    /// Remote-control port, falling back to the default when zero.
+    pub fn effective_remote_port(&self) -> u16 {
+        if self.remote_port == 0 {
+            DEFAULT_REMOTE_PORT
+        } else {
+            self.remote_port
+        }
+    }
+
+    /// Reads one setting by its field name.
+    pub fn get_setting(&self, key: &str) -> Option<SettingValue> {
+        Some(match key {
+            "theme" => SettingValue::Theme(self.theme),
+            "language" => SettingValue::Language(self.language),
+            "show_grid" => SettingValue::Bool(self.show_grid),
+            "left_panel" => SettingValue::Bool(self.left_panel),
+            "right_panel" => SettingValue::Bool(self.right_panel),
+            "font_scale" => SettingValue::Float(self.font_scale),
+            "reduce_motion" => SettingValue::Bool(self.reduce_motion),
+            "show_wire_width" => SettingValue::Bool(self.show_wire_width),
+            "auto_wire" => SettingValue::Bool(self.auto_wire),
+            "show_pin_names" => SettingValue::Bool(self.show_pin_names),
+            "snap_to_grid" => SettingValue::Bool(self.snap_to_grid),
+            "wheel_zoom" => SettingValue::Bool(self.wheel_zoom),
+            "rename_tabs" => SettingValue::Bool(self.rename_tabs),
+            "rename_tunnels" => SettingValue::Bool(self.rename_tunnels),
+            "equals_as_plus" => SettingValue::Bool(self.equals_as_plus),
+            "realtime_clock" => SettingValue::Bool(self.realtime_clock),
+            "max_steps" => SettingValue::Integer(i64::from(self.max_steps)),
+            "oscillation_recovery" => SettingValue::Bool(self.oscillation_recovery),
+            "auto_save" => SettingValue::Bool(self.auto_save),
+            "auto_recover" => SettingValue::Bool(self.auto_recover),
+            "recent_limit" => SettingValue::Integer(self.recent_limit as i64),
+            "tutorial_seen" => SettingValue::Bool(self.tutorial_seen),
+            "check_update_on_startup" => SettingValue::Bool(self.check_update_on_startup),
+            "remote_enabled" => SettingValue::Bool(self.remote_enabled),
+            "remote_port" => SettingValue::Integer(i64::from(self.remote_port)),
+            "toolchain_config" => SettingValue::Text(self.toolchain_config.clone()),
+            "ghdl_path" => SettingValue::Text(self.ghdl_path.clone()),
+            "iverilog_path" => SettingValue::Text(self.iverilog_path.clone()),
+            _ => return None,
+        })
+    }
+
+    /// Applies one setting by its field name, clamping numeric values.
+    /// Returns `false` for unknown keys or mismatched value types.
+    pub fn apply_setting(&mut self, key: &str, value: &SettingValue) -> bool {
+        match (key, value) {
+            ("theme", SettingValue::Theme(theme)) => self.theme = *theme,
+            ("language", SettingValue::Language(lang)) => self.language = *lang,
+            ("show_grid", SettingValue::Bool(v)) => self.show_grid = *v,
+            ("left_panel", SettingValue::Bool(v)) => self.left_panel = *v,
+            ("right_panel", SettingValue::Bool(v)) => self.right_panel = *v,
+            ("font_scale", SettingValue::Float(v)) => {
+                if !v.is_finite() {
+                    return false;
+                }
+                self.font_scale = v.clamp(FONT_SCALE_MIN, FONT_SCALE_MAX);
+            }
+            ("reduce_motion", SettingValue::Bool(v)) => self.reduce_motion = *v,
+            ("show_wire_width", SettingValue::Bool(v)) => self.show_wire_width = *v,
+            ("auto_wire", SettingValue::Bool(v)) => self.auto_wire = *v,
+            ("show_pin_names", SettingValue::Bool(v)) => self.show_pin_names = *v,
+            ("snap_to_grid", SettingValue::Bool(v)) => self.snap_to_grid = *v,
+            ("wheel_zoom", SettingValue::Bool(v)) => self.wheel_zoom = *v,
+            ("rename_tabs", SettingValue::Bool(v)) => self.rename_tabs = *v,
+            ("rename_tunnels", SettingValue::Bool(v)) => self.rename_tunnels = *v,
+            ("equals_as_plus", SettingValue::Bool(v)) => self.equals_as_plus = *v,
+            ("realtime_clock", SettingValue::Bool(v)) => self.realtime_clock = *v,
+            ("max_steps", SettingValue::Integer(v)) => {
+                self.max_steps =
+                    (*v).clamp(i64::from(MIN_MAX_STEPS), i64::from(MAX_MAX_STEPS)) as u32;
+            }
+            ("oscillation_recovery", SettingValue::Bool(v)) => self.oscillation_recovery = *v,
+            ("auto_save", SettingValue::Bool(v)) => self.auto_save = *v,
+            ("auto_recover", SettingValue::Bool(v)) => self.auto_recover = *v,
+            ("recent_limit", SettingValue::Integer(v)) => {
+                self.set_recent_limit((*v).clamp(1, MAX_RECENT_FILES as i64) as usize);
+            }
+            ("tutorial_seen", SettingValue::Bool(v)) => self.tutorial_seen = *v,
+            ("check_update_on_startup", SettingValue::Bool(v)) => {
+                self.check_update_on_startup = *v;
+            }
+            ("remote_enabled", SettingValue::Bool(v)) => self.remote_enabled = *v,
+            ("remote_port", SettingValue::Integer(v)) => {
+                if !(1..=i64::from(u16::MAX)).contains(v) {
+                    return false;
+                }
+                self.remote_port = *v as u16;
+            }
+            ("toolchain_config", SettingValue::Text(v)) => self.toolchain_config = v.clone(),
+            ("ghdl_path", SettingValue::Text(v)) => self.ghdl_path = v.clone(),
+            ("iverilog_path", SettingValue::Text(v)) => self.iverilog_path = v.clone(),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -539,5 +846,172 @@ mod tests {
             ThemeChoice::fixed(ThemeChoice::Blueprint),
             Some(ThemeId::Blueprint)
         );
+    }
+
+    #[test]
+    fn recent_files_dedupe_cap_remove_and_prune() {
+        let dir = temp_dir("recent");
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.effective_recent_limit(), MAX_RECENT_FILES);
+        for i in 0..15 {
+            cfg.add_recent(&dir.join(format!("c{i}.dig")));
+        }
+        assert_eq!(cfg.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(cfg.recent_files[0], dir.join("c14.dig").to_string_lossy());
+        assert_eq!(cfg.recent_files[9], dir.join("c5.dig").to_string_lossy());
+        // Re-adding moves the entry to the front without duplicating it.
+        cfg.add_recent(&dir.join("c7.dig"));
+        assert_eq!(cfg.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(cfg.recent_files[0], dir.join("c7.dig").to_string_lossy());
+        assert_eq!(
+            cfg.recent_files
+                .iter()
+                .filter(|p| *p == &dir.join("c7.dig").to_string_lossy())
+                .count(),
+            1
+        );
+        // Lowering the limit truncates immediately.
+        cfg.set_recent_limit(3);
+        assert_eq!(cfg.recent_limit, 3);
+        assert_eq!(cfg.recent_files.len(), 3);
+        cfg.set_recent_limit(99);
+        assert_eq!(cfg.recent_limit, MAX_RECENT_FILES);
+        // remove_recent removes by path.
+        let first = cfg.recent_files[0].clone();
+        assert!(cfg.remove_recent(Path::new(&first)));
+        assert!(!cfg.remove_recent(Path::new(&first)));
+        assert!(!cfg.recent_files.contains(&first));
+        // prune_missing keeps only files that exist on disk.
+        cfg.recent_files.clear();
+        let keep = dir.join("keep.dig");
+        std::fs::write(&keep, "<circuit/>").unwrap();
+        cfg.add_recent(&keep);
+        cfg.add_recent(&dir.join("missing.dig"));
+        assert_eq!(cfg.prune_missing(), 1);
+        assert_eq!(cfg.recent_files, vec![keep.to_string_lossy().into_owned()]);
+        assert_eq!(cfg.existing_recent(), vec![keep.to_string_lossy().as_ref()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_roundtrip_and_apply() {
+        let dir = temp_dir("settings");
+        let path = dir.join("config.json");
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.font_scale, 1.0);
+        assert_eq!(cfg.max_steps, DEFAULT_MAX_STEPS);
+        assert_eq!(cfg.remote_port, DEFAULT_REMOTE_PORT);
+        assert!(!cfg.tutorial_seen);
+        assert_eq!(cfg.window_bounds, None);
+        assert!(cfg.auto_wire && cfg.show_pin_names && cfg.snap_to_grid);
+        assert!(!cfg.auto_save && !cfg.auto_recover);
+        assert!(!cfg.check_update_on_startup && !cfg.remote_enabled);
+
+        let updates: Vec<(&str, SettingValue)> = vec![
+            ("theme", SettingValue::Theme(ThemeChoice::Graphite)),
+            ("language", SettingValue::Language(Language::En)),
+            ("show_grid", SettingValue::Bool(false)),
+            ("font_scale", SettingValue::Float(1.5)),
+            ("reduce_motion", SettingValue::Bool(true)),
+            ("show_wire_width", SettingValue::Bool(true)),
+            ("auto_wire", SettingValue::Bool(false)),
+            ("show_pin_names", SettingValue::Bool(false)),
+            ("snap_to_grid", SettingValue::Bool(false)),
+            ("wheel_zoom", SettingValue::Bool(false)),
+            ("rename_tabs", SettingValue::Bool(false)),
+            ("rename_tunnels", SettingValue::Bool(false)),
+            ("equals_as_plus", SettingValue::Bool(true)),
+            ("realtime_clock", SettingValue::Bool(true)),
+            ("max_steps", SettingValue::Integer(5000)),
+            ("oscillation_recovery", SettingValue::Bool(false)),
+            ("auto_save", SettingValue::Bool(true)),
+            ("auto_recover", SettingValue::Bool(true)),
+            ("recent_limit", SettingValue::Integer(5)),
+            ("tutorial_seen", SettingValue::Bool(true)),
+            ("check_update_on_startup", SettingValue::Bool(true)),
+            ("remote_enabled", SettingValue::Bool(true)),
+            ("remote_port", SettingValue::Integer(41234)),
+        ];
+        for (key, value) in &updates {
+            assert!(cfg.apply_setting(key, value), "{key}");
+            assert_eq!(cfg.get_setting(key).as_ref(), Some(value), "{key}");
+        }
+        // Out-of-range values are clamped or rejected.
+        assert!(cfg.apply_setting("font_scale", &SettingValue::Float(99.0)));
+        assert_eq!(cfg.font_scale, FONT_SCALE_MAX);
+        assert!(cfg.apply_setting("max_steps", &SettingValue::Integer(1)));
+        assert_eq!(cfg.max_steps, MIN_MAX_STEPS);
+        assert!(cfg.apply_setting("recent_limit", &SettingValue::Integer(999)));
+        assert_eq!(cfg.recent_limit, MAX_RECENT_FILES);
+        assert!(!cfg.apply_setting("remote_port", &SettingValue::Integer(0)));
+        assert!(!cfg.apply_setting("remote_port", &SettingValue::Integer(70000)));
+        assert!(!cfg.apply_setting("font_scale", &SettingValue::Float(f32::NAN)));
+        assert!(!cfg.apply_setting("show_grid", &SettingValue::Integer(1)));
+        assert!(!cfg.apply_setting("no_such_setting", &SettingValue::Bool(true)));
+        assert_eq!(cfg.get_setting("no_such_setting"), None);
+
+        cfg.window_bounds = Some(WindowBoundsConfig::new(120.0, 80.0, 1280.0, 800.0));
+        save_to(&path, &cfg).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded, cfg);
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["font_scale"], 4.0);
+        assert_eq!(raw["max_steps"], 500);
+        assert_eq!(raw["tutorial_seen"], true);
+        assert_eq!(raw["window_bounds"]["x"], 120.0);
+        assert_eq!(raw["window_bounds"]["w"], 1280.0);
+        assert_eq!(raw["remote_port"], 41234);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_without_new_fields_uses_defaults_and_keeps_unknown_keys() {
+        let dir = temp_dir("old-config");
+        let path = dir.join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"theme":"inkline","language":"zh","show_grid":false,"future_key":[1,2]}"#,
+        )
+        .unwrap();
+        let (cfg, report) = load_from_with_report(&path);
+        assert!(report.loaded);
+        assert_eq!(cfg.theme, ThemeChoice::Inkline);
+        assert!(!cfg.show_grid);
+        assert_eq!(cfg.font_scale, 1.0);
+        assert_eq!(cfg.max_steps, DEFAULT_MAX_STEPS);
+        assert_eq!(cfg.recent_limit, MAX_RECENT_FILES);
+        assert_eq!(cfg.remote_port, DEFAULT_REMOTE_PORT);
+        assert!(!cfg.tutorial_seen);
+        assert_eq!(cfg.window_bounds, None);
+        assert_eq!(cfg.extra.len(), 1);
+        assert_eq!(cfg.extra["future_key"], serde_json::json!([1, 2]));
+        save_to(&path, &cfg).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["future_key"], serde_json::json!([1, 2]));
+        assert_eq!(raw["tutorial_seen"], false);
+        assert!(raw.get("window_bounds").is_some_and(Value::is_null));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_bounds_validation_and_clamping() {
+        let valid = WindowBoundsConfig::new(10.0, 20.0, 1280.0, 720.0);
+        assert!(valid.is_valid());
+        assert_eq!(valid.clamped(1080.0, 680.0), valid);
+        let small = WindowBoundsConfig::new(f32::NAN, 5.0, 100.0, 50.0);
+        assert!(!small.is_valid());
+        let clamped = small.clamped(1080.0, 680.0);
+        assert_eq!(clamped, WindowBoundsConfig::new(0.0, 5.0, 1080.0, 680.0));
+        let zero = WindowBoundsConfig::new(0.0, 0.0, 0.0, 0.0);
+        assert!(!zero.is_valid());
+        assert_eq!(
+            zero.clamped(1080.0, 680.0),
+            WindowBoundsConfig::new(0.0, 0.0, 1080.0, 680.0)
+        );
+        let parsed: WindowBoundsConfig =
+            serde_json::from_str(r#"{"x":1,"y":2,"w":3,"h":4}"#).unwrap();
+        assert_eq!(parsed, WindowBoundsConfig::new(1.0, 2.0, 3.0, 4.0));
+        let partial: WindowBoundsConfig = serde_json::from_str(r#"{"w":800}"#).unwrap();
+        assert_eq!(partial, WindowBoundsConfig::new(0.0, 0.0, 800.0, 900.0));
     }
 }

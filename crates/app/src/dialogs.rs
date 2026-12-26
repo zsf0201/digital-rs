@@ -3,10 +3,11 @@
 //! All surfaces use the shared [`crate::skin`] glass primitives so the modern
 //! themes (Clear / Frost) and the classic themes stay visually consistent.
 
+use digital_ui::config::{AppConfig, SettingValue};
 use digital_ui::{Language, Theme, ThemeChoice, ThemeId, ThemeTokens, icon, t, theme_spec};
 use gpui::{
-    Context, Div, EventEmitter, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
-    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    ClipboardItem, Context, Div, EventEmitter, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    Rgba, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::palette_state::{PaletteAction, PaletteGroup, PaletteRow};
@@ -499,7 +500,72 @@ pub enum SettingsDialogEvent {
     SelectThemeChoice(ThemeChoice),
     SelectLanguage(Language),
     ToggleGrid(bool),
+    /// A grouped setting changed; `key` is the matching [`AppConfig`] field.
+    SettingChanged {
+        key: &'static str,
+        value: SettingValue,
+    },
 }
+
+/// Pages of the grouped settings dialog (GUI-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTab {
+    Appearance,
+    Editor,
+    Simulation,
+    Files,
+    Updates,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 5] = [
+        SettingsTab::Appearance,
+        SettingsTab::Editor,
+        SettingsTab::Simulation,
+        SettingsTab::Files,
+        SettingsTab::Updates,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => "settings.appearance",
+            SettingsTab::Editor => "settings.editor",
+            SettingsTab::Simulation => "settings.simulation",
+            SettingsTab::Files => "settings.files",
+            SettingsTab::Updates => "settings.updates",
+        }
+    }
+}
+
+/// Font-scale choices offered by the appearance page (percent, scale).
+const FONT_SCALE_CHOICES: [(&str, f32); 5] = [
+    ("100%", 1.0),
+    ("120%", 1.2),
+    ("150%", 1.5),
+    ("180%", 1.8),
+    ("200%", 2.0),
+];
+/// Simulation step-budget choices offered by the simulation page.
+const MAX_STEP_CHOICES: [(&str, u32); 4] = [
+    ("500", 500),
+    ("1000", 1000),
+    ("5000", 5000),
+    ("10000", 10000),
+];
+/// Recent-file limit choices offered by the files page.
+const RECENT_LIMIT_CHOICES: [(&str, usize); 2] = [("5", 5), ("10", 10)];
+/// Width of the remote-port input in `layout.row` units.
+const PORT_INPUT_ROWS: f32 = 3.0;
+/// Width of the settings tab sidebar as a fraction of `layout.left_panel`.
+const SETTINGS_SIDEBAR_SCALE: f32 = 0.5;
+/// Maximum height of the settings overlay in `layout.row` units.
+const SETTINGS_BODY_ROWS: f32 = 26.0;
+/// Height reserved for the settings header and padding in `layout.row` units.
+const SETTINGS_CHROME_ROWS: f32 = 4.0;
+/// Error dialog width as a fraction of `layout.palette_width`.
+const ERROR_DIALOG_SCALE: f32 = 0.85;
+/// Maximum height of the error details pane in `layout.row` units.
+const ERROR_DETAIL_ROWS: f32 = 8.0;
 
 pub struct SettingsDialog {
     choice: ThemeChoice,
@@ -507,6 +573,10 @@ pub struct SettingsDialog {
     lang: Language,
     show_grid: bool,
     reduce_motion: bool,
+    config: AppConfig,
+    tab: SettingsTab,
+    port_input: gpui::Entity<TextInput>,
+    _port_sub: Subscription,
     hovered: Option<u64>,
 }
 
@@ -521,6 +591,50 @@ impl SettingsDialog {
         reduce_motion: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        let config = AppConfig {
+            theme: choice,
+            language: lang,
+            show_grid,
+            reduce_motion,
+            ..AppConfig::default()
+        };
+        Self::from_config(config, active, cx)
+    }
+
+    /// Opens the grouped settings dialog backed by the full configuration.
+    pub fn new_with_config(config: &AppConfig, active: ThemeId, cx: &mut Context<Self>) -> Self {
+        Self::from_config(config.clone(), active, cx)
+    }
+
+    fn from_config(config: AppConfig, active: ThemeId, cx: &mut Context<Self>) -> Self {
+        let placeholder = t(config.language, "settings.remote_port");
+        let port_text = config.remote_port.to_string();
+        let port_input = cx.new(|cx| {
+            let mut input = TextInput::new(placeholder, cx);
+            input.set_value(&port_text, cx);
+            input
+        });
+        let port_sub = cx.subscribe(
+            &port_input,
+            |this: &mut Self, _input, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Changed(text) = event
+                    && let Ok(port) = text.trim().parse::<u16>()
+                    && port > 0
+                    && port != this.config.remote_port
+                {
+                    this.config.remote_port = port;
+                    cx.emit(SettingsDialogEvent::SettingChanged {
+                        key: "remote_port",
+                        value: SettingValue::Integer(i64::from(port)),
+                    });
+                    cx.notify();
+                }
+            },
+        );
+        let choice = config.theme;
+        let lang = config.language;
+        let show_grid = config.show_grid;
+        let reduce_motion = config.reduce_motion;
         cx.notify();
         Self {
             choice,
@@ -528,6 +642,10 @@ impl SettingsDialog {
             lang,
             show_grid,
             reduce_motion,
+            config,
+            tab: SettingsTab::Appearance,
+            port_input,
+            _port_sub: port_sub,
             hovered: None,
         }
     }
@@ -548,7 +666,70 @@ impl SettingsDialog {
         self.lang = lang;
         self.show_grid = show_grid;
         self.reduce_motion = reduce_motion;
+        self.config.theme = choice;
+        self.config.language = lang;
+        self.config.show_grid = show_grid;
+        self.config.reduce_motion = reduce_motion;
+        self.sync_port_input(cx);
         cx.notify();
+    }
+
+    /// Replaces the dialog's configuration snapshot (for example after the
+    /// shell applied a setting).
+    pub fn update_config(&mut self, config: &AppConfig, active: ThemeId, cx: &mut Context<Self>) {
+        self.config = config.clone();
+        self.choice = config.theme;
+        self.lang = config.language;
+        self.show_grid = config.show_grid;
+        self.reduce_motion = config.reduce_motion;
+        self.active = active;
+        self.sync_port_input(cx);
+        cx.notify();
+    }
+
+    pub fn config(&self) -> &AppConfig {
+        &self.config
+    }
+
+    pub fn active_tab(&self) -> SettingsTab {
+        self.tab
+    }
+
+    pub fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    fn sync_port_input(&self, cx: &mut Context<Self>) {
+        let text = self.config.remote_port.to_string();
+        let placeholder = t(self.lang, "settings.remote_port");
+        self.port_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, cx);
+            if input.content() != text {
+                input.set_value(&text, cx);
+            }
+        });
+    }
+
+    fn apply_setting(
+        &mut self,
+        key: &'static str,
+        value: SettingValue,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.config.apply_setting(key, &value) {
+            return false;
+        }
+        self.choice = self.config.theme;
+        self.lang = self.config.language;
+        self.show_grid = self.config.show_grid;
+        self.reduce_motion = self.config.reduce_motion;
+        if key == "remote_port" {
+            self.sync_port_input(cx);
+        }
+        cx.emit(SettingsDialogEvent::SettingChanged { key, value });
+        cx.notify();
+        true
     }
 
     fn render_theme_card(
@@ -807,6 +988,7 @@ impl SettingsDialog {
         let tokens = &theme.tokens;
         let toggle = self.render_toggle("toggle-grid", self.show_grid, cx, |this, cx| {
             this.show_grid = !this.show_grid;
+            this.config.show_grid = this.show_grid;
             cx.emit(SettingsDialogEvent::ToggleGrid(this.show_grid));
         });
         div()
@@ -835,7 +1017,9 @@ impl SettingsDialog {
             "toggle-reduce-motion",
             self.reduce_motion,
             cx,
-            |_this, _cx| {},
+            |this, cx| {
+                this.apply_setting("reduce_motion", SettingValue::Bool(!this.reduce_motion), cx);
+            },
         );
         div()
             .flex()
@@ -953,32 +1137,469 @@ impl SettingsDialog {
                     .child(lang_button("lang-en", Language::En, "settings.language_en")),
             )
     }
+
+    fn render_pill(
+        &self,
+        id: SharedString,
+        label: impl Into<SharedString>,
+        selected: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let key = skin::hover_key(id.as_ref());
+        let hovered = self.hovered == Some(key);
+        let base_bg = if selected {
+            tokens.accent
+        } else {
+            skin::alpha(tokens.raised, 0.75)
+        };
+        let base_border = if selected { tokens.accent } else { tokens.line };
+        let base_fg = if selected {
+            tokens.accent_ink
+        } else {
+            tokens.ink2
+        };
+        let el = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(theme.layout.control - theme.radii.xs))
+            .px(px(theme.sizes.sm))
+            .rounded(px(theme.radii.sm))
+            .border_1()
+            .bg(base_bg)
+            .border_color(base_border)
+            .text_size(px(theme.sizes.sm))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(base_fg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    on_click(this, cx);
+                    cx.notify();
+                }),
+            )
+            .child(label.into());
+        skin::spring_hover(
+            el,
+            key,
+            hovered,
+            base_bg,
+            if selected {
+                skin::mix(tokens.accent, tokens.ink, 0.1)
+            } else {
+                tokens.hover
+            },
+            base_border,
+            if selected {
+                tokens.accent
+            } else {
+                tokens.line_strong
+            },
+            base_fg,
+            if selected {
+                tokens.accent_ink
+            } else {
+                tokens.ink
+            },
+        )
+    }
+
+    fn render_setting_row(
+        &self,
+        theme: &Theme,
+        label_key: &'static str,
+        hint_key: &'static str,
+        control: impl IntoElement,
+    ) -> Div {
+        let tokens = &theme.tokens;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(theme.radii.sm))
+            .px(px(theme.sizes.md))
+            .py(px(theme.radii.sm))
+            .rounded(px(theme.radii.md))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.raised)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.radii.xs / 2.0))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.sm))
+                            .text_color(tokens.ink)
+                            .child(t(self.lang, label_key)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.ink3)
+                            .child(t(self.lang, hint_key)),
+                    ),
+            )
+            .child(control)
+    }
+
+    fn render_bool_row(
+        &self,
+        id: &'static str,
+        key: &'static str,
+        label_key: &'static str,
+        hint_key: &'static str,
+        value: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = Theme::of(cx).clone();
+        let toggle = self.render_toggle(id, value, cx, move |this, cx| {
+            this.apply_setting(key, SettingValue::Bool(!value), cx);
+        });
+        self.render_setting_row(&theme, label_key, hint_key, toggle)
+    }
+
+    fn render_choice_row(
+        &self,
+        id: &'static str,
+        key: &'static str,
+        labels: (&'static str, &'static str),
+        choices: &[(&'static str, SettingValue)],
+        current: &SettingValue,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = Theme::of(cx).clone();
+        let mut group = div().flex().flex_row().flex_wrap().gap(px(theme.radii.xs));
+        for (index, (label, value)) in choices.iter().enumerate() {
+            let selected = value == current;
+            let value = value.clone();
+            let pill = self.render_pill(
+                SharedString::from(format!("{id}-opt-{index}")),
+                (*label).to_owned(),
+                selected,
+                cx,
+                move |this, cx| {
+                    this.apply_setting(key, value.clone(), cx);
+                },
+            );
+            group = group.child(pill);
+        }
+        self.render_setting_row(&theme, labels.0, labels.1, group)
+    }
+
+    fn render_port_row(&self, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let input = div()
+            .flex()
+            .items_center()
+            .w(px(theme.layout.row * PORT_INPUT_ROWS))
+            .h(px(theme.layout.control))
+            .px(px(theme.sizes.sm))
+            .rounded(px(theme.radii.sm))
+            .border_1()
+            .border_color(tokens.line_control)
+            .bg(tokens.surface)
+            .child(self.port_input.clone());
+        self.render_setting_row(
+            &theme,
+            "settings.remote_port",
+            "settings.remote_port_hint",
+            input,
+        )
+    }
+
+    fn render_tab_button(
+        &self,
+        tab: SettingsTab,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let selected = self.tab == tab;
+        let id = format!("settings-tab-{tab:?}");
+        let key = skin::hover_key(&id);
+        let hovered = self.hovered == Some(key);
+        let base_bg = if selected {
+            tokens.accent_soft
+        } else {
+            skin::alpha(tokens.raised, 0.0)
+        };
+        let base_fg = if selected { tokens.accent } else { tokens.ink2 };
+        let el = div()
+            .id(SharedString::from(id))
+            .flex()
+            .items_center()
+            .h(px(theme.layout.control))
+            .px(px(theme.sizes.sm))
+            .rounded(px(theme.radii.sm))
+            .bg(base_bg)
+            .text_size(px(theme.sizes.sm))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(base_fg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    this.tab = tab;
+                    cx.notify();
+                }),
+            )
+            .child(t(self.lang, tab.label_key()));
+        skin::spring_colors(
+            el,
+            key,
+            hovered,
+            base_bg,
+            tokens.hover,
+            skin::alpha(tokens.line, 0.0),
+            skin::alpha(tokens.line, 0.0),
+            base_fg,
+            tokens.ink,
+        )
+    }
+
+    fn render_tab_content(&self, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+        let mut body = div().flex().flex_col().gap(px(theme.radii.md));
+        match self.tab {
+            SettingsTab::Appearance => {
+                let mut modern = div().flex().flex_row().gap(px(theme.radii.sm));
+                for id in [
+                    ThemeId::ClearLight,
+                    ThemeId::ClearDark,
+                    ThemeId::FrostLight,
+                    ThemeId::FrostDark,
+                ] {
+                    modern = modern.child(self.render_theme_card(id, cx));
+                }
+                let mut classic = div().flex().flex_row().gap(px(theme.radii.sm));
+                for id in [
+                    ThemeId::Inkline,
+                    ThemeId::Graphite,
+                    ThemeId::Blueprint,
+                    ThemeId::Phosphor,
+                ] {
+                    classic = classic.child(self.render_theme_card(id, cx));
+                }
+                let font_choices: Vec<(&'static str, SettingValue)> = FONT_SCALE_CHOICES
+                    .iter()
+                    .map(|(label, scale)| (*label, SettingValue::Float(*scale)))
+                    .collect();
+                body = body
+                    .child(section_label(&theme, t(self.lang, "theme.group_modern")))
+                    .child(modern)
+                    .child(section_label(&theme, t(self.lang, "theme.group_classic")))
+                    .child(classic)
+                    .child(self.render_system_row(cx))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.ink3)
+                            .child(t(self.lang, "settings.theme_hint")),
+                    )
+                    .child(self.render_grid_row(cx))
+                    .child(self.render_reduce_motion_row(cx))
+                    .child(self.render_language_row(cx))
+                    .child(self.render_choice_row(
+                        "font-scale",
+                        "font_scale",
+                        ("settings.font_scale", "settings.font_scale_hint"),
+                        &font_choices,
+                        &SettingValue::Float(self.config.font_scale),
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-wire-width",
+                        "show_wire_width",
+                        "settings.show_wire_width",
+                        "settings.show_wire_width_hint",
+                        self.config.show_wire_width,
+                        cx,
+                    ));
+            }
+            SettingsTab::Editor => {
+                body = body
+                    .child(self.render_bool_row(
+                        "toggle-auto-wire",
+                        "auto_wire",
+                        "settings.auto_wire",
+                        "settings.auto_wire_hint",
+                        self.config.auto_wire,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-pin-names",
+                        "show_pin_names",
+                        "settings.show_pin_names",
+                        "settings.show_pin_names_hint",
+                        self.config.show_pin_names,
+                        cx,
+                    ))
+                    .child(self.render_grid_row(cx))
+                    .child(self.render_bool_row(
+                        "toggle-snap",
+                        "snap_to_grid",
+                        "settings.snap_to_grid",
+                        "settings.snap_to_grid_hint",
+                        self.config.snap_to_grid,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-wheel-zoom",
+                        "wheel_zoom",
+                        "settings.wheel_zoom",
+                        "settings.wheel_zoom_hint",
+                        self.config.wheel_zoom,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-rename-tabs",
+                        "rename_tabs",
+                        "settings.rename_tabs",
+                        "settings.rename_tabs_hint",
+                        self.config.rename_tabs,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-rename-tunnels",
+                        "rename_tunnels",
+                        "settings.rename_tunnels",
+                        "settings.rename_tunnels_hint",
+                        self.config.rename_tunnels,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-equals-plus",
+                        "equals_as_plus",
+                        "settings.equals_as_plus",
+                        "settings.equals_as_plus_hint",
+                        self.config.equals_as_plus,
+                        cx,
+                    ));
+            }
+            SettingsTab::Simulation => {
+                let step_choices: Vec<(&'static str, SettingValue)> = MAX_STEP_CHOICES
+                    .iter()
+                    .map(|(label, steps)| (*label, SettingValue::Integer(i64::from(*steps))))
+                    .collect();
+                body = body
+                    .child(self.render_bool_row(
+                        "toggle-realtime-clock",
+                        "realtime_clock",
+                        "settings.realtime_clock",
+                        "settings.realtime_clock_hint",
+                        self.config.realtime_clock,
+                        cx,
+                    ))
+                    .child(self.render_choice_row(
+                        "max-steps",
+                        "max_steps",
+                        ("settings.max_steps", "settings.max_steps_hint"),
+                        &step_choices,
+                        &SettingValue::Integer(i64::from(self.config.max_steps)),
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-oscillation-recovery",
+                        "oscillation_recovery",
+                        "settings.oscillation_recovery",
+                        "settings.oscillation_recovery_hint",
+                        self.config.oscillation_recovery,
+                        cx,
+                    ));
+            }
+            SettingsTab::Files => {
+                let recent_choices: Vec<(&'static str, SettingValue)> = RECENT_LIMIT_CHOICES
+                    .iter()
+                    .map(|(label, limit)| (*label, SettingValue::Integer(*limit as i64)))
+                    .collect();
+                body = body
+                    .child(self.render_bool_row(
+                        "toggle-auto-save",
+                        "auto_save",
+                        "settings.auto_save",
+                        "settings.auto_save_hint",
+                        self.config.auto_save,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-auto-recover",
+                        "auto_recover",
+                        "settings.auto_recover",
+                        "settings.auto_recover_hint",
+                        self.config.auto_recover,
+                        cx,
+                    ))
+                    .child(self.render_choice_row(
+                        "recent-limit",
+                        "recent_limit",
+                        ("settings.recent_limit", "settings.recent_limit_hint"),
+                        &recent_choices,
+                        &SettingValue::Integer(self.config.recent_limit as i64),
+                        cx,
+                    ));
+            }
+            SettingsTab::Updates => {
+                body = body
+                    .child(self.render_bool_row(
+                        "toggle-check-update",
+                        "check_update_on_startup",
+                        "settings.check_update_on_startup",
+                        "settings.check_update_on_startup_hint",
+                        self.config.check_update_on_startup,
+                        cx,
+                    ))
+                    .child(self.render_bool_row(
+                        "toggle-remote-enabled",
+                        "remote_enabled",
+                        "settings.remote_enabled",
+                        "settings.remote_enabled_hint",
+                        self.config.remote_enabled,
+                        cx,
+                    ))
+                    .child(self.render_port_row(cx));
+            }
+        }
+        body
+    }
+}
+
+fn section_label(theme: &Theme, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme.sizes.xs))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.tokens.ink3)
+        .child(text.into())
 }
 
 impl Render for SettingsDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        let tokens = &theme.tokens;
-
-        let mut modern = div().flex().flex_row().gap(px(theme.radii.sm));
-        for id in [
-            ThemeId::ClearLight,
-            ThemeId::ClearDark,
-            ThemeId::FrostLight,
-            ThemeId::FrostDark,
-        ] {
-            modern = modern.child(self.render_theme_card(id, cx));
-        }
-        let mut classic = div().flex().flex_row().gap(px(theme.radii.sm));
-        for id in [
-            ThemeId::Inkline,
-            ThemeId::Graphite,
-            ThemeId::Blueprint,
-            ThemeId::Phosphor,
-        ] {
-            classic = classic.child(self.render_theme_card(id, cx));
-        }
-
+        let (overlay_w, overlay_h) = skin::fit_overlay_size(
+            window,
+            theme.layout.palette_width + theme.layout.left_panel,
+            theme.layout.row * SETTINGS_BODY_ROWS,
+        );
         let close_key = skin::hover_key("settings-close");
         let close_hovered = self.hovered == Some(close_key);
         let close = div()
@@ -991,13 +1612,36 @@ impl Render for SettingsDialog {
                 }),
             )
             .child(t(self.lang, "dialog.close"));
-
+        let mut sidebar = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.radii.xs))
+            .w(px(theme.layout.left_panel * SETTINGS_SIDEBAR_SCALE))
+            .flex_shrink_0();
+        for tab in SettingsTab::ALL {
+            sidebar = sidebar.child(self.render_tab_button(tab, cx));
+        }
+        let content = div()
+            .id("settings-content")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .max_h(px(overlay_h - theme.layout.row * SETTINGS_CHROME_ROWS))
+            .overflow_y_scroll()
+            .child(self.render_tab_content(cx));
         skin::glass_overlay(&theme)
             .flex()
             .flex_col()
-            .w(px(theme.layout.palette_width + theme.sizes.xxl))
-            .max_h(px(theme.layout.row * 26.))
+            .w(px(overlay_w))
+            .max_h(px(overlay_h))
             .overflow_hidden()
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    cx.emit(SettingsDialogEvent::Close);
+                }
+            }))
             .child(
                 div()
                     .flex()
@@ -1012,39 +1656,10 @@ impl Render for SettingsDialog {
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(theme.radii.xs + 2.0))
-                            .child(
-                                div()
-                                    .text_size(px(theme.sizes.xs))
-                                    .text_color(tokens.ink3)
-                                    .child(t(self.lang, "theme.group_modern")),
-                            )
-                            .child(modern)
-                            .child(
-                                div()
-                                    .text_size(px(theme.sizes.xs))
-                                    .text_color(tokens.ink3)
-                                    .pt(px(theme.radii.xs))
-                                    .child(t(self.lang, "theme.group_classic")),
-                            )
-                            .child(classic)
-                            .child(self.render_system_row(cx))
-                            .child(
-                                div()
-                                    .text_size(px(theme.sizes.xs))
-                                    .text_color(tokens.ink3)
-                                    .child(t(self.lang, "settings.theme_hint")),
-                            ),
-                    )
-                    .child(self.render_grid_row(cx))
-                    .child(self.render_reduce_motion_row(cx))
-                    .child(self.render_language_row(cx))
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.xs))
-                            .text_color(tokens.ink3)
-                            .child(t(self.lang, "settings.about_body")),
+                            .flex_row()
+                            .gap(px(theme.sizes.lg))
+                            .child(sidebar)
+                            .child(content),
                     ),
             )
     }
@@ -1315,6 +1930,390 @@ impl Render for AboutDialog {
 }
 
 // ---------------------------------------------------------------------------
+// Error dialog
+// ---------------------------------------------------------------------------
+
+pub enum ErrorDialogEvent {
+    Close,
+    Copied,
+}
+
+/// Modal error report with optional details, clipboard copy and close
+/// (SIM-10 / GUI-04).
+pub struct ErrorDialog {
+    lang: Language,
+    title: String,
+    message: String,
+    details: Option<String>,
+    hovered: Option<u64>,
+}
+
+impl EventEmitter<ErrorDialogEvent> for ErrorDialog {}
+
+impl ErrorDialog {
+    pub fn new(
+        lang: Language,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.notify();
+        Self {
+            lang,
+            title: title.into(),
+            message: message.into(),
+            details,
+            hovered: None,
+        }
+    }
+
+    hover_listener_fn!();
+
+    pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
+        self.lang = lang;
+        cx.notify();
+    }
+
+    pub fn set_error(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.title = title.into();
+        self.message = message.into();
+        self.details = details;
+        cx.notify();
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn details(&self) -> Option<&str> {
+        self.details.as_deref()
+    }
+
+    /// Text placed on the clipboard by the copy action.
+    pub fn copy_text(&self) -> String {
+        let mut text = String::new();
+        if !self.title.is_empty() {
+            text.push_str(&self.title);
+            text.push('\n');
+        }
+        text.push_str(&self.message);
+        if let Some(details) = &self.details
+            && !details.is_empty()
+        {
+            text.push_str("\n\n");
+            text.push_str(details);
+        }
+        text
+    }
+}
+
+impl Render for ErrorDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+
+        let close_key = skin::hover_key("error-close");
+        let close_hovered = self.hovered == Some(close_key);
+        let close = div()
+            .id("error-close")
+            .on_hover(self.hover_listener(cx, close_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(ErrorDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.close"));
+
+        let copy_key = skin::hover_key("error-copy");
+        let copy_hovered = self.hovered == Some(copy_key);
+        let copy = div()
+            .id("error-copy")
+            .on_hover(self.hover_listener(cx, copy_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(this.copy_text()));
+                    cx.emit(ErrorDialogEvent::Copied);
+                    cx.notify();
+                }),
+            )
+            .child(t(self.lang, "error.copy"));
+
+        let ok_key = skin::hover_key("error-ok");
+        let ok_hovered = self.hovered == Some(ok_key);
+        let ok = div()
+            .id("error-ok")
+            .on_hover(self.hover_listener(cx, ok_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(ErrorDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.ok"));
+
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.radii.md))
+            .p(px(theme.sizes.lg))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(theme.radii.sm))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.sizes.sm))
+                            .child(icon("xmark.octagon", theme.sizes.md, tokens.err))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.md))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink)
+                                    .child(self.title.clone()),
+                            ),
+                    )
+                    .child(style_button(close, close_key, &theme, false, close_hovered)),
+            )
+            .child(
+                div()
+                    .text_size(px(theme.sizes.sm))
+                    .text_color(tokens.ink2)
+                    .child(self.message.clone()),
+            );
+        if let Some(details) = self.details.as_ref().filter(|details| !details.is_empty()) {
+            panel = panel.child(
+                div()
+                    .id("error-details")
+                    .flex()
+                    .flex_col()
+                    .p(px(theme.sizes.sm))
+                    .max_h(px(theme.layout.row * ERROR_DETAIL_ROWS))
+                    .overflow_y_scroll()
+                    .rounded(px(theme.radii.sm))
+                    .border_1()
+                    .border_color(tokens.line)
+                    .bg(tokens.surface)
+                    .font_family(theme.fonts.mono.clone())
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tokens.ink2)
+                    .child(details.clone()),
+            );
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(theme.radii.sm))
+                .child(style_button(copy, copy_key, &theme, false, copy_hovered))
+                .child(style_button(ok, ok_key, &theme, true, ok_hovered)),
+        );
+
+        skin::glass_overlay(&theme)
+            .flex()
+            .flex_col()
+            .w(px(theme.layout.palette_width * ERROR_DIALOG_SCALE))
+            .overflow_hidden()
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    cx.emit(ErrorDialogEvent::Close);
+                }
+            }))
+            .child(panel)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text prompt dialog (numbering / label tools)
+// ---------------------------------------------------------------------------
+
+pub enum TextPromptDialogEvent {
+    Close,
+    Submit(String),
+}
+
+/// Modal single-line text prompt (EDIT-10 add prefix and similar tools).
+pub struct TextPromptDialog {
+    lang: Language,
+    title_key: &'static str,
+    input: gpui::Entity<TextInput>,
+    value: String,
+    hovered: Option<u64>,
+    _sub: Subscription,
+}
+
+impl EventEmitter<TextPromptDialogEvent> for TextPromptDialog {}
+
+impl Focusable for TextPromptDialog {
+    fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+}
+
+impl TextPromptDialog {
+    pub fn new(
+        lang: Language,
+        title_key: &'static str,
+        initial: &str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let placeholder = t(lang, title_key);
+        let value = initial.to_owned();
+        let initial_value = value.clone();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(placeholder, cx);
+            input.set_value(&initial_value, cx);
+            input
+        });
+        let sub = cx.subscribe(
+            &input,
+            |this: &mut Self, _input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed(text) => {
+                    this.value = text.clone();
+                    cx.notify();
+                }
+                TextInputEvent::Submitted(text) => {
+                    this.value = text.clone();
+                    cx.emit(TextPromptDialogEvent::Submit(text.clone()));
+                }
+            },
+        );
+        cx.notify();
+        Self {
+            lang,
+            title_key,
+            input,
+            value,
+            hovered: None,
+            _sub: sub,
+        }
+    }
+
+    hover_listener_fn!();
+
+    pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
+        self.lang = lang;
+        let placeholder = t(lang, self.title_key);
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        cx.notify();
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.value = value.to_owned();
+        self.input
+            .update(cx, |input, cx| input.set_value(value, cx));
+        cx.notify();
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
+    pub fn submit(&mut self, cx: &mut Context<Self>) {
+        cx.emit(TextPromptDialogEvent::Submit(self.value.clone()));
+    }
+}
+
+impl Render for TextPromptDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tokens = &theme.tokens;
+
+        let cancel_key = skin::hover_key("prompt-cancel");
+        let cancel_hovered = self.hovered == Some(cancel_key);
+        let cancel = div()
+            .id("prompt-cancel")
+            .on_hover(self.hover_listener(cx, cancel_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _window, cx| {
+                    cx.emit(TextPromptDialogEvent::Close);
+                }),
+            )
+            .child(t(self.lang, "dialog.cancel"));
+
+        let ok_key = skin::hover_key("prompt-ok");
+        let ok_hovered = self.hovered == Some(ok_key);
+        let ok = div()
+            .id("prompt-ok")
+            .on_hover(self.hover_listener(cx, ok_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| {
+                    this.submit(cx);
+                }),
+            )
+            .child(t(self.lang, "dialog.ok"));
+
+        skin::glass_overlay(&theme)
+            .flex()
+            .flex_col()
+            .w(px(theme.layout.palette_width * 0.7))
+            .overflow_hidden()
+            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    cx.emit(TextPromptDialogEvent::Close);
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.radii.md))
+                    .p(px(theme.sizes.lg))
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.md))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink)
+                            .child(t(self.lang, self.title_key)),
+                    )
+                    .child(self.input.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(theme.radii.sm))
+                            .child(style_button(
+                                cancel,
+                                cancel_key,
+                                &theme,
+                                false,
+                                cancel_hovered,
+                            ))
+                            .child(style_button(ok, ok_key, &theme, true, ok_hovered)),
+                    ),
+            )
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Toast box
 // ---------------------------------------------------------------------------
 
@@ -1407,5 +2406,52 @@ mod tests {
         assert_eq!(warn, theme.tokens.warn);
         assert_eq!(err, theme.tokens.err);
         assert_ne!(ok, err);
+    }
+
+    #[test]
+    fn settings_tabs_cover_all_pages_with_unique_labels() {
+        let mut keys: Vec<&str> = SettingsTab::ALL.iter().map(|tab| tab.label_key()).collect();
+        assert_eq!(keys.len(), 5);
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), 5);
+        assert!(keys.iter().all(|key| key.starts_with("settings.")));
+        assert_eq!(SettingsTab::Appearance.label_key(), "settings.appearance");
+        assert_eq!(SettingsTab::Files.label_key(), "settings.files");
+        assert_eq!(SettingsTab::Updates.label_key(), "settings.updates");
+    }
+
+    #[test]
+    fn error_dialog_copy_text_includes_title_message_and_details() {
+        let dlg = ErrorDialog {
+            lang: Language::En,
+            title: "Simulation error".to_owned(),
+            message: "Logic seems to oscillate.".to_owned(),
+            details: Some("at gate U1".to_owned()),
+            hovered: None,
+        };
+        assert_eq!(dlg.title(), "Simulation error");
+        assert_eq!(dlg.message(), "Logic seems to oscillate.");
+        assert_eq!(dlg.details(), Some("at gate U1"));
+        assert_eq!(
+            dlg.copy_text(),
+            "Simulation error\nLogic seems to oscillate.\n\nat gate U1"
+        );
+        let plain = ErrorDialog {
+            lang: Language::Zh,
+            title: String::new(),
+            message: "boom".to_owned(),
+            details: None,
+            hovered: None,
+        };
+        assert_eq!(plain.copy_text(), "boom");
+        let empty_details = ErrorDialog {
+            lang: Language::En,
+            title: "T".to_owned(),
+            message: "M".to_owned(),
+            details: Some(String::new()),
+            hovered: None,
+        };
+        assert_eq!(empty_details.copy_text(), "T\nM");
     }
 }

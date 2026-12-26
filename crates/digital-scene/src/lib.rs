@@ -27,7 +27,7 @@ pub use draw::{
 pub use geom::{Rect, Vec2};
 pub use hit_test::{BoxSelectMode, Hit, Selection, box_select, hit_test};
 pub use palette::Palette;
-pub use schematic::{ElementShape, Schematic, SchematicElement};
+pub use schematic::{ElementShape, MinimizedShape, Schematic, SchematicElement};
 pub use text_format::{
     ParseError, Text, TextStyle, format_latex, format_latex_str, format_plain, format_plain_str,
     format_plain_with_not, format_svg, format_svg_str, parse as parse_text,

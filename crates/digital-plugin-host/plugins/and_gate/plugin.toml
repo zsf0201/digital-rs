@@ -1,0 +1,7 @@
+[plugin]
+name = "AND Gate"
+version = "1.0.0"
+author = "Digital-RS"
+description = "Official example plugin: 2-input AND gate with VHDL/Verilog templates"
+abi = 1
+capabilities = []

@@ -2,6 +2,7 @@
 
 pub mod builder;
 pub mod elements;
+pub mod external;
 pub mod generic;
 pub mod keys;
 pub mod peripherals;

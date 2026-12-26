@@ -142,6 +142,9 @@ pub struct FsmProps {
     pub transform: Option<FsmTransform>,
     /// State highlighted as the simulation's active state (v0.31 FSM-04).
     pub running_state: Option<usize>,
+    /// Transition highlighted as the simulation's active transition (v0.31
+    /// FSM-04, `CircuitRepresentation::getActiveTransition`).
+    pub running_transition: Option<usize>,
     /// Transition highlighted as selected in the editor.
     pub selected_transition: Option<usize>,
 }
@@ -157,6 +160,7 @@ impl Default for FsmProps {
             show_grid: true,
             transform: None,
             running_state: None,
+            running_transition: None,
             selected_transition: None,
         }
     }
@@ -705,6 +709,7 @@ struct FsmPaintData {
     transitions: Vec<FsmTransition>,
     current_state: Option<usize>,
     running_state: Option<usize>,
+    running_transition: Option<usize>,
     selected_transition: Option<usize>,
     transform: Option<FsmTransform>,
     show_grid: bool,
@@ -746,6 +751,7 @@ fn render_canvas(theme: &Theme, props: &FsmProps, handlers: FsmHandlers) -> Div 
         transitions: props.transitions.clone(),
         current_state: props.current_state,
         running_state: props.running_state,
+        running_transition: props.running_transition,
         selected_transition: props.selected_transition,
         transform: props.transform,
         show_grid: props.show_grid,
@@ -1194,14 +1200,16 @@ fn paint_fsm(bounds: Bounds<Pixels>, data: &FsmPaintData, window: &mut Window, c
             reverse,
         );
         let selected = data.selected_transition == Some(index);
-        let active = data.current_state == Some(transition.from)
+        let running = data.running_transition == Some(index);
+        let active = running
+            || data.current_state == Some(transition.from)
             || data.running_state == Some(transition.from);
         let color = if selected || active {
             tokens.accent
         } else {
             tokens.line_strong
         };
-        let stroke = if selected {
+        let stroke = if selected || running {
             STROKE_STATE_CURRENT
         } else {
             STROKE_EDGE
@@ -1673,5 +1681,20 @@ mod tests {
         );
         assert_eq!(dragged.control, (180.0, 40.0));
         assert!(dragged.label.0 > 100.0);
+    }
+
+    #[test]
+    fn props_default_has_no_running_transition() {
+        let props = FsmProps::default();
+        assert!(props.running_state.is_none());
+        assert!(props.running_transition.is_none());
+        assert!(props.selected_transition.is_none());
+        let props = FsmProps {
+            running_state: Some(0),
+            running_transition: Some(1),
+            ..FsmProps::default()
+        };
+        assert_eq!(props.running_state, Some(0));
+        assert_eq!(props.running_transition, Some(1));
     }
 }

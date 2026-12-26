@@ -5,6 +5,7 @@
 //! Constructors simplify and sort operands exactly like the original.
 
 pub mod format;
+pub mod jk;
 pub mod modify;
 pub mod parser;
 pub mod text;
@@ -584,6 +585,12 @@ impl ContextFiller {
         self.bit_setter.fill(row, |bit, value| {
             map.set(vars[bit].clone(), value);
         });
+        self
+    }
+
+    /// Sets one variable explicitly (Java `ContextFiller.set`).
+    pub fn set(&mut self, variable: impl Into<String>, value: bool) -> &mut Self {
+        self.map.set(variable, value);
         self
     }
 

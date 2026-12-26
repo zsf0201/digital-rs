@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use digital_components::{create_model_with_library, create_model_with_testcase_generic};
 use digital_core::model::CoreError;
 use digital_core::testing_executor::{TestResult, run_test};
-use digital_core::testing_parser::{TestError, parse_test};
+use digital_core::testing_parser::{CellValue, RowItem, Runtime, Stmt, TestError, parse_test};
 use digital_formats::dig::DigFile;
 use digital_formats::library::Library;
 use digital_formats::{CircuitData, TestCaseElement};
@@ -36,6 +36,10 @@ const RUNNER_HEIGHT_ROWS: f32 = 24.0;
 const MAX_SCAN_DEPTH: usize = 16;
 /// Poll interval for worker messages while a folder run is active.
 const POLL_INTERVAL_MS: u64 = 50;
+/// Height of the result-row detail panel in `layout.row` units.
+const DETAIL_ROWS: f32 = 10.0;
+/// Maximum result rows rendered per test case in the detail panel.
+const MAX_DETAIL_ROWS: usize = 200;
 
 // ---------------------------------------------------------------------------
 // Pure test execution helpers
@@ -292,6 +296,300 @@ fn run_case_inner(
 }
 
 // ---------------------------------------------------------------------------
+// Test row state restoration (TEST-03)
+// ---------------------------------------------------------------------------
+
+/// Maximum number of test rows evaluated while restoring a row.
+const MAX_RESTORE_ROWS: usize = 1_000_000;
+
+/// One input assignment restored from a test row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreInput {
+    pub name: String,
+    pub value: u64,
+    pub high_z: u64,
+    /// True when the test cell is a clock (`C`); the shell should toggle the
+    /// clock instead of driving a static value.
+    pub clock: bool,
+}
+
+struct InputColumn {
+    col: usize,
+    name: String,
+    bits: u32,
+}
+
+fn bits_mask(bits: u32) -> u64 {
+    if bits >= 64 {
+        u64::MAX
+    } else if bits == 0 {
+        0
+    } else {
+        (1u64 << bits) - 1
+    }
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn resolve_restore_names(names: &[String], model: &digital_core::model::Model) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            if let Some(rest) = name.strip_prefix('/') {
+                let pin = rest.trim();
+                for s in &model.inputs {
+                    if s.pin_number.as_deref().map(str::trim) == Some(pin) {
+                        return s.name.clone();
+                    }
+                }
+                for s in &model.outputs {
+                    if s.pin_number.as_deref().map(str::trim) == Some(pin) {
+                        return s.name.clone();
+                    }
+                }
+                for s in &model.test_outputs {
+                    if s.pin_number.as_deref().map(str::trim) == Some(pin) {
+                        return s.name.clone();
+                    }
+                }
+                for c in &model.clocks {
+                    if c.pin_number.as_deref().map(str::trim) == Some(pin) {
+                        return c.label.clone();
+                    }
+                }
+            }
+            name.clone()
+        })
+        .collect()
+}
+
+fn restore_input_columns(names: &[String], model: &digital_core::model::Model) -> Vec<InputColumn> {
+    let resolved = resolve_restore_names(names, model);
+    let mut cols = Vec::new();
+    for (col, name) in resolved.iter().enumerate() {
+        if let Some(inp) = model.inputs.iter().find(|i| &i.name == name) {
+            cols.push(InputColumn {
+                col,
+                name: inp.name.clone(),
+                bits: inp.bits,
+            });
+        } else if let Some(clock) = model.clocks.iter().find(|c| &c.label == name) {
+            cols.push(InputColumn {
+                col,
+                name: clock.label.clone(),
+                bits: 1,
+            });
+        }
+    }
+    cols
+}
+
+fn eval_row_items(
+    row: &digital_core::testing_parser::RowDef,
+    rt: &mut Runtime,
+    names_len: usize,
+) -> Result<Vec<CellValue>, String> {
+    let mut vals = Vec::new();
+    for item in &row.items {
+        match item {
+            RowItem::Value(v) => vals.push(v.clone()),
+            RowItem::Bits { count, expr } => {
+                let value = expr.eval(rt, None).map_err(|e| e.to_string())?;
+                let mut m: i64 = 1i64.wrapping_shl(count.wrapping_sub(1) as u32);
+                for _ in 0..*count {
+                    let bit = (value & m) != 0;
+                    vals.push(CellValue::Normal(if bit { 1 } else { 0 }));
+                    m = ((m as u64) >> 1) as i64;
+                }
+            }
+            RowItem::Expr(expr) => {
+                let v = expr.eval(rt, None).map_err(|e| e.to_string())?;
+                vals.push(CellValue::Normal(v as u64));
+            }
+        }
+    }
+    if vals.len() != names_len {
+        return Err(format!(
+            "Expected {names_len} but found {} values in line {}!",
+            vals.len(),
+            row.line
+        ));
+    }
+    Ok(vals)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_restore_rows(
+    stmts: &[Stmt],
+    names_len: usize,
+    rt: &mut Runtime,
+    cols: &[InputColumn],
+    target: usize,
+    row_index: &mut usize,
+    found: &mut Option<Vec<RestoreInput>>,
+) -> Result<(), String> {
+    for st in stmts {
+        match st {
+            Stmt::Row(row) => {
+                let vals = eval_row_items(row, rt, names_len)?;
+                let mut dc: Vec<usize> = Vec::new();
+                for c in cols {
+                    if matches!(vals[c.col], CellValue::DontCare) {
+                        dc.push(c.col);
+                    }
+                }
+                let count = if dc.is_empty() {
+                    1
+                } else {
+                    1usize << dc.len().min(20)
+                };
+                for n in 0..count {
+                    let mut v = vals.clone();
+                    let mut mask = 1usize;
+                    for &col in &dc {
+                        let bit = (n & mask) != 0;
+                        v[col] = CellValue::Normal(if bit { 1 } else { 0 });
+                        mask *= 2;
+                    }
+                    if *row_index == target {
+                        let mut inputs = Vec::with_capacity(cols.len());
+                        for c in cols {
+                            let (value, high_z, clock) = match &v[c.col] {
+                                CellValue::Normal(x) => (*x & bits_mask(c.bits), 0, false),
+                                CellValue::HighZ => (0, bits_mask(c.bits), false),
+                                CellValue::Clock => (1, 0, true),
+                                CellValue::DontCare => (0, 0, false),
+                            };
+                            inputs.push(RestoreInput {
+                                name: c.name.clone(),
+                                value,
+                                high_z,
+                                clock,
+                            });
+                        }
+                        *found = Some(inputs);
+                    }
+                    *row_index += 1;
+                    if *row_index > MAX_RESTORE_ROWS {
+                        return Err("test has too many rows".to_string());
+                    }
+                }
+            }
+            Stmt::Let { name, expr } => {
+                let v = expr.eval(rt, None).map_err(|e| e.to_string())?;
+                rt.set_var(name, v);
+            }
+            Stmt::ResetRandom => rt.reset_random(),
+            Stmt::Repeat { var, count, inner } => {
+                rt.push_scope();
+                let mut i: i64 = 0;
+                while i < *count {
+                    rt.set_var(var, i);
+                    walk_restore_rows(inner, names_len, rt, cols, target, row_index, found)?;
+                    i += 1;
+                }
+                rt.pop_scope();
+            }
+            Stmt::While { cond, inner } => loop {
+                let c = cond.eval(rt, None).map_err(|e| e.to_string())?;
+                if c == 0 {
+                    break;
+                }
+                walk_restore_rows(inner, names_len, rt, cols, target, row_index, found)?;
+            },
+        }
+    }
+    Ok(())
+}
+
+fn evaluate_case_rows(
+    circuit: &CircuitData,
+    library: &Library,
+    test_data: &str,
+    generic: Option<&str>,
+    target: Option<usize>,
+) -> Result<(usize, Option<Vec<RestoreInput>>), String> {
+    let parsed = parse_test(test_data).map_err(|e| e.to_string())?;
+    let model =
+        create_model_with_testcase_generic(circuit, library, generic).map_err(|e| e.message)?;
+    let cols = restore_input_columns(&parsed.names, &model);
+    let mut rt = Runtime::new(now_millis());
+    let mut row_index = 0usize;
+    let mut found = None;
+    walk_restore_rows(
+        &parsed.stmts,
+        parsed.names.len(),
+        &mut rt,
+        &cols,
+        target.unwrap_or(usize::MAX),
+        &mut row_index,
+        &mut found,
+    )?;
+    Ok((row_index, found))
+}
+
+/// Counts the emitted rows of one test case (including `X` expansion).
+pub fn count_test_rows(
+    circuit: &CircuitData,
+    library: &Library,
+    test_data: &str,
+    generic: Option<&str>,
+) -> Result<usize, String> {
+    let (count, _) = evaluate_case_rows(circuit, library, test_data, generic, None)?;
+    Ok(count)
+}
+
+/// Computes the input values of one test case at `row` (0-based emitted row
+/// index, including `X` expansion), mirroring Java `TestExecutor.executeTo`.
+pub fn restore_row_inputs(
+    circuit: &CircuitData,
+    library: &Library,
+    test_data: &str,
+    generic: Option<&str>,
+    row: usize,
+) -> Result<Vec<RestoreInput>, String> {
+    let (count, found) = evaluate_case_rows(circuit, library, test_data, generic, Some(row))?;
+    found.ok_or_else(|| format!("row {row} out of range (0..{count})"))
+}
+
+/// Computes the input values at `flat_row` across the enabled test cases of
+/// `circuit` in order (the same order the folder runner executes them).
+pub fn restore_row_inputs_for_cases(
+    circuit: &CircuitData,
+    library: &Library,
+    cases: &[TestCaseElement],
+    flat_row: usize,
+) -> Result<Vec<RestoreInput>, String> {
+    let mut offset = 0usize;
+    for tc in cases {
+        let generic = tc.generic.as_deref().filter(|s| !s.is_empty());
+        let target = flat_row.checked_sub(offset);
+        let (count, found) = evaluate_case_rows(circuit, library, &tc.test_data, generic, target)?;
+        if let Some(inputs) = found {
+            return Ok(inputs);
+        }
+        offset += count;
+    }
+    Err(format!("row {flat_row} out of range (0..{offset})"))
+}
+
+/// Loads `path` and computes the input values at `flat_row` across its
+/// enabled test cases.
+pub fn restore_row_inputs_for_file(
+    path: &Path,
+    flat_row: usize,
+) -> Result<Vec<RestoreInput>, String> {
+    let (data, library) = load_circuit(path)?;
+    let cases = data.test_cases();
+    restore_row_inputs_for_cases(&data, &library, &cases, flat_row)
+}
+
+// ---------------------------------------------------------------------------
 // Folder scanning and loading
 // ---------------------------------------------------------------------------
 
@@ -407,6 +705,9 @@ pub struct RunnerFileResult {
     /// Exit-code semantics: failed case count (sum of `error_count`).
     pub exit_code: i32,
     pub duration_ms: u128,
+    /// Per-case outcomes in execution order (used to show result rows and
+    /// restore the circuit state at a clicked row).
+    pub outcomes: Vec<CaseRunOutcome>,
 }
 
 impl RunnerFileResult {
@@ -422,6 +723,7 @@ impl RunnerFileResult {
             error_cases: 0,
             exit_code: 0,
             duration_ms: 0,
+            outcomes: Vec::new(),
         }
     }
 
@@ -437,6 +739,7 @@ impl RunnerFileResult {
             error_cases: 0,
             exit_code: 0,
             duration_ms: duration.as_millis(),
+            outcomes: Vec::new(),
         }
     }
 
@@ -452,6 +755,7 @@ impl RunnerFileResult {
             error_cases: 0,
             exit_code: 1,
             duration_ms: duration.as_millis(),
+            outcomes: Vec::new(),
         }
     }
 }
@@ -537,6 +841,7 @@ pub fn run_file_tests(folder: &Path, path: &Path) -> RunnerFileResult {
     let mut error_cases = 0usize;
     let mut exit_code = 0i32;
     let mut failures: Vec<String> = Vec::new();
+    let mut outcomes: Vec<CaseRunOutcome> = Vec::with_capacity(test_cases.len());
     for tc in &test_cases {
         let label = label_of(tc);
         let outcome = run_case_with_label(&label, &data, &library, tc, false);
@@ -561,6 +866,7 @@ pub fn run_file_tests(folder: &Path, path: &Path) -> RunnerFileResult {
             }
             CaseStatus::Skipped => {}
         }
+        outcomes.push(outcome);
     }
     let status = if failures.is_empty() {
         RunnerFileStatus::Passed
@@ -578,6 +884,7 @@ pub fn run_file_tests(folder: &Path, path: &Path) -> RunnerFileResult {
         error_cases,
         exit_code,
         duration_ms: start.elapsed().as_millis(),
+        outcomes,
     }
 }
 
@@ -780,6 +1087,12 @@ pub enum TestRunnerViewEvent {
     Close,
     Toast(String),
     OpenFile(PathBuf),
+    /// A result row was clicked: restore the circuit state at `row` (0-based
+    /// flat row index across the file's enabled test cases).
+    RestoreRow {
+        file: Option<PathBuf>,
+        row: usize,
+    },
 }
 
 /// Folder test runner view controller.
@@ -964,6 +1277,37 @@ impl TestRunnerView {
         }
     }
 
+    /// Emits [`TestRunnerViewEvent::RestoreRow`] for a result row of the
+    /// entry at `entry_index`.
+    pub fn restore_row(&mut self, entry_index: usize, row: usize, cx: &mut Context<Self>) -> bool {
+        let Some((file, row)) = self.restore_row_inner(entry_index, row) else {
+            return false;
+        };
+        cx.emit(TestRunnerViewEvent::RestoreRow {
+            file: Some(file),
+            row,
+        });
+        true
+    }
+
+    fn restore_row_inner(&mut self, entry_index: usize, row: usize) -> Option<(PathBuf, usize)> {
+        let entry = self.state.entries.get(entry_index)?;
+        let total: usize = entry.outcomes.iter().map(|o| o.rows.len()).sum();
+        if row >= total {
+            return None;
+        }
+        Some((entry.path.clone(), row))
+    }
+
+    /// Total number of result rows across all test cases of an entry.
+    pub fn entry_row_count(&self, entry_index: usize) -> usize {
+        self.state
+            .entries
+            .get(entry_index)
+            .map(|entry| entry.outcomes.iter().map(|o| o.rows.len()).sum())
+            .unwrap_or(0)
+    }
+
     fn poll(&mut self, cx: &mut Context<Self>) {
         let Some(rx) = self.rx.take() else {
             return;
@@ -1085,6 +1429,35 @@ fn display_message(lang: Language, entry: &RunnerFileResult) -> String {
         | RunnerFileStatus::Running
         | RunnerFileStatus::Passed
         | RunnerFileStatus::Cancelled => String::new(),
+    }
+}
+
+fn case_status_label(lang: Language, status: CaseStatus) -> (String, Tone) {
+    match status {
+        CaseStatus::Passed => (t(lang, "tests.passed").to_string(), Tone::Ok),
+        CaseStatus::Failed => (t(lang, "tests.failed").to_string(), Tone::Err),
+        CaseStatus::Error => (t(lang, "test_runner.error").to_string(), Tone::Err),
+        CaseStatus::Skipped => (t(lang, "tests.skipped").to_string(), Tone::Neutral),
+    }
+}
+
+fn case_detail_text(lang: Language, outcome: &CaseRunOutcome) -> String {
+    let total = outcome.passed + outcome.failed;
+    let passed = outcome.passed.to_string();
+    let total_text = total.to_string();
+    let rows = format_placeholders(t(lang, "test_editor.rows_passed"), &[&passed, &total_text]);
+    match outcome.status {
+        CaseStatus::Passed => rows,
+        CaseStatus::Failed => {
+            let pct = outcome.failed_percent.unwrap_or(0).to_string();
+            let pct_text = format_placeholders(t(lang, "test_editor.failed_percent"), &[&pct]);
+            format!("{rows} \u{00b7} {pct_text}")
+        }
+        CaseStatus::Error => outcome
+            .message
+            .clone()
+            .unwrap_or_else(|| t(lang, "test_runner.error").to_string()),
+        CaseStatus::Skipped => t(lang, "tests.skipped").to_string(),
     }
 }
 
@@ -1433,9 +1806,10 @@ impl Render for TestRunnerView {
             list.into_any_element()
         };
 
+        let selected_index = self.state.selected;
         let detail = self.state.selected_entry().map(|entry| {
             let message = display_message(lang, entry);
-            div()
+            let mut detail = div()
                 .flex()
                 .flex_col()
                 .gap(px(space::S1))
@@ -1475,7 +1849,141 @@ impl Render for TestRunnerView {
                         } else {
                             message
                         }),
-                )
+                );
+            if !entry.outcomes.is_empty() {
+                let entry_index = selected_index.unwrap_or(0);
+                let mut rows_box = div()
+                    .id("test-runner-detail-rows")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(theme.layout.row * DETAIL_ROWS))
+                    .overflow_y_scroll()
+                    .border_1()
+                    .border_color(tokens.line)
+                    .rounded(px(theme.radii.sm));
+                let mut flat = 0usize;
+                for outcome in &entry.outcomes {
+                    let (status_label, tone) = case_status_label(lang, outcome.status);
+                    rows_box = rows_box.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S2))
+                            .px(px(space::S3))
+                            .py(px(space::S1))
+                            .bg(tokens.bg)
+                            .border_b_1()
+                            .border_color(tokens.line)
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink)
+                                    .truncate()
+                                    .child(outcome.label.clone()),
+                            )
+                            .child(widgets::status_badge(&theme, status_label, tone))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink3)
+                                    .child(case_detail_text(lang, outcome)),
+                            ),
+                    );
+                    if let Some(msg) = &outcome.message
+                        && outcome.status == CaseStatus::Error
+                    {
+                        rows_box = rows_box.child(
+                            div()
+                                .px(px(space::S3))
+                                .py(px(space::S1))
+                                .text_size(px(theme.sizes.xs))
+                                .text_color(tokens.err)
+                                .child(msg.clone()),
+                        );
+                    }
+                    let visible = outcome.rows.len().min(MAX_DETAIL_ROWS);
+                    for (row_index, row) in outcome.rows.iter().take(visible).enumerate() {
+                        let flat_row = flat + row_index;
+                        let color = if row.passed { tokens.ok } else { tokens.err };
+                        let values = row.values.join(" ");
+                        let description = row.description.clone().unwrap_or_default();
+                        rows_box = rows_box.child(
+                            div()
+                                .id(format!("test-runner-result-row-{flat_row}"))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(space::S2))
+                                .px(px(space::S3))
+                                .py(px(space::S0))
+                                .border_b_1()
+                                .border_color(tokens.line)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(tokens.hover))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.restore_row(entry_index, flat_row, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(theme.layout.row))
+                                        .font_family(theme.fonts.mono.clone())
+                                        .text_size(px(theme.sizes.xs))
+                                        .text_color(tokens.ink3)
+                                        .child(row.row.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(theme.layout.row))
+                                        .text_size(px(theme.sizes.xs))
+                                        .text_color(color)
+                                        .child(if row.passed { "\u{2713}" } else { "\u{00d7}" }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .font_family(theme.fonts.mono.clone())
+                                        .text_size(px(theme.sizes.xs))
+                                        .text_color(if row.passed {
+                                            tokens.ink2
+                                        } else {
+                                            tokens.err
+                                        })
+                                        .truncate()
+                                        .child(values),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(theme.sizes.xs))
+                                        .text_color(tokens.ink3)
+                                        .truncate()
+                                        .child(description),
+                                ),
+                        );
+                    }
+                    if outcome.rows.len() > MAX_DETAIL_ROWS {
+                        let remaining = (outcome.rows.len() - MAX_DETAIL_ROWS).to_string();
+                        rows_box = rows_box.child(
+                            div()
+                                .px(px(space::S3))
+                                .py(px(space::S1))
+                                .text_size(px(theme.sizes.xs))
+                                .text_color(tokens.ink3)
+                                .child(format_placeholders(
+                                    t(lang, "test_editor.more_rows"),
+                                    &[&remaining],
+                                )),
+                        );
+                    }
+                    flat += outcome.rows.len();
+                }
+                detail = detail.child(rows_box);
+            }
+            detail
         });
 
         let mut root = skin::glass_overlay(&theme)
@@ -1754,5 +2262,70 @@ mod tests {
         assert_eq!(summary.errors, 1);
         assert_eq!(summary.failed_cases, 4);
         assert_eq!(summary.exit_code, 2);
+    }
+
+    #[test]
+    fn restore_row_inputs_returns_values_at_row() {
+        let data = circuit(PASS_CIRCUIT);
+        let inputs =
+            restore_row_inputs(&data, &Library::empty(), "A Y\n0 0\n1 1\n", None, 0).unwrap();
+        assert_eq!(
+            inputs,
+            vec![RestoreInput {
+                name: "A".into(),
+                value: 0,
+                high_z: 0,
+                clock: false
+            }]
+        );
+        let inputs =
+            restore_row_inputs(&data, &Library::empty(), "A Y\n0 0\n1 1\n", None, 1).unwrap();
+        assert_eq!(inputs[0].value, 1);
+        assert!(restore_row_inputs(&data, &Library::empty(), "A Y\n0 0\n1 1\n", None, 2).is_err());
+    }
+
+    #[test]
+    fn restore_row_inputs_expands_dont_care_and_high_z() {
+        let data = circuit(PASS_CIRCUIT);
+        let inputs = restore_row_inputs(&data, &Library::empty(), "A Y\nX 0\n", None, 0).unwrap();
+        assert_eq!(inputs[0].value, 0);
+        let inputs = restore_row_inputs(&data, &Library::empty(), "A Y\nX 0\n", None, 1).unwrap();
+        assert_eq!(inputs[0].value, 1);
+        let inputs = restore_row_inputs(&data, &Library::empty(), "A Y\nZ 0\n", None, 0).unwrap();
+        assert_eq!(inputs[0].value, 0);
+        assert_eq!(inputs[0].high_z, 1);
+    }
+
+    #[test]
+    fn restore_row_inputs_for_cases_uses_flat_index() {
+        let data = circuit(PASS_CIRCUIT);
+        let cases = vec![
+            testcase("first", "A Y\n0 0\n1 1\n"),
+            testcase("second", "A Y\n1 1\n0 0\n"),
+        ];
+        let row0 = restore_row_inputs_for_cases(&data, &Library::empty(), &cases, 0).unwrap();
+        assert_eq!(row0[0].value, 0);
+        let row1 = restore_row_inputs_for_cases(&data, &Library::empty(), &cases, 1).unwrap();
+        assert_eq!(row1[0].value, 1);
+        let row2 = restore_row_inputs_for_cases(&data, &Library::empty(), &cases, 2).unwrap();
+        assert_eq!(row2[0].value, 1);
+        let row3 = restore_row_inputs_for_cases(&data, &Library::empty(), &cases, 3).unwrap();
+        assert_eq!(row3[0].value, 0);
+        assert!(restore_row_inputs_for_cases(&data, &Library::empty(), &cases, 4).is_err());
+    }
+
+    #[test]
+    fn run_file_tests_records_outcomes_and_restores_file_row() {
+        let dir = TempDirGuard::new("restore");
+        let path = dir.0.join("pass.dig");
+        std::fs::write(&path, PASS_CIRCUIT).unwrap();
+        let result = run_file_tests(&dir.0, &path);
+        assert_eq!(result.status, RunnerFileStatus::Passed);
+        assert_eq!(result.outcomes.len(), 1);
+        assert_eq!(result.outcomes[0].rows.len(), 2);
+        let inputs = restore_row_inputs_for_file(&path, 1).unwrap();
+        assert_eq!(inputs[0].name, "A");
+        assert_eq!(inputs[0].value, 1);
+        assert!(restore_row_inputs_for_file(&path, 2).is_err());
     }
 }

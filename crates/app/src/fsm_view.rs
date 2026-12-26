@@ -8,11 +8,12 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use digital_formats::CircuitData;
 use digital_fsm::model::RASTER;
 use digital_fsm::{
-    Fsm, Optimizer, State, TransitionTableCreator, Vec2, fsm_to_svg, fsm_to_xml,
+    Fsm, MovingState, Optimizer, State, TransitionTableCreator, Vec2, fsm_to_svg, fsm_to_xml,
     get_time_complexity, load_fsm, parse_fsm,
 };
 use digital_ui::views::fsm::{
@@ -20,7 +21,9 @@ use digital_ui::views::fsm::{
     FsmTransition, StateClicked, StateDragged, TransitionDragged, ZoomRequested, fit_transform,
     render_with_handlers, state_radius,
 };
-use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, Tone, space};
+use digital_ui::widgets::{
+    self, ButtonSize, ButtonVariant, ControlState, SegmentSelected, Tone, space,
+};
 use digital_ui::{Language, Theme, t};
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -49,6 +52,14 @@ const MAX_EDIT_LEN: usize = 64;
 /// Upper bound on the optimizer's permutation count before we refuse to run
 /// it synchronously on the UI thread.
 const MAX_OPTIMIZE_STEPS: i64 = 10_000;
+/// Maximum number of undo snapshots kept in memory.
+const MAX_UNDO: usize = 100;
+/// Layout helper timer interval in milliseconds (Java `Timer(100, ...)`).
+const LAYOUT_TICK_MS: u64 = 100;
+/// Layout simulation steps per timer tick (Java `for (int i = 0; i < 100; i++)`).
+const LAYOUT_STEPS_PER_TICK: usize = 100;
+/// Layout simulation time step in milliseconds (Java `fsm.move(10, ...)`).
+const LAYOUT_STEP_MS: i32 = 10;
 
 /// Events emitted by [`FsmView`].
 pub enum FsmViewEvent {
@@ -87,7 +98,14 @@ pub struct FsmView {
     fit_radius: f32,
     fit_padding: f32,
     drag: Option<FsmDrag>,
+    drag_recorded: bool,
     running_state: Option<String>,
+    running_transition: Option<usize>,
+    running_value: Option<i32>,
+    undo_stack: Vec<Fsm>,
+    redo_stack: Vec<Fsm>,
+    layout_seq: u64,
+    show_help: bool,
     lang: Language,
     focus_handle: Option<FocusHandle>,
     editing: Option<FsmField>,
@@ -158,6 +176,92 @@ impl FsmView {
         result
     }
 
+    /// Saves the state machine under a new path (Save As).
+    pub fn save_as_to(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
+        let result = self.save_as_inner(path);
+        cx.notify();
+        result
+    }
+
+    fn save_as_inner(&mut self, path: &Path) -> Result<(), String> {
+        self.save_to_inner(path)
+    }
+
+    /// Loads a `.fsm` file from disk (alias of [`Self::open_path`]).
+    pub fn load(path: &Path, lang: Language, cx: &mut Context<Self>) -> Result<Self, String> {
+        Self::open_path(path, lang, cx)
+    }
+
+    /// Scans `circuit` for a `Probe` element whose label ends with `.fsm`
+    /// (Java `Main.createAnalyseMenu` FSM action). The last match wins.
+    pub fn probe_label_from_circuit(circuit: &CircuitData) -> Option<String> {
+        let mut found = None;
+        for element in &circuit.elements {
+            if element.element_name != "Probe" {
+                continue;
+            }
+            let label = element.attributes.string("Label");
+            if label.ends_with(".fsm") {
+                found = Some(label);
+            }
+        }
+        found
+    }
+
+    /// Resolves a Probe `.fsm` label to an existing file, trying the label as
+    /// given, relative to the circuit file's folder, and by basename (Java
+    /// `FileLocator`).
+    pub fn resolve_probe_path(probe_label: &str, base_file: Option<&Path>) -> Option<PathBuf> {
+        let label = probe_label.trim();
+        if label.is_empty() {
+            return None;
+        }
+        let direct = PathBuf::from(label);
+        if direct.is_absolute() && direct.is_file() {
+            return Some(direct);
+        }
+        if let Some(base) = base_file
+            && let Some(dir) = base.parent()
+        {
+            let joined = dir.join(label);
+            if joined.is_file() {
+                return Some(joined);
+            }
+            if let Some(name) = direct.file_name() {
+                let sibling = dir.join(name);
+                if sibling.is_file() {
+                    return Some(sibling);
+                }
+            }
+        }
+        if direct.is_file() {
+            return Some(direct);
+        }
+        None
+    }
+
+    /// Opens the `.fsm` file referenced by a circuit's Probe label (FSM-04).
+    pub fn from_probe(
+        probe_label: &str,
+        base_file: Option<&Path>,
+        lang: Language,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, String> {
+        let mut view = Self::from_probe_inner(probe_label, base_file, lang)?;
+        view.focus_handle = Some(cx.focus_handle());
+        Ok(view)
+    }
+
+    fn from_probe_inner(
+        probe_label: &str,
+        base_file: Option<&Path>,
+        lang: Language,
+    ) -> Result<Self, String> {
+        let path = Self::resolve_probe_path(probe_label, base_file)
+            .ok_or_else(|| format!("fsm file not found: {probe_label}"))?;
+        Self::open_path_inner(&path, lang)
+    }
+
     /// Exports the diagram as SVG using an atomic tmp+rename write.
     pub fn export_svg(&mut self, path: &Path) -> Result<(), String> {
         let svg = fsm_to_svg(&self.fsm);
@@ -173,13 +277,227 @@ impl FsmView {
     /// Highlights the state matching `state` (by name, display string or
     /// number) as the simulation's active state (FSM-04). Pass `None` to clear.
     pub fn set_running_state(&mut self, state: Option<String>, cx: &mut Context<Self>) {
+        if state.is_none() {
+            self.running_transition = None;
+            self.running_value = None;
+            self.fsm.set_active_state_transition(-1);
+        }
         self.running_state = state;
+        cx.notify();
+    }
+
+    /// Highlights the active state and transition from the value of the
+    /// circuit's state signal (Java `FSM.setActiveStateTransition`). The
+    /// `CircuitRepresentation` is built on demand from the transition table.
+    pub fn set_running_value(&mut self, value: i32, cx: &mut Context<Self>) {
+        self.set_running_value_inner(value);
+        cx.notify();
+    }
+
+    fn set_running_value_inner(&mut self, value: i32) {
+        if self.fsm.circuit_representation().is_none() {
+            let name = self.state_signal_name();
+            if let Ok((_, cr)) =
+                TransitionTableCreator::new(&self.fsm, Some(&name)).create_with_representation()
+            {
+                self.fsm.set_circuit_representation(cr);
+            }
+        }
+        self.fsm.set_active_state_transition(value);
+        self.running_value = Some(value);
+        self.running_transition = self.fsm.get_active_transition();
+        self.running_state = self
+            .fsm
+            .get_active_state()
+            .and_then(|index| self.fsm.states.get(index))
+            .map(|state| state.name.clone());
+    }
+
+    /// Clears the simulation highlight (model closed / simulation stopped).
+    pub fn clear_running(&mut self, cx: &mut Context<Self>) {
+        self.running_state = None;
+        self.running_transition = None;
+        self.running_value = None;
+        self.fsm.set_active_state_transition(-1);
         cx.notify();
     }
 
     /// The running state name passed to [`Self::set_running_state`], if any.
     pub fn running_state(&self) -> Option<&str> {
         self.running_state.as_deref()
+    }
+
+    /// Active transition index from the last [`Self::set_running_value`].
+    pub fn running_transition(&self) -> Option<usize> {
+        self.running_transition
+            .or_else(|| self.fsm.get_active_transition())
+    }
+
+    /// Name of the state signal in the simulated circuit (Java
+    /// `FSMFrame.getStateSignalName`: the file name, or `state`).
+    pub fn state_signal_name(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "state".to_string())
+    }
+
+    /// True when an undo snapshot is available.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// True when a redo snapshot is available.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Restores the previous snapshot.
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.undo_inner() {
+            cx.notify();
+        }
+    }
+
+    /// Re-applies the last undone snapshot.
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.redo_inner() {
+            cx.notify();
+        }
+    }
+
+    fn undo_inner(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.fsm, previous);
+        self.redo_stack.push(current);
+        self.editing = None;
+        self.edit_buffer.clear();
+        self.drag = None;
+        self.drag_recorded = false;
+        self.clamp_selection();
+        self.dirty = true;
+        self.fsm.set_modified(true);
+        true
+    }
+
+    fn redo_inner(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.fsm, next);
+        self.undo_stack.push(current);
+        self.editing = None;
+        self.edit_buffer.clear();
+        self.drag = None;
+        self.drag_recorded = false;
+        self.clamp_selection();
+        self.dirty = true;
+        self.fsm.set_modified(true);
+        true
+    }
+
+    /// Current layout helper mode (`fsm_noMove` / `fsm_moveTrans` /
+    /// `fsm_moveStates`).
+    pub fn moving_state(&self) -> MovingState {
+        self.fsm.moving_state()
+    }
+
+    /// Changes the layout helper mode and starts/stops the layout timer.
+    pub fn set_moving_state(&mut self, state: MovingState, cx: &mut Context<Self>) {
+        if self.set_moving_state_inner(state) {
+            if state == MovingState::Stop {
+                self.layout_seq = self.layout_seq.wrapping_add(1);
+            } else {
+                self.start_layout_timer(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn set_moving_state_inner(&mut self, state: MovingState) -> bool {
+        if self.fsm.moving_state() == state {
+            return false;
+        }
+        self.push_undo();
+        self.fsm.set_moving_state(state);
+        self.dirty = true;
+        true
+    }
+
+    fn start_layout_timer(&mut self, cx: &mut Context<Self>) {
+        self.layout_seq = self.layout_seq.wrapping_add(1);
+        let seq = self.layout_seq;
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(LAYOUT_TICK_MS))
+                    .await;
+                let keep = weak
+                    .update(cx, |view, cx| {
+                        if view.layout_seq != seq || view.fsm.moving_state() == MovingState::Stop {
+                            return false;
+                        }
+                        view.layout_tick_inner();
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or_default();
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Runs one layout timer tick (Java `Timer(100, ...)` action).
+    pub fn layout_tick(&mut self, cx: &mut Context<Self>) {
+        if self.layout_tick_inner() {
+            cx.notify();
+        }
+    }
+
+    fn layout_tick_inner(&mut self) -> bool {
+        if self.fsm.moving_state() == MovingState::Stop {
+            return false;
+        }
+        let except = match self.drag {
+            Some(FsmDrag::State { index, .. }) => Some(digital_fsm::MovableRef::State(index)),
+            Some(FsmDrag::Transition { index, .. }) => {
+                Some(digital_fsm::MovableRef::Transition(index))
+            }
+            _ => None,
+        };
+        for _ in 0..LAYOUT_STEPS_PER_TICK {
+            self.fsm.move_elements(LAYOUT_STEP_MS, except);
+        }
+        self.dirty = true;
+        true
+    }
+
+    /// True while the inline help panel is visible.
+    pub fn show_help(&self) -> bool {
+        self.show_help
+    }
+
+    /// Shows or hides the inline help panel.
+    pub fn set_show_help(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_help = show;
+        cx.notify();
+    }
+
+    /// Toggles the inline help panel.
+    pub fn toggle_help(&mut self, cx: &mut Context<Self>) {
+        self.show_help = !self.show_help;
+        cx.notify();
+    }
+
+    /// Localized help text for the FSM editor (`msg_fsmHelp` semantics).
+    pub fn help_text(&self) -> String {
+        t(self.lang, "fsm.help_text").to_string()
     }
 
     /// Current view transform (scale + screen offset).
@@ -196,7 +514,10 @@ impl FsmView {
 
     /// Resolves the running state name to a state index.
     pub fn running_state_index(&self) -> Option<usize> {
-        let name = self.running_state.as_deref()?.trim();
+        let Some(name) = self.running_state.as_deref() else {
+            return self.fsm.get_active_state();
+        };
+        let name = name.trim();
         if name.is_empty() {
             return None;
         }
@@ -241,7 +562,14 @@ impl FsmView {
             fit_radius: 0.0,
             fit_padding: 0.0,
             drag: None,
+            drag_recorded: false,
             running_state: None,
+            running_transition: None,
+            running_value: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            layout_seq: 0,
+            show_help: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -263,7 +591,14 @@ impl FsmView {
             fit_radius: 0.0,
             fit_padding: 0.0,
             drag: None,
+            drag_recorded: false,
             running_state: None,
+            running_transition: None,
+            running_value: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            layout_seq: 0,
+            show_help: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -285,7 +620,14 @@ impl FsmView {
             fit_radius: 0.0,
             fit_padding: 0.0,
             drag: None,
+            drag_recorded: false,
             running_state: None,
+            running_transition: None,
+            running_value: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            layout_seq: 0,
+            show_help: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -306,10 +648,37 @@ impl FsmView {
         other.focus_handle = self.focus_handle.take();
         other.lang = self.lang;
         other.viewport = self.viewport.clone();
+        other.undo_stack.clear();
+        other.redo_stack.clear();
+        other.layout_seq = self.layout_seq.wrapping_add(1);
         *self = other;
     }
 
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.fsm.clone());
+        self.redo_stack.clear();
+    }
+
+    fn clamp_selection(&mut self) {
+        if self
+            .selected_state
+            .is_some_and(|i| i >= self.fsm.states.len())
+        {
+            self.selected_state = None;
+        }
+        if self
+            .selected_transition
+            .is_some_and(|i| i >= self.fsm.transitions.len())
+        {
+            self.selected_transition = None;
+        }
+    }
+
     fn add_state_inner(&mut self) -> usize {
+        self.push_undo();
         let number = self
             .fsm
             .states
@@ -341,6 +710,7 @@ impl FsmView {
         }
         let from = self.selected_state.unwrap_or(0).min(len - 1);
         let to = if len == 1 { from } else { (from + 1) % len };
+        self.push_undo();
         let index = self
             .fsm
             .add_transition(from, to, "1")
@@ -355,6 +725,7 @@ impl FsmView {
     fn delete_selected_inner(&mut self) -> bool {
         if let Some(index) = self.selected_transition.take() {
             if index < self.fsm.transitions.len() {
+                self.push_undo();
                 self.fsm.remove_transition(index);
                 self.dirty = true;
                 self.editing = None;
@@ -365,6 +736,7 @@ impl FsmView {
         if let Some(index) = self.selected_state.take()
             && index < self.fsm.states.len()
         {
+            self.push_undo();
             self.fsm.remove_state(index);
             if !self.fsm.states.is_empty() && !self.fsm.states.iter().any(|s| s.is_initial) {
                 self.fsm.set_initial(0);
@@ -382,15 +754,27 @@ impl FsmView {
         }
         let mut optimizer = Optimizer::new(&self.fsm).map_err(|e| e.to_string())?;
         optimizer.optimize_and_apply().map_err(|e| e.to_string())?;
+        self.push_undo();
         self.fsm = optimizer.fsm().clone();
         self.dirty = true;
         Ok(())
     }
 
     fn transition_table_inner(&self) -> Result<digital_fsm::TruthTable, String> {
-        TransitionTableCreator::new(&self.fsm, None)
+        TransitionTableCreator::new(&self.fsm, Some(&self.state_signal_name()))
             .create()
             .map_err(|e| e.to_string())
+    }
+
+    fn transition_table_with_representation_inner(
+        &mut self,
+    ) -> Result<digital_fsm::TruthTable, String> {
+        let name = self.state_signal_name();
+        let (table, cr) = TransitionTableCreator::new(&self.fsm, Some(&name))
+            .create_with_representation()
+            .map_err(|e| e.to_string())?;
+        self.fsm.set_circuit_representation(cr);
+        Ok(table)
     }
 
     fn counter_circuit_inner(&self) -> Result<String, String> {
@@ -499,6 +883,7 @@ impl FsmView {
             DragPhase::Start => {
                 self.commit_edit();
                 self.select_state(ev.index);
+                self.drag_recorded = false;
                 let offset = self
                     .fsm
                     .states
@@ -518,10 +903,15 @@ impl FsmView {
                 };
                 let pos = Vec2::new(ev.world_x + offset.x, ev.world_y + offset.y);
                 let dragging = ev.phase == DragPhase::Move;
+                if dragging && !self.drag_recorded {
+                    self.push_undo();
+                    self.drag_recorded = true;
+                }
                 self.fsm.set_state_pos(index, pos, dragging);
                 self.dirty = true;
                 if !dragging {
                     self.drag = None;
+                    self.drag_recorded = false;
                 }
                 true
             }
@@ -538,6 +928,7 @@ impl FsmView {
         match ev.phase {
             DragPhase::Start => {
                 self.commit_edit();
+                self.drag_recorded = false;
                 if ev.index < self.fsm.transitions.len() {
                     self.selected_transition = Some(ev.index);
                     self.selected_state = None;
@@ -559,10 +950,15 @@ impl FsmView {
                 };
                 let pos = Vec2::new(ev.world_x + offset.x, ev.world_y + offset.y);
                 let dragging = ev.phase == DragPhase::Move;
+                if dragging && !self.drag_recorded {
+                    self.push_undo();
+                    self.drag_recorded = true;
+                }
                 self.fsm.set_transition_pos(index, pos, dragging);
                 self.dirty = true;
                 if !dragging {
                     self.drag = None;
+                    self.drag_recorded = false;
                 }
                 true
             }
@@ -621,6 +1017,7 @@ impl FsmView {
             return false;
         };
         let position = state.position.add_xy(dx, dy);
+        self.push_undo();
         self.fsm.set_state_pos(index, position, false);
         self.dirty = true;
         true
@@ -634,6 +1031,7 @@ impl FsmView {
             return false;
         };
         let next = !state.is_initial;
+        self.push_undo();
         self.fsm.set_state_initial(index, next);
         self.dirty = true;
         true
@@ -656,6 +1054,7 @@ impl FsmView {
             transition.to
         } as isize;
         let next = (current + delta).rem_euclid(len as isize) as usize;
+        self.push_undo();
         let states = &self.fsm.states;
         if let Some(transition) = self.fsm.transitions.get_mut(index) {
             if is_from {
@@ -715,6 +1114,7 @@ impl FsmView {
                 if let Some(index) = self.selected_state
                     && self.fsm.states.get(index).is_some_and(|s| s.name != text)
                 {
+                    self.push_undo();
                     self.fsm.set_state_name(index, text);
                     self.dirty = true;
                     return true;
@@ -724,6 +1124,7 @@ impl FsmView {
                 if let Some(index) = self.selected_state
                     && self.fsm.states.get(index).is_some_and(|s| s.values != text)
                 {
+                    self.push_undo();
                     self.fsm.set_state_values(index, text);
                     self.dirty = true;
                     return true;
@@ -737,6 +1138,7 @@ impl FsmView {
                         .get(index)
                         .is_some_and(|t| t.condition != text)
                 {
+                    self.push_undo();
                     self.fsm.set_transition_condition(index, text);
                     self.dirty = true;
                     return true;
@@ -787,6 +1189,26 @@ impl FsmView {
                         cx.notify();
                     }
                 }
+            }
+            return;
+        }
+        let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+        if ctrl && key == "z" {
+            let changed = if ev.keystroke.modifiers.shift {
+                self.redo_inner()
+            } else {
+                self.undo_inner()
+            };
+            if changed {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if ctrl && key == "y" {
+            if self.redo_inner() {
+                cx.stop_propagation();
+                cx.notify();
             }
             return;
         }
@@ -866,6 +1288,31 @@ impl FsmView {
         cx.notify();
     }
 
+    fn save_as_dialog(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit();
+        let suggested = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "state.fsm".to_string());
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("FSM", &["fsm"])
+            .set_file_name(&suggested)
+            .save_file()
+        else {
+            return;
+        };
+        match self.save_to_inner(&path) {
+            Ok(()) => cx.emit(FsmViewEvent::Toast(t(self.lang, "fsm.saved").to_string())),
+            Err(err) => cx.emit(FsmViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "fsm.error")
+            ))),
+        }
+        cx.notify();
+    }
+
     fn export_svg_dialog(&mut self, cx: &mut Context<Self>) {
         self.commit_edit();
         let Some(path) = rfd::FileDialog::new()
@@ -900,7 +1347,7 @@ impl FsmView {
 
     fn create_table_action(&mut self, cx: &mut Context<Self>) {
         self.commit_edit();
-        match self.transition_table_inner() {
+        match self.transition_table_with_representation_inner() {
             Ok(table) => {
                 cx.emit(FsmViewEvent::TransitionTable(Box::new(table)));
                 cx.emit(FsmViewEvent::Toast(
@@ -912,6 +1359,25 @@ impl FsmView {
                 t(self.lang, "fsm.error")
             ))),
         }
+    }
+
+    fn undo_action(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit();
+        self.undo(cx);
+    }
+
+    fn redo_action(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit();
+        self.redo(cx);
+    }
+
+    fn help_action(&mut self, cx: &mut Context<Self>) {
+        self.toggle_help(cx);
+    }
+
+    fn moving_state_action(&mut self, state: MovingState, cx: &mut Context<Self>) {
+        self.commit_edit();
+        self.set_moving_state(state, cx);
     }
 
     fn counter_action(&mut self, cx: &mut Context<Self>) {
@@ -1358,6 +1824,67 @@ impl FsmView {
                 .child(list),
         )
     }
+
+    fn render_help_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let tokens = &theme.tokens;
+        let lang = self.lang;
+        let mut lines = div()
+            .id("fsm-help-text")
+            .flex()
+            .flex_col()
+            .gap(px(space::S1))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll();
+        for line in self.help_text().lines() {
+            lines = lines.child(
+                div()
+                    .text_size(px(theme.sizes.xs))
+                    .text_color(tokens.ink2)
+                    .child(line.to_owned()),
+            );
+        }
+        let close = widgets::button(
+            theme,
+            "fsm-help-close",
+            t(lang, "view.close"),
+            ButtonVariant::Ghost,
+            ButtonSize::Sm,
+            ControlState::new(),
+            None,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.set_show_help(false, cx);
+        }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::S1))
+            .mx(px(space::S3))
+            .mt(px(space::S2))
+            .p(px(space::S3))
+            .max_h(px(theme.layout.row * 8.0))
+            .rounded(px(theme.radii.md))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.surface)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(theme.sizes.sm))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink)
+                            .child(t(lang, "fsm.help")),
+                    )
+                    .child(close),
+            )
+            .child(lines)
+    }
 }
 
 fn action_button(
@@ -1501,6 +2028,30 @@ impl Render for FsmView {
             ))
             .child(action_button(
                 &theme,
+                "fsm-save-as",
+                t(lang, "fsm.save_as"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.save_as_dialog(cx),
+            ))
+            .child(action_button(
+                &theme,
+                "fsm-undo",
+                t(lang, "fsm.undo"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.undo_action(cx),
+            ))
+            .child(action_button(
+                &theme,
+                "fsm-redo",
+                t(lang, "fsm.redo"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.redo_action(cx),
+            ))
+            .child(action_button(
+                &theme,
                 "fsm-export-svg",
                 t(lang, "fsm.export_svg"),
                 ButtonVariant::Secondary,
@@ -1579,6 +2130,18 @@ impl Render for FsmView {
                 cx,
                 |view, cx| view.zoom_action(1.0 / ZOOM_STEP, cx),
             ))
+            .child(action_button(
+                &theme,
+                "fsm-help",
+                t(lang, "fsm.help"),
+                if self.show_help {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                cx,
+                |view, cx| view.help_action(cx),
+            ))
             .child(
                 div()
                     .font_family(theme.fonts.mono.clone())
@@ -1586,6 +2149,38 @@ impl Render for FsmView {
                     .text_color(tokens.ink3)
                     .child(format!("{:.0}%", self.transform.scale * 100.0)),
             );
+
+        let move_labels: Vec<SharedString> = [
+            t(lang, "fsm.no_move"),
+            t(lang, "fsm.move_trans"),
+            t(lang, "fsm.move_states"),
+        ]
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+        let move_index = match self.fsm.moving_state() {
+            MovingState::Stop => 0,
+            MovingState::Transitions => 1,
+            MovingState::Both => 2,
+        };
+        let this_move = cx.entity();
+        let move_control = widgets::segmented_control(
+            &theme,
+            "fsm-move-mode",
+            &move_labels,
+            move_index,
+            ControlState::new(),
+            None,
+            move |event: &SegmentSelected, _window, cx| {
+                let state = match event.0 {
+                    0 => MovingState::Stop,
+                    1 => MovingState::Transitions,
+                    _ => MovingState::Both,
+                };
+                this_move.update(cx, |view, cx| view.moving_state_action(state, cx));
+            },
+        );
+        let toolbar = toolbar.child(move_control);
 
         let states = self.render_states();
         let transitions: Vec<FsmTransition> = self
@@ -1609,6 +2204,7 @@ impl Render for FsmView {
             transitions,
             current_state: self.selected_state.or_else(|| self.fsm.get_active_state()),
             running_state: self.running_state_index(),
+            running_transition: self.running_transition(),
             selected_transition: self.selected_transition,
             transform: Some(self.transform),
             labels,
@@ -1707,7 +2303,8 @@ impl Render for FsmView {
         if let Some(handle) = &self.focus_handle {
             root = root.track_focus(handle);
         }
-        root.on_key_down(cx.listener(Self::on_key_down))
+        root = root
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1717,8 +2314,11 @@ impl Render for FsmView {
                 }),
             )
             .child(header)
-            .child(toolbar)
-            .child(body)
+            .child(toolbar);
+        if self.show_help {
+            root = root.child(self.render_help_panel(&theme, cx));
+        }
+        root.child(body)
     }
 }
 
@@ -2197,5 +2797,189 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn undo_redo_restores_edits() {
+        let mut view = FsmView::new_inner(Language::En);
+        assert!(!view.can_undo());
+        assert!(!view.can_redo());
+        view.add_state_inner();
+        view.selected_state = Some(0);
+        view.add_transition_inner().unwrap();
+        view.selected_state = Some(0);
+        view.selected_transition = None;
+        view.editing = Some(FsmField::StateName);
+        view.edit_buffer = "idle".to_string();
+        assert!(view.commit_edit());
+        assert_eq!(view.fsm.states[0].name, "idle");
+        assert!(view.can_undo());
+
+        assert!(view.undo_inner());
+        assert_eq!(view.fsm.states[0].name, "S0");
+        assert_eq!(view.fsm.transitions.len(), 1);
+        assert!(view.can_redo());
+        assert!(view.undo_inner());
+        assert!(view.fsm.transitions.is_empty());
+        assert!(view.undo_inner());
+        assert_eq!(view.fsm.states.len(), 1);
+        assert!(!view.can_undo());
+        assert!(!view.undo_inner());
+
+        assert!(view.redo_inner());
+        assert_eq!(view.fsm.states.len(), 2);
+        assert!(view.redo_inner());
+        assert_eq!(view.fsm.transitions.len(), 1);
+        assert!(view.redo_inner());
+        assert_eq!(view.fsm.states[0].name, "idle");
+        assert!(!view.can_redo());
+        assert!(!view.redo_inner());
+
+        // A new edit clears the redo stack.
+        view.undo_inner();
+        assert!(view.can_redo());
+        view.add_state_inner();
+        assert!(!view.can_redo());
+    }
+
+    #[test]
+    fn drag_records_single_undo_snapshot() {
+        let mut view = FsmView::new_inner(Language::En);
+        assert!(view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::Start,
+            world_x: 0.0,
+            world_y: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert!(!view.can_undo());
+        for x in [10.0, 20.0, 30.0] {
+            assert!(view.on_state_drag_inner(&StateDragged {
+                index: 0,
+                phase: DragPhase::Move,
+                world_x: x,
+                world_y: 0.0,
+                delta_x: 10.0,
+                delta_y: 0.0,
+            }));
+        }
+        assert!(view.on_state_drag_inner(&StateDragged {
+            index: 0,
+            phase: DragPhase::End,
+            world_x: 30.0,
+            world_y: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        }));
+        assert_eq!(view.undo_stack.len(), 1);
+        assert!(view.undo_inner());
+        assert_eq!(view.fsm.states[0].position, Vec2::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn save_as_updates_path() {
+        let dir = TempDirGuard::new("saveas");
+        let first = dir.0.join("first.fsm");
+        let second = dir.0.join("second.fsm");
+        let mut view = FsmView::new_inner(Language::En);
+        view.add_state_inner();
+        view.save_to_inner(&first).unwrap();
+        assert_eq!(view.path(), Some(first.as_path()));
+        view.save_as_inner(&second).unwrap();
+        assert_eq!(view.path(), Some(second.as_path()));
+        assert!(first.exists());
+        assert!(second.exists());
+        assert!(!view.is_dirty());
+    }
+
+    #[test]
+    fn probe_label_and_path_resolution() {
+        let xml = r#"<circuit><version>1</version><visualElements>
+<visualElement><elementName>Probe</elementName><elementAttributes>
+<entry><string>Label</string><string>machine.fsm</string></entry>
+</elementAttributes><pos x="0" y="0"/></visualElement>
+<visualElement><elementName>Probe</elementName><elementAttributes>
+<entry><string>Label</string><string>other</string></entry>
+</elementAttributes><pos x="20" y="0"/></visualElement>
+</visualElements></circuit>"#;
+        let circuit = digital_formats::dig::DigFile::parse(xml, None)
+            .unwrap()
+            .circuit();
+        assert_eq!(
+            FsmView::probe_label_from_circuit(&circuit).as_deref(),
+            Some("machine.fsm")
+        );
+        let empty =
+            digital_formats::dig::DigFile::parse("<circuit><version>1</version></circuit>", None)
+                .unwrap()
+                .circuit();
+        assert_eq!(FsmView::probe_label_from_circuit(&empty), None);
+
+        let dir = TempDirGuard::new("probe");
+        let fsm_path = dir.0.join("machine.fsm");
+        let mut view = FsmView::new_inner(Language::En);
+        view.add_state_inner();
+        view.save_to_inner(&fsm_path).unwrap();
+        let base = dir.0.join("circuit.dig");
+        assert_eq!(
+            FsmView::resolve_probe_path("machine.fsm", Some(&base)),
+            Some(fsm_path.clone())
+        );
+        assert_eq!(
+            FsmView::resolve_probe_path("sub/machine.fsm", Some(&base)),
+            Some(fsm_path.clone())
+        );
+        assert_eq!(
+            FsmView::resolve_probe_path("missing.fsm", Some(&base)),
+            None
+        );
+        assert_eq!(FsmView::resolve_probe_path("  ", Some(&base)), None);
+        let loaded = FsmView::from_probe_inner("machine.fsm", Some(&base), Language::En).unwrap();
+        assert_eq!(loaded.fsm.states.len(), 2);
+        assert!(FsmView::from_probe_inner("missing.fsm", Some(&base), Language::En).is_err());
+    }
+
+    #[test]
+    fn running_value_highlights_state_and_transition() {
+        let mut view = FsmView::new_inner(Language::En);
+        view.fsm = FSMDemos::blink();
+        view.set_running_value_inner(0);
+        assert_eq!(view.running_state_index(), Some(0));
+        assert_eq!(view.running_state(), Some("off"));
+        assert_eq!(view.running_transition(), Some(1));
+        view.set_running_value_inner(1);
+        assert_eq!(view.running_state_index(), Some(1));
+        assert_eq!(view.running_state(), Some("on"));
+        assert_eq!(view.running_transition(), Some(0));
+        view.running_state = None;
+        view.running_transition = None;
+        view.fsm.set_active_state_transition(-1);
+        assert_eq!(view.running_state_index(), None);
+        assert_eq!(view.running_transition(), None);
+    }
+
+    #[test]
+    fn moving_state_and_layout_tick() {
+        let mut view = FsmView::new_inner(Language::En);
+        view.add_state_inner();
+        assert_eq!(view.moving_state(), MovingState::Stop);
+        assert!(!view.layout_tick_inner());
+        assert!(view.set_moving_state_inner(MovingState::Transitions));
+        assert_eq!(view.moving_state(), MovingState::Transitions);
+        assert!(view.layout_tick_inner());
+        assert!(view.set_moving_state_inner(MovingState::Both));
+        assert!(view.layout_tick_inner());
+        assert!(view.set_moving_state_inner(MovingState::Stop));
+        assert_eq!(view.moving_state(), MovingState::Stop);
+        assert!(!view.layout_tick_inner());
+        assert!(!view.set_moving_state_inner(MovingState::Stop));
+    }
+
+    #[test]
+    fn help_text_is_available() {
+        let view = FsmView::new_inner(Language::En);
+        assert!(!view.show_help());
+        assert!(!view.help_text().is_empty());
     }
 }

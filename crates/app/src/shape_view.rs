@@ -826,6 +826,85 @@ impl CustomShapeData {
         }
     }
 
+    /// Converts an imported SVG custom shape (EDIT-15 SVG import) into the
+    /// editable shape model.
+    pub fn from_svg_shape(shape: &digital_formats::SvgCustomShape) -> Self {
+        fn color(c: Option<digital_formats::SvgColor>, fallback: ShapeColor) -> ShapeColor {
+            match c {
+                Some(c) => ShapeColor::new(c.r, c.g, c.b, c.a),
+                None => fallback,
+            }
+        }
+        fn text(t: &digital_formats::SvgText) -> ShapeText {
+            ShapeText {
+                p1: t.p1,
+                p2: t.p2,
+                text: t.text.clone(),
+                orientation: TextOrientation::from_str(t.orientation.as_str())
+                    .unwrap_or(TextOrientation::LeftBottom),
+                size: t.size,
+                color: color(t.color, ShapeColor::TEXT),
+            }
+        }
+        let pins = shape
+            .pins
+            .iter()
+            .map(|pin| ShapePin {
+                name: pin.name.clone(),
+                pos: pin.pos,
+                show_label: pin.show_label,
+            })
+            .collect();
+        let drawables = shape
+            .drawables
+            .iter()
+            .map(|d| match d {
+                digital_formats::SvgDrawable::Line {
+                    p1,
+                    p2,
+                    thickness,
+                    color: c,
+                } => ShapeDrawable::Line {
+                    p1: *p1,
+                    p2: *p2,
+                    thickness: *thickness,
+                    color: color(*c, ShapeColor::BLACK),
+                },
+                digital_formats::SvgDrawable::Circle {
+                    p1,
+                    p2,
+                    thickness,
+                    color: c,
+                    filled,
+                } => ShapeDrawable::Circle {
+                    p1: *p1,
+                    p2: *p2,
+                    thickness: *thickness,
+                    color: color(*c, ShapeColor::BLACK),
+                    filled: *filled,
+                },
+                digital_formats::SvgDrawable::Polygon {
+                    polygon,
+                    thickness,
+                    color: c,
+                    filled,
+                } => ShapeDrawable::Poly {
+                    path: polygon.to_path_string(),
+                    even_odd: polygon.even_odd,
+                    thickness: *thickness,
+                    filled: *filled,
+                    color: color(*c, ShapeColor::BLACK),
+                },
+                digital_formats::SvgDrawable::Text(t) => ShapeDrawable::Text(text(t)),
+            })
+            .collect();
+        Self {
+            pins,
+            drawables,
+            label: shape.label.as_ref().map(text),
+        }
+    }
+
     /// Reads the `customShape` attribute from a circuit attribute map.
     pub fn from_attrs(attrs: &Attrs) -> Option<Self> {
         attrs.get(CUSTOM_SHAPE_KEY).and_then(Self::from_attr)

@@ -5,17 +5,22 @@
 
 use std::rc::Rc;
 
+use digital_components::pins::{PinDir, element_pins};
+use digital_core::attrs::AttrValue;
+use digital_formats::DigElement;
 use digital_ui::views::attribute_dialog::{
     self, AttributeDialogHandlers, AttributeDialogLabels, AttributeDialogProps, AttributeField,
     AttributeKind, AttributeValue, DialogAction, DialogActionKind, FieldAction, FieldActionKind,
-    FieldChanged, FieldFocused, FieldReset, clamp_integer, format_value, next_choice,
-    validate_fields, validation_message,
+    FieldChanged, FieldFocused, FieldReset, HelpRequested, clamp_integer, default_value_for_key,
+    format_value, kind_for_key, next_choice, validate_fields, validation_message,
 };
 use digital_ui::{Language, Theme, t};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Render, Window, div, prelude::*,
 };
+
+use crate::document::SchematicDocument;
 
 /// Events emitted by [`AttrView`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +31,8 @@ pub enum AttrViewEvent {
     Apply(Vec<(String, String)>),
     /// The user asked to edit a data block (`field index`, current hex string).
     EditData(usize, String),
+    /// The user asked for the element help page (COMP-14, element name).
+    Help(String),
     /// Localized message for the shell toast.
     Toast(String),
 }
@@ -38,6 +45,7 @@ pub struct AttrView {
     selected: Option<usize>,
     focused: Option<usize>,
     edit_buffer: Option<String>,
+    element_name: Option<String>,
     lang: Language,
     focus_handle: FocusHandle,
 }
@@ -65,6 +73,7 @@ impl AttrView {
             selected: None,
             focused: None,
             edit_buffer: None,
+            element_name: None,
             lang,
             focus_handle: cx.focus_handle(),
         }
@@ -73,6 +82,18 @@ impl AttrView {
     pub fn set_language(&mut self, lang: Language, cx: &mut Context<Self>) {
         self.lang = lang;
         cx.notify();
+    }
+
+    /// Sets the element type used for the header help button (COMP-14).
+    pub fn set_element_name(&mut self, name: impl Into<String>, cx: &mut Context<Self>) {
+        let name = name.into();
+        self.element_name = (!name.trim().is_empty()).then_some(name);
+        cx.notify();
+    }
+
+    /// Element type shown by the help button, when known.
+    pub fn element_name(&self) -> Option<&str> {
+        self.element_name.as_deref()
     }
 
     pub fn fields(&self) -> &[AttributeField] {
@@ -122,6 +143,7 @@ impl AttrView {
         labels.error_bitwidth = invalid.clone();
         labels.error_color = invalid.clone();
         labels.error_multiselect = invalid.clone();
+        labels.error_inverter = invalid.clone();
         labels.error_type = invalid;
         labels
     }
@@ -264,12 +286,17 @@ impl Render for AttrView {
             focused: self.focused,
             labels: self.labels(),
             width: None,
+            help_label: self
+                .element_name
+                .as_ref()
+                .map(|_| t(self.lang, "attr.help").to_owned()),
         };
         let this = cx.entity();
         let this_changed = this.clone();
         let this_focused = this.clone();
         let this_action = this.clone();
         let this_reset = this.clone();
+        let this_help = this.clone();
         let this_dialog = this;
         let handlers = AttributeDialogHandlers {
             on_field_changed: Some(Rc::new(move |ev: &FieldChanged, _window, cx| {
@@ -350,6 +377,14 @@ impl Render for AttrView {
                     view.handle_dialog_action(action, cx);
                 });
             })),
+            on_help: Some(Rc::new(move |_: &HelpRequested, _window, cx| {
+                this_help.update(cx, |view, cx| {
+                    if let Some(name) = view.element_name.clone() {
+                        cx.emit(AttrViewEvent::Help(name));
+                    }
+                    cx.notify();
+                });
+            })),
         };
         div()
             .track_focus(&self.focus_handle)
@@ -378,8 +413,365 @@ fn bytes_to_hex(bytes: &[u8]) -> String {
 fn format_field_value(value: &AttributeValue) -> String {
     match value {
         AttributeValue::Data(bytes) => bytes_to_hex(bytes),
+        AttributeValue::InverterConfig(names) => names.join(", "),
         other => format_value(other),
     }
+}
+
+/// Builds the typed attribute fields for one element (EDIT-09): primary keys
+/// for the element type come first, followed by any other stored attributes.
+pub fn fields_for_element(element: &DigElement) -> Vec<AttributeField> {
+    let options = inverter_options(element);
+    let mut keys: Vec<String> = primary_keys(&element.element_name)
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+    for (key, _) in element.attributes.iter() {
+        if !keys.iter().any(|existing| existing == key) {
+            keys.push(key.clone());
+        }
+    }
+    if keys.is_empty() {
+        keys.push("Label".to_owned());
+    }
+    keys.into_iter()
+        .map(|key| field_for_key(element, &key, &options))
+        .collect()
+}
+
+fn primary_keys(element_name: &str) -> &'static [&'static str] {
+    match element_name {
+        "In" => &["Label", "Bits", "InDefault", "isHighZ"],
+        "Out" | "LED" | "Probe" => &["Label", "Bits"],
+        "Clock" => &["Label", "Frequency"],
+        "Tunnel" => &["NetName", "Label"],
+        "Const" => &["Label", "Value", "Bits"],
+        "And" | "NAnd" | "Or" | "NOr" | "XOr" | "XNOr" | "Not" => {
+            &["Label", "Bits", "Inputs", "inverterConfig"]
+        }
+        "Add" | "Sub" | "Mul" | "Div" | "Neg" | "Register" | "D_FF" | "D_FF_AS" | "JK_FF"
+        | "T_FF" | "Counter" | "CounterPreset" => &["Label", "Bits", "inverterConfig"],
+        "Multiplexer" | "Demultiplexer" | "Decoder" => {
+            &["Label", "Selector Bits", "Bits", "inverterConfig"]
+        }
+        "Splitter" => &["Label", "Input Splitting", "Output Splitting"],
+        "ROM" | "RAM" | "EEPROM" | "RAMDualPort" | "ROMDualPort" | "RAMSinglePort"
+        | "RAMSinglePortSel" => &["Label", "Bits", "AddrBits", "Data", "isProgramMemory"],
+        "GenericCode" => &["GenericCode", "Label"],
+        "Testcase" => &["Label", "TestData", "enabled", "generic"],
+        _ if element_name.ends_with(".dig") => &["Label", "GenericCode"],
+        _ => &["Label", "Bits", "rotation"],
+    }
+}
+
+fn inverter_options(element: &DigElement) -> Vec<String> {
+    let Ok(pins) = element_pins(element) else {
+        return Vec::new();
+    };
+    pins.into_iter()
+        .filter(|pin| matches!(pin.dir, PinDir::Input | PinDir::Both))
+        .map(|pin| pin.name)
+        .collect()
+}
+
+fn field_for_key(element: &DigElement, key: &str, options: &[String]) -> AttributeField {
+    let kind = kind_for_key(key, options);
+    let value = value_for_key(element, key, &kind);
+    let default = default_value_for_key(key, &kind);
+    AttributeField::new(key, key, kind, value).with_default(default)
+}
+
+fn value_for_key(element: &DigElement, key: &str, kind: &AttributeKind) -> AttributeValue {
+    let attrs = &element.attributes;
+    match kind {
+        AttributeKind::Boolean => {
+            let default = matches!(
+                default_value_for_key(key, kind),
+                AttributeValue::Boolean(true)
+            );
+            AttributeValue::Boolean(attrs.bool_or(key, default))
+        }
+        AttributeKind::Integer { min, max, .. } => {
+            let default = match default_value_for_key(key, kind) {
+                AttributeValue::Integer(value) => value,
+                _ => 0,
+            };
+            let value = attrs
+                .get_str(key)
+                .and_then(parse_int_text)
+                .unwrap_or(default);
+            AttributeValue::Integer(clamp_integer(value, *min, *max))
+        }
+        AttributeKind::BitWidth { min, max } => {
+            let default = match default_value_for_key(key, kind) {
+                AttributeValue::BitWidth(value) => i64::from(value),
+                _ => i64::from(*min),
+            };
+            let value = attrs
+                .get_str(key)
+                .and_then(parse_int_text)
+                .unwrap_or(default);
+            AttributeValue::BitWidth(value.clamp(i64::from(*min), i64::from(*max)) as u8)
+        }
+        AttributeKind::Choice { options } => {
+            let index = if key == "rotation" {
+                attrs.rotation().rem_euclid(4) as usize
+            } else {
+                attrs
+                    .get_str(key)
+                    .and_then(parse_int_text)
+                    .map(|value| value.rem_euclid(options.len().max(1) as i64) as usize)
+                    .unwrap_or(0)
+            };
+            AttributeValue::Choice(index.min(options.len().saturating_sub(1)))
+        }
+        AttributeKind::Color => AttributeValue::Color(color_attr_to_hex(attrs.get(key))),
+        AttributeKind::Code { .. } => AttributeValue::Code(attrs.string(key)),
+        AttributeKind::File { .. } => AttributeValue::File(attrs.string(key)),
+        AttributeKind::Data { .. } => AttributeValue::Data(parse_data_field(&attrs.string(key))),
+        AttributeKind::MultiSelect { .. } => AttributeValue::MultiSelect(Vec::new()),
+        AttributeKind::InverterConfig { .. } => {
+            AttributeValue::InverterConfig(attrs.inverter_config())
+        }
+        AttributeKind::Text { .. } => {
+            let text = match attrs.get(key) {
+                Some(value) if key == "InDefault" => in_default_text(value),
+                Some(value) => value.deep_text(),
+                None => match default_value_for_key(key, kind) {
+                    AttributeValue::Text(text) => text,
+                    _ => String::new(),
+                },
+            };
+            AttributeValue::Text(text)
+        }
+    }
+}
+
+fn parse_int_text(text: &str) -> Option<i64> {
+    let trimmed = text.trim();
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        i64::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<i64>().ok()
+    }
+}
+
+fn in_default_text(value: &AttrValue) -> String {
+    match value {
+        AttrValue::Tagged { attrs, .. } => {
+            let z = attrs
+                .iter()
+                .find(|(key, _)| key == "z")
+                .is_some_and(|(_, value)| value.eq_ignore_ascii_case("true"));
+            if z {
+                "Z".to_owned()
+            } else {
+                attrs
+                    .iter()
+                    .find(|(key, _)| key == "v")
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_else(|| "0".to_owned())
+            }
+        }
+        AttrValue::Text(text) => text.clone(),
+    }
+}
+
+fn color_attr_to_hex(value: Option<&AttrValue>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    match value {
+        AttrValue::Text(text) => {
+            let trimmed = text.trim();
+            if trimmed.starts_with('#') {
+                return trimmed.to_owned();
+            }
+            if let Some(number) = parse_int_text(trimmed) {
+                return format!("#{:06X}", (number as u64) & 0x00ff_ffff);
+            }
+            trimmed.to_owned()
+        }
+        AttrValue::Tagged { children, .. } => {
+            let mut rgb = [0u8; 3];
+            let mut any = false;
+            let mut plain: Vec<u8> = Vec::new();
+            for child in children {
+                let Ok(component) = child.as_text().trim().parse::<u8>() else {
+                    continue;
+                };
+                match child.tag() {
+                    Some("red") => {
+                        rgb[0] = component;
+                        any = true;
+                    }
+                    Some("green") => {
+                        rgb[1] = component;
+                        any = true;
+                    }
+                    Some("blue") => {
+                        rgb[2] = component;
+                        any = true;
+                    }
+                    _ => plain.push(component),
+                }
+            }
+            if !any && plain.len() == 3 {
+                rgb = [plain[0], plain[1], plain[2]];
+                any = true;
+            }
+            if any {
+                format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+            } else {
+                String::new()
+            }
+        }
+    }
+}
+
+/// Parses a Java `DataField` text (`de,ad` or `4*0`) into bytes.
+pub fn parse_data_field(text: &str) -> Vec<u8> {
+    let mut values: Vec<u32> = Vec::new();
+    for token in text.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if let Some((count, value)) = token.split_once('*') {
+            if let (Ok(count), Ok(value)) = (
+                count.trim().parse::<usize>(),
+                u32::from_str_radix(value.trim(), 16),
+            ) {
+                for _ in 0..count.min(65536) {
+                    values.push(value);
+                }
+            }
+        } else if let Ok(value) = u32::from_str_radix(token, 16) {
+            values.push(value);
+        }
+    }
+    let max = values.iter().copied().max().unwrap_or(0);
+    let width = if max <= 0xff {
+        1
+    } else if max <= 0xffff {
+        2
+    } else {
+        4
+    };
+    let mut bytes = Vec::with_capacity(values.len() * width);
+    for value in values {
+        for offset in 0..width {
+            let shift = 8 * (width - 1 - offset);
+            bytes.push(((value >> shift) & 0xff) as u8);
+        }
+    }
+    bytes
+}
+
+/// Formats bytes back into the comma-separated lowercase hex `DataField` form.
+pub fn format_data_field(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:x}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Writes `(key, value)` pairs back to an element, restoring the tagged
+/// encodings used by `.dig` files for rotation, inverterConfig, InDefault and
+/// Color, and the comma-separated hex form for Data.
+pub fn apply_pairs(doc: &mut SchematicDocument, index: usize, pairs: &[(String, String)]) {
+    for (key, value) in pairs {
+        let attr = match key.as_str() {
+            "rotation" => rotation_attr(value),
+            "inverterConfig" => inverter_config_attr(value),
+            "InDefault" => in_default_attr(value),
+            "Color" => color_attr(value),
+            "Data" => AttrValue::Text(format_data_field(&parse_data_field(value))),
+            _ => AttrValue::Text(value.clone()),
+        };
+        let _ = doc.set_element_attribute(index, key, attr);
+    }
+}
+
+fn rotation_attr(value: &str) -> AttrValue {
+    let rotation = parse_int_text(value).unwrap_or(0).rem_euclid(4);
+    AttrValue::Tagged {
+        tag: "rotation".to_owned(),
+        attrs: vec![("rotation".to_owned(), rotation.to_string())],
+        children: Vec::new(),
+        text: String::new(),
+    }
+}
+
+fn inverter_config_attr(value: &str) -> AttrValue {
+    let children: Vec<AttrValue> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(AttrValue::text)
+        .collect();
+    AttrValue::Tagged {
+        tag: "inverterConfig".to_owned(),
+        attrs: Vec::new(),
+        children,
+        text: String::new(),
+    }
+}
+
+fn in_default_attr(value: &str) -> AttrValue {
+    let trimmed = value.trim();
+    let (v, z) = if trimmed.eq_ignore_ascii_case("z") {
+        ("0".to_owned(), "true".to_owned())
+    } else if trimmed.is_empty() {
+        ("0".to_owned(), "false".to_owned())
+    } else {
+        (trimmed.to_owned(), "false".to_owned())
+    };
+    AttrValue::Tagged {
+        tag: "value".to_owned(),
+        attrs: vec![("v".to_owned(), v), ("z".to_owned(), z)],
+        children: Vec::new(),
+        text: String::new(),
+    }
+}
+
+fn color_attr(value: &str) -> AttrValue {
+    let trimmed = value.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6
+        && let Ok(number) = u32::from_str_radix(hex, 16)
+    {
+        return AttrValue::Tagged {
+            tag: "java.awt.Color".to_owned(),
+            attrs: Vec::new(),
+            children: vec![
+                AttrValue::Tagged {
+                    tag: "red".to_owned(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: ((number >> 16) & 0xff).to_string(),
+                },
+                AttrValue::Tagged {
+                    tag: "green".to_owned(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: ((number >> 8) & 0xff).to_string(),
+                },
+                AttrValue::Tagged {
+                    tag: "blue".to_owned(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: (number & 0xff).to_string(),
+                },
+            ],
+            text: String::new(),
+        };
+    }
+    AttrValue::Text(trimmed.to_owned())
 }
 
 fn values_of(fields: &[AttributeField]) -> Vec<(String, String)> {
@@ -472,6 +864,16 @@ fn apply_field_change(field: &mut AttributeField, value: AttributeValue) -> bool
         }
         (AttributeKind::Data { .. }, AttributeValue::Data(value)) => {
             field.value = AttributeValue::Data(value);
+            true
+        }
+        (AttributeKind::InverterConfig { options }, AttributeValue::InverterConfig(selected)) => {
+            let mut next: Vec<String> = selected
+                .into_iter()
+                .filter(|name| options.is_empty() || options.iter().any(|option| option == name))
+                .collect();
+            next.sort();
+            next.dedup();
+            field.value = AttributeValue::InverterConfig(next);
             true
         }
         _ => false,
@@ -689,7 +1091,9 @@ fn edit_field_key(
             }
             false
         }
-        AttributeKind::Data { .. } | AttributeKind::MultiSelect { .. } => false,
+        AttributeKind::Data { .. }
+        | AttributeKind::MultiSelect { .. }
+        | AttributeKind::InverterConfig { .. } => false,
     }
 }
 
@@ -1164,5 +1568,253 @@ mod tests {
             Some(0)
         ));
         assert_eq!(focused, Some(0));
+    }
+
+    fn element(name: &str, attrs: &[(&str, AttrValue)]) -> DigElement {
+        let mut map = digital_core::attrs::Attrs::new();
+        for (key, value) in attrs {
+            map.insert(*key, value.clone());
+        }
+        DigElement {
+            element_name: name.to_owned(),
+            attributes: map,
+            pos: (0, 0),
+        }
+    }
+
+    #[test]
+    fn fields_for_element_uses_typed_editors() {
+        let and = element(
+            "And",
+            &[
+                ("Label", AttrValue::text("U1")),
+                ("Bits", AttrValue::text("2")),
+                ("Inputs", AttrValue::text("3")),
+                (
+                    "inverterConfig",
+                    AttrValue::Tagged {
+                        tag: "inverterConfig".into(),
+                        attrs: Vec::new(),
+                        children: vec![AttrValue::text("In_1")],
+                        text: String::new(),
+                    },
+                ),
+                (
+                    "rotation",
+                    AttrValue::Tagged {
+                        tag: "rotation".into(),
+                        attrs: vec![("rotation".into(), "1".into())],
+                        children: Vec::new(),
+                        text: String::new(),
+                    },
+                ),
+            ],
+        );
+        let fields = fields_for_element(&and);
+        let by_key = |key: &str| {
+            fields
+                .iter()
+                .find(|field| field.key == key)
+                .unwrap_or_else(|| panic!("missing field {key}"))
+        };
+        assert_eq!(by_key("Label").value, AttributeValue::Text("U1".to_owned()));
+        assert_eq!(
+            by_key("Bits").kind,
+            AttributeKind::BitWidth { min: 1, max: 64 }
+        );
+        assert_eq!(by_key("Bits").value, AttributeValue::BitWidth(2));
+        assert_eq!(by_key("Inputs").value, AttributeValue::Integer(3));
+        let inverter = by_key("inverterConfig");
+        assert_eq!(
+            inverter.kind,
+            AttributeKind::InverterConfig {
+                options: vec!["In_1".to_owned(), "In_2".to_owned(), "In_3".to_owned()]
+            }
+        );
+        assert_eq!(
+            inverter.value,
+            AttributeValue::InverterConfig(vec!["In_1".to_owned()])
+        );
+        assert_eq!(by_key("rotation").value, AttributeValue::Choice(1));
+        // Defaults are attached so the reset button works.
+        assert_eq!(
+            by_key("Inputs").default_value,
+            Some(AttributeValue::Integer(2))
+        );
+        assert_eq!(
+            by_key("Bits").default_value,
+            Some(AttributeValue::BitWidth(1))
+        );
+    }
+
+    #[test]
+    fn fields_for_element_covers_rom_clock_and_unknown_elements() {
+        let rom = element(
+            "ROM",
+            &[
+                ("Data", AttrValue::text("de,ad,be,ef")),
+                ("AddrBits", AttrValue::text("4")),
+                ("isProgramMemory", AttrValue::text("true")),
+            ],
+        );
+        let fields = fields_for_element(&rom);
+        let data = fields.iter().find(|f| f.key == "Data").unwrap();
+        assert_eq!(
+            data.kind,
+            AttributeKind::Data {
+                word_size: WordSize::Bits8
+            }
+        );
+        assert_eq!(
+            data.value,
+            AttributeValue::Data(vec![0xde, 0xad, 0xbe, 0xef])
+        );
+        let addr = fields.iter().find(|f| f.key == "AddrBits").unwrap();
+        assert_eq!(addr.kind, AttributeKind::BitWidth { min: 1, max: 32 });
+        assert_eq!(addr.value, AttributeValue::BitWidth(4));
+        let program = fields.iter().find(|f| f.key == "isProgramMemory").unwrap();
+        assert_eq!(program.kind, AttributeKind::Boolean);
+        assert_eq!(program.value, AttributeValue::Boolean(true));
+
+        let clock = element("Clock", &[("Frequency", AttrValue::text("500"))]);
+        let fields = fields_for_element(&clock);
+        let freq = fields.iter().find(|f| f.key == "Frequency").unwrap();
+        assert_eq!(
+            freq.kind,
+            AttributeKind::Integer {
+                min: Some(1),
+                max: None,
+                step: 1
+            }
+        );
+        assert_eq!(freq.value, AttributeValue::Integer(500));
+
+        let custom = element("MyCircuit.dig", &[("Label", AttrValue::text("U2"))]);
+        let fields = fields_for_element(&custom);
+        assert!(fields.iter().any(|f| f.key == "GenericCode"));
+        assert!(fields.iter().any(|f| f.key == "Label"));
+
+        let empty = element("Mystery", &[]);
+        let fields = fields_for_element(&empty);
+        assert!(!fields.is_empty());
+        assert!(fields.iter().any(|f| f.key == "Label"));
+    }
+
+    #[test]
+    fn data_field_roundtrip_and_color_conversion() {
+        assert_eq!(
+            parse_data_field("de,ad,be,ef"),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+        assert_eq!(parse_data_field("4*0"), vec![0, 0, 0, 0]);
+        assert_eq!(parse_data_field("1,2"), vec![1, 2]);
+        assert_eq!(format_data_field(&[0xde, 0xad, 0xbe, 0xef]), "de,ad,be,ef");
+        assert_eq!(format_data_field(&[0, 0, 0, 0]), "0,0,0,0");
+
+        let tagged = AttrValue::Tagged {
+            tag: "java.awt.Color".into(),
+            attrs: Vec::new(),
+            children: vec![
+                AttrValue::Tagged {
+                    tag: "red".into(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: "255".into(),
+                },
+                AttrValue::Tagged {
+                    tag: "green".into(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: "128".into(),
+                },
+                AttrValue::Tagged {
+                    tag: "blue".into(),
+                    attrs: Vec::new(),
+                    children: Vec::new(),
+                    text: "0".into(),
+                },
+            ],
+            text: String::new(),
+        };
+        assert_eq!(color_attr_to_hex(Some(&tagged)), "#FF8000");
+        assert_eq!(
+            color_attr_to_hex(Some(&AttrValue::text("16711680"))),
+            "#FF0000"
+        );
+        assert_eq!(
+            color_attr_to_hex(Some(&AttrValue::text("#112233"))),
+            "#112233"
+        );
+        assert_eq!(color_attr_to_hex(None), "");
+        let written = color_attr("#112233");
+        assert_eq!(color_attr_to_hex(Some(&written)), "#112233");
+    }
+
+    #[test]
+    fn apply_pairs_restores_tagged_attribute_encodings() {
+        let mut doc = SchematicDocument::new_empty();
+        let idx = doc.add_element("And", (0, 0), &[]);
+        let pairs = vec![
+            ("Label".to_owned(), "U1".to_owned()),
+            ("Bits".to_owned(), "4".to_owned()),
+            ("rotation".to_owned(), "2".to_owned()),
+            ("inverterConfig".to_owned(), "In_1, In_2".to_owned()),
+            ("InDefault".to_owned(), "Z".to_owned()),
+            ("Color".to_owned(), "#112233".to_owned()),
+            ("Data".to_owned(), "DEADBEEF".to_owned()),
+        ];
+        apply_pairs(&mut doc, idx, &pairs);
+        let el = &doc.circuit().elements[idx];
+        assert_eq!(el.attributes.string("Label"), "U1");
+        assert_eq!(el.attributes.int_or("Bits", 0), 4);
+        assert_eq!(el.attributes.rotation(), 2);
+        assert_eq!(
+            el.attributes.inverter_config(),
+            vec!["In_1".to_owned(), "In_2".to_owned()]
+        );
+        assert_eq!(
+            el.attributes.get("InDefault").and_then(|v| v.attr("z")),
+            Some("true")
+        );
+        assert_eq!(color_attr_to_hex(el.attributes.get("Color")), "#112233");
+        assert_eq!(el.attributes.string("Data"), "de,ad,be,ef");
+        // Re-reading the element yields the same typed values.
+        let fields = fields_for_element(el);
+        let rotation = fields.iter().find(|f| f.key == "rotation").unwrap();
+        assert_eq!(rotation.value, AttributeValue::Choice(2));
+        let inverter = fields.iter().find(|f| f.key == "inverterConfig").unwrap();
+        assert_eq!(
+            inverter.value,
+            AttributeValue::InverterConfig(vec!["In_1".to_owned(), "In_2".to_owned()])
+        );
+    }
+
+    #[test]
+    fn inverter_config_changes_are_filtered_and_sorted() {
+        let mut field = AttributeField::new(
+            "inverterConfig",
+            "inverterConfig",
+            AttributeKind::InverterConfig {
+                options: vec!["In_1".to_owned(), "In_2".to_owned()],
+            },
+            AttributeValue::InverterConfig(Vec::new()),
+        );
+        assert!(apply_field_change(
+            &mut field,
+            AttributeValue::InverterConfig(vec![
+                "In_2".to_owned(),
+                "In_9".to_owned(),
+                "In_1".to_owned(),
+                "In_2".to_owned(),
+            ])
+        ));
+        assert_eq!(
+            field.value,
+            AttributeValue::InverterConfig(vec!["In_1".to_owned(), "In_2".to_owned()])
+        );
+        assert!(!apply_field_change(
+            &mut field,
+            AttributeValue::Text("In_1".to_owned())
+        ));
     }
 }

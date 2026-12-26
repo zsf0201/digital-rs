@@ -15,16 +15,19 @@ use digital_analysis::expression::format::FormatToExpression;
 use digital_analysis::karnaugh::{KarnaughMap, MapLayout, VarState};
 use digital_analysis::{BoolTable, Expression, QuineMcCluskey, TruthTable};
 use digital_ui::views::truth_table::{
-    BitValue, CellClicked, InputClicked, KarnaughCover, KarnaughLayout, KarnaughProps,
-    KmapCellClicked, KmapVarClicked, KmapVarDragCancel, KmapVarDragStart, KmapVarSwap,
-    OutputSelected, RowClicked, TruthRow, TruthTableHandlers, TruthTableLabels, TruthTableProps,
-    TruthTableScroll, column_width, render_with_kmap, row_height,
+    BitValue, CellClicked, DeleteInputRequested, DeleteOutputRequested, InputClicked,
+    KarnaughCover, KarnaughLayout, KarnaughProps, KmapCellClicked, KmapVarClicked,
+    KmapVarDragCancel, KmapVarDragStart, KmapVarSwap, NewTableRequested, OutputSelected,
+    ReorderInputsRequested, ReorderOutputsRequested, RowClicked, TruthRow,
+    TruthTableActionHandlers, TruthTableActions, TruthTableHandlers, TruthTableKind,
+    TruthTableLabels, TruthTableProps, TruthTableScroll, column_width, render_with_actions,
+    row_height,
 };
 use digital_ui::widgets::{self, ButtonSize, ButtonVariant, ControlState, space};
 use digital_ui::{Language, Theme, t};
 use gpui::{
-    App, Bounds, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
+    App, Bounds, ClickEvent, ClipboardItem, Context, Div, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
     UniformListScrollHandle, Window, canvas, div, prelude::*, px,
 };
 
@@ -42,6 +45,11 @@ const MAX_OUTPUTS: usize = 8;
 const MAX_UNDO: usize = 100;
 /// Maximum height of the all-solutions panel in `layout.row` units.
 const SOLUTIONS_HEIGHT_ROWS: f32 = 5.0;
+/// Maximum height of the transitions panel in `layout.row` units.
+const TRANSITIONS_HEIGHT_ROWS: f32 = 8.0;
+/// Maximum number of input variables for which the transition generator runs
+/// (all ordered pairs of input rows grow quadratically).
+const MAX_TRANSITION_INPUTS: usize = 4;
 /// Default input variable names.
 const DEFAULT_INPUTS: [&str; 2] = ["A", "B"];
 /// Default output variable name.
@@ -150,6 +158,9 @@ pub struct TruthView {
     redo_stack: Vec<TruthSnapshot>,
     solutions: Vec<String>,
     show_solutions: bool,
+    show_transitions: bool,
+    transitions: Option<Result<Vec<Vec<String>>, String>>,
+    transitions_text: String,
     scroll: TruthTableScroll,
     focus_handle: Option<FocusHandle>,
 }
@@ -222,6 +233,70 @@ impl TruthView {
             }
         }
         table
+    }
+
+    fn apply_table(&mut self, table: &TruthTable, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        let focus = self.focus_handle.clone();
+        *self = Self::from_table_inner(table, lang);
+        self.focus_handle = focus;
+        cx.notify();
+    }
+
+    fn on_new_table(&mut self, kind: TruthTableKind, cx: &mut Context<Self>) {
+        let n = self.inputs.len().clamp(2, 8);
+        let table = match kind {
+            TruthTableKind::Combinatorial => TruthTable::new_combinatorial(n),
+            TruthTableKind::Sequential => TruthTable::new_sequential(n),
+            TruthTableKind::Bidirectional => TruthTable::new_sequential_bidirectional(n),
+        };
+        self.apply_table(&table, cx);
+    }
+
+    fn on_reorder_inputs(&mut self, order: &[usize], cx: &mut Context<Self>) {
+        let mut table = self.to_truth_table();
+        let names: Vec<String> = order
+            .iter()
+            .filter_map(|&i| self.inputs.get(i).cloned())
+            .collect();
+        if table.reorder_inputs(&names).is_ok() {
+            self.apply_table(&table, cx);
+        }
+    }
+
+    fn on_reorder_outputs(&mut self, order: &[usize], cx: &mut Context<Self>) {
+        let mut table = self.to_truth_table();
+        let names: Vec<String> = order
+            .iter()
+            .filter_map(|&i| self.outputs.get(i).cloned())
+            .collect();
+        if table.reorder_outputs(&names).is_ok() {
+            self.apply_table(&table, cx);
+        }
+    }
+
+    fn on_delete_input(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.inputs.len() {
+            return;
+        }
+        let mut table = self.to_truth_table();
+        let mut names = self.inputs.clone();
+        names.remove(index);
+        if table.reorder_inputs(&names).is_ok() {
+            self.apply_table(&table, cx);
+        }
+    }
+
+    fn on_delete_output(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.outputs.len() {
+            return;
+        }
+        let mut table = self.to_truth_table();
+        let mut names = self.outputs.clone();
+        names.remove(index);
+        if table.reorder_outputs(&names).is_ok() {
+            self.apply_table(&table, cx);
+        }
     }
 
     /// Replaces the expression shown in the bottom result area.
@@ -512,6 +587,124 @@ impl TruthView {
         self.show_solutions
     }
 
+    /// True while the transitions panel is visible.
+    pub fn show_transitions(&self) -> bool {
+        self.show_transitions
+    }
+
+    /// Shows or hides the transitions panel, generating the transition rows
+    /// when shown (Java `Transitions` / `btn_addTransitions`).
+    pub fn set_show_transitions(&mut self, show: bool, cx: &mut Context<Self>) {
+        if show {
+            self.refresh_transitions_inner();
+        }
+        self.show_transitions = show;
+        cx.notify();
+    }
+
+    /// Toggles the transitions panel.
+    pub fn toggle_transitions(&mut self, cx: &mut Context<Self>) {
+        self.set_show_transitions(!self.show_transitions, cx);
+    }
+
+    /// Recomputes the transition rows from the current table.
+    pub fn refresh_transitions(&mut self, cx: &mut Context<Self>) {
+        self.refresh_transitions_inner();
+        cx.notify();
+    }
+
+    /// Cached transition rows (or the generation error).
+    pub fn transitions(&self) -> Option<&Result<Vec<Vec<String>>, String>> {
+        self.transitions.as_ref()
+    }
+
+    /// The completed test vector text with the appended `# transitions`
+    /// section (Java `Transitions.getCompletedText`).
+    pub fn transitions_text(&self) -> &str {
+        &self.transitions_text
+    }
+
+    /// Column headers of the transition rows (inputs followed by outputs).
+    pub fn transition_headers(&self) -> Vec<String> {
+        let mut headers = self.inputs.clone();
+        headers.extend(self.outputs.iter().cloned());
+        headers
+    }
+
+    fn refresh_transitions_inner(&mut self) {
+        match self.compute_transitions() {
+            Ok((rows, text)) => {
+                self.transitions = Some(Ok(rows));
+                self.transitions_text = text;
+            }
+            Err(err) => {
+                self.transitions = Some(Err(err));
+                self.transitions_text.clear();
+            }
+        }
+    }
+
+    fn compute_transitions(&self) -> Result<(Vec<Vec<String>>, String), String> {
+        if self.inputs.len() > MAX_TRANSITION_INPUTS {
+            return Err(t(self.lang, "truth.transitions_too_many").to_string());
+        }
+        let text = self.export_test_case();
+        let transitions =
+            digital_fsm::Transitions::new(&text, &self.inputs).map_err(|e| e.to_string())?;
+        if !transitions.is_new() {
+            return Ok((Vec::new(), text));
+        }
+        let completed = transitions.completed_text();
+        let tail = completed
+            .split_once("# transitions\n")
+            .map(|(_, tail)| tail)
+            .unwrap_or("");
+        let rows = tail
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| line.split_whitespace().map(str::to_string).collect())
+            .collect();
+        Ok((rows, completed))
+    }
+
+    fn transitions_action(&mut self, cx: &mut Context<Self>) {
+        if self.show_transitions {
+            self.show_transitions = false;
+            cx.notify();
+            return;
+        }
+        self.refresh_transitions_inner();
+        self.show_transitions = true;
+        if let Some(Err(err)) = &self.transitions {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+        }
+        cx.notify();
+    }
+
+    fn copy_transitions_action(&mut self, cx: &mut Context<Self>) {
+        if self.transitions_text.is_empty() {
+            self.refresh_transitions_inner();
+        }
+        if let Some(Err(err)) = &self.transitions {
+            cx.emit(TruthViewEvent::Toast(format!(
+                "{}: {err}",
+                t(self.lang, "truth.error")
+            )));
+            cx.notify();
+            return;
+        }
+        let text = self.transitions_text.clone();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.emit(TruthViewEvent::Toast(
+            t(self.lang, "truth.transitions_copied").to_string(),
+        ));
+        cx.notify();
+    }
+
     fn snapshot(&self) -> TruthSnapshot {
         TruthSnapshot {
             inputs: self.inputs.clone(),
@@ -547,6 +740,9 @@ impl TruthView {
         };
         self.solutions.clear();
         self.show_solutions = false;
+        self.show_transitions = false;
+        self.transitions = None;
+        self.transitions_text.clear();
         self.kmap_layout.check_size(self.inputs.len());
         self.selected_kmap_var = None;
         self.drag_kmap_var = None;
@@ -585,6 +781,9 @@ impl TruthView {
             redo_stack: Vec::new(),
             solutions: Vec::new(),
             show_solutions: false,
+            show_transitions: false,
+            transitions: None,
+            transitions_text: String::new(),
             scroll: TruthTableScroll {
                 vertical: Some(UniformListScrollHandle::new()),
                 horizontal: Some(ScrollHandle::new()),
@@ -635,6 +834,9 @@ impl TruthView {
             redo_stack: Vec::new(),
             solutions: Vec::new(),
             show_solutions: false,
+            show_transitions: false,
+            transitions: None,
+            transitions_text: String::new(),
             scroll: TruthTableScroll {
                 vertical: Some(UniformListScrollHandle::new()),
                 horizontal: Some(ScrollHandle::new()),
@@ -1905,6 +2107,19 @@ impl Render for TruthView {
             ))
             .child(action_button_state(
                 &theme,
+                "truth-transitions",
+                t(lang, "truth.transitions"),
+                if self.show_transitions {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                export_disabled,
+                cx,
+                |view, cx| view.transitions_action(cx),
+            ))
+            .child(action_button_state(
+                &theme,
                 "truth-x-to-0",
                 t(lang, "truth.set_x0"),
                 ButtonVariant::Secondary,
@@ -2046,6 +2261,45 @@ impl Render for TruthView {
             })),
         };
 
+        let this_new = cx.entity();
+        let this_reorder_in = cx.entity();
+        let this_reorder_out = cx.entity();
+        let this_delete_in = cx.entity();
+        let this_delete_out = cx.entity();
+        let action_handlers = TruthTableActionHandlers {
+            on_new_table: Some(Rc::new(move |event: &NewTableRequested, _window, cx| {
+                let kind = event.kind;
+                this_new.update(cx, |view, cx| view.on_new_table(kind, cx));
+            })),
+            on_reorder_inputs: Some(Rc::new(
+                move |event: &ReorderInputsRequested, _window, cx| {
+                    let order = event.order.clone();
+                    this_reorder_in.update(cx, |view, cx| view.on_reorder_inputs(&order, cx));
+                },
+            )),
+            on_reorder_outputs: Some(Rc::new(
+                move |event: &ReorderOutputsRequested, _window, cx| {
+                    let order = event.order.clone();
+                    this_reorder_out.update(cx, |view, cx| view.on_reorder_outputs(&order, cx));
+                },
+            )),
+            on_delete_input: Some(Rc::new(move |event: &DeleteInputRequested, _window, cx| {
+                let index = event.index;
+                this_delete_in.update(cx, |view, cx| view.on_delete_input(index, cx));
+            })),
+            on_delete_output: Some(Rc::new(
+                move |event: &DeleteOutputRequested, _window, cx| {
+                    let index = event.index;
+                    this_delete_out.update(cx, |view, cx| view.on_delete_output(index, cx));
+                },
+            )),
+        };
+        let actions = TruthTableActions {
+            show_new_buttons: true,
+            reorder_inputs: true,
+            reorder_outputs: true,
+        };
+
         let bounds = Rc::new(RefCell::new(TableBounds::default()));
         let bounds_pre = bounds.clone();
         let probe = canvas(
@@ -2076,12 +2330,14 @@ impl Render for TruthView {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .child(render_with_kmap(
+                    .child(render_with_actions(
                         &theme,
                         &props,
                         handlers,
                         &self.scroll,
                         &kmap,
+                        actions,
+                        action_handlers,
                     )),
             )
             .on_mouse_down(
@@ -2155,6 +2411,144 @@ impl Render for TruthView {
             None
         };
 
+        let transitions_panel = if self.show_transitions {
+            let close_transitions = widgets::button(
+                &theme,
+                "truth-transitions-close",
+                t(lang, "view.close"),
+                ButtonVariant::Ghost,
+                ButtonSize::Sm,
+                ControlState::new(),
+                None,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.show_transitions = false;
+                cx.notify();
+            }));
+            let copy_transitions = widgets::button(
+                &theme,
+                "truth-transitions-copy",
+                t(lang, "view.copy"),
+                ButtonVariant::Secondary,
+                ButtonSize::Sm,
+                ControlState::new(),
+                None,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.copy_transitions_action(cx);
+            }));
+            let mut body = div()
+                .id("truth-transitions-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .px(px(space::S3))
+                .pb(px(space::S1));
+            match &self.transitions {
+                Some(Ok(rows)) if rows.is_empty() => {
+                    body = body.child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.ink3)
+                            .child(t(lang, "truth.transitions_none")),
+                    );
+                }
+                Some(Ok(rows)) => {
+                    let headers = self.transition_headers();
+                    let mut header = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::S2))
+                        .py(px(space::S1))
+                        .border_b_1()
+                        .border_color(tokens.line);
+                    for name in &headers {
+                        header = header.child(
+                            div()
+                                .w(px(theme.layout.row * 2.0))
+                                .text_size(px(theme.sizes.xs))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.ink2)
+                                .child(name.clone()),
+                        );
+                    }
+                    body = body.child(header);
+                    for (index, row) in rows.iter().enumerate() {
+                        let mut line = div()
+                            .id(format!("truth-transition-row-{index}"))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S2))
+                            .py(px(space::S0))
+                            .border_b_1()
+                            .border_color(tokens.line);
+                        for cell in row {
+                            line = line.child(
+                                div()
+                                    .w(px(theme.layout.row * 2.0))
+                                    .font_family(theme.fonts.mono.clone())
+                                    .text_size(px(theme.sizes.xs))
+                                    .text_color(tokens.ink)
+                                    .child(cell.clone()),
+                            );
+                        }
+                        body = body.child(line);
+                    }
+                }
+                Some(Err(err)) => {
+                    body = body.child(
+                        div()
+                            .py(px(space::S1))
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tokens.err)
+                            .child(err.clone()),
+                    );
+                }
+                None => {}
+            }
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_h(px(theme.layout.row * TRANSITIONS_HEIGHT_ROWS))
+                    .bg(tokens.surface)
+                    .border_t_1()
+                    .border_color(tokens.line)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px(px(space::S3))
+                            .py(px(space::S1))
+                            .child(
+                                div()
+                                    .text_size(px(theme.sizes.xs))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink)
+                                    .child(t(lang, "truth.transitions")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(space::S1))
+                                    .child(copy_transitions)
+                                    .child(close_transitions),
+                            ),
+                    )
+                    .child(body),
+            )
+        } else {
+            None
+        };
+
         let expression_text = if self.expression.is_empty() {
             t(lang, "view.empty").to_owned()
         } else {
@@ -2216,6 +2610,9 @@ impl Render for TruthView {
             .child(toolbar2)
             .child(table);
         if let Some(panel) = solutions_panel {
+            root = root.child(panel);
+        }
+        if let Some(panel) = transitions_panel {
             root = root.child(panel);
         }
         root.child(expression_bar)
@@ -2874,5 +3271,50 @@ mod tests {
         view.kmap_layout.swap_positions(0, 2);
         view.remove_input_inner(2).unwrap();
         assert_eq!(view.kmap_layout.order(), &[0, 1]);
+    }
+
+    #[test]
+    fn transitions_cover_all_input_pairs() {
+        let mut view = TruthView::new_inner(Language::En);
+        view.rows[1].outputs[0] = BitValue::One;
+        view.rows[2].outputs[0] = BitValue::One;
+        view.refresh_transitions_inner();
+        let rows = view.transitions().unwrap().as_ref().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row.len() == 3));
+        assert!(view.transitions_text().contains("# transitions"));
+        let inputs: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|row| (row[0].as_str(), row[1].as_str()))
+            .collect();
+        let unique = [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")];
+        for a in unique {
+            for b in unique {
+                if a == b {
+                    continue;
+                }
+                assert!(
+                    inputs.windows(2).any(|w| w[0] == a && w[1] == b),
+                    "missing transition {a:?} -> {b:?}"
+                );
+            }
+        }
+        assert_eq!(
+            view.transition_headers(),
+            vec!["A".to_string(), "B".to_string(), "Y".to_string()]
+        );
+    }
+
+    #[test]
+    fn transitions_reject_too_many_inputs() {
+        let mut view = TruthView::new_inner(Language::En);
+        for _ in 0..3 {
+            view.add_input_inner().unwrap();
+        }
+        assert_eq!(view.inputs.len(), 5);
+        assert!(view.compute_transitions().is_err());
+        view.refresh_transitions_inner();
+        assert!(matches!(view.transitions(), Some(Err(_))));
+        assert!(view.transitions_text().is_empty());
     }
 }
