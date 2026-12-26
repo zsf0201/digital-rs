@@ -43,6 +43,24 @@ const FAC_TABLE: [i64; 21] = [
 ];
 
 /// Java `Optimizer.fac`: factorial, saturated at `i64::MAX` for `n > 20`.
+/// Java `menu_fsm_oneBitPerState`: assigns each state a power-of-two number
+/// (`1, 2, 4, …`) so every state is represented by one bit. Fails when there
+/// are 32 or more states (the bit mask would overflow).
+pub fn one_bit_per_state(fsm: &mut Fsm) -> Result<(), FsmError> {
+    let states = fsm.states_mut();
+    if states.len() >= 32 {
+        return Err(FsmError::Expression(
+            "too many states for one bit per state".to_string(),
+        ));
+    }
+    let mut mask = 1;
+    for state in states {
+        state.set_number(mask);
+        mask *= 2;
+    }
+    Ok(())
+}
+
 pub fn fac(n: usize) -> i64 {
     if n > 20 { i64::MAX } else { FAC_TABLE[n] }
 }

@@ -13,8 +13,10 @@ use digital_core::attrs::AttrValue;
 use digital_formats::CircuitData;
 use digital_formats::library::Library;
 use digital_rs::analysis_view::{AnalysisKind, AnalysisView, AnalysisViewEvent};
+use digital_rs::atf_dialog::{AtfDialog, AtfDialogEvent, AtfExportState};
 use digital_rs::attr_view::{AttrView, AttrViewEvent, apply_pairs, fields_for_element};
 use digital_rs::canvas::{CanvasEvent, CanvasTool, PipetteMode, SchematicCanvas, WireMode};
+use digital_rs::circuit_props::{CircuitPropsDialog, CircuitPropsEvent};
 use digital_rs::clipboard;
 use digital_rs::commands::{CommandId, FocusContext, MENUS, MenuEntry, shortcut_command};
 use digital_rs::data_table_view::{DataTableView, DataTableViewEvent};
@@ -36,12 +38,14 @@ use digital_rs::generic_dialog::{
 use digital_rs::graph_view::{GraphView, GraphViewEvent};
 use digital_rs::hdl_view::{HdlView, HdlViewEvent};
 use digital_rs::help_view::{HelpView, HelpViewEvent};
+use digital_rs::item_picker::{ItemPickerDialog, ItemPickerEvent};
 use digital_rs::library::{
     Category, DefaultAttr, LibraryCircuit, LibraryDragItem, LibraryDragPreview, default_attributes,
-    default_library_dirs, element_icon, localized_element_name, scan_library_dirs, search_builtins,
-    search_circuits, short_element_name,
+    element_icon, library_dirs_with_extra, localized_element_name, scan_library_dirs,
+    search_builtins, search_circuits, short_element_name,
 };
 use digital_rs::numbering::{self, NumberingOptions, NumberingWizard};
+use digital_rs::optimizer_dialog::{OptimizerDialog, OptimizerDialogEvent};
 use digital_rs::palette_state::{PaletteAction, build_rows};
 use digital_rs::periph_view::{PeriphView, PeriphViewEvent, probe_rows_from_model};
 use digital_rs::plugin_view::{PluginView, PluginViewEvent};
@@ -357,28 +361,6 @@ fn default_attr_to_value(a: &DefaultAttr) -> AttrValue {
     }
 }
 
-fn hex_file_to_data(text: &str) -> String {
-    let mut tokens = Vec::new();
-    for line in text.lines() {
-        let line = line.split("//").next().unwrap_or("").trim();
-        if line.is_empty() || line.eq_ignore_ascii_case("v2.0 raw") {
-            continue;
-        }
-        for tok in line.split_whitespace() {
-            if let Some((count, val)) = tok.split_once('*') {
-                if let (Ok(n), Ok(v)) = (count.parse::<usize>(), u32::from_str_radix(val, 16)) {
-                    for _ in 0..n.min(65536) {
-                        tokens.push(format!("{v:x}"));
-                    }
-                }
-            } else {
-                tokens.push(tok.to_string());
-            }
-        }
-    }
-    tokens.join(",")
-}
-
 fn pick_dig_file(title: &str, save: bool) -> Option<PathBuf> {
     let mut dlg = rfd::FileDialog::new().add_filter("Digital (.dig)", &["dig"]);
     if !title.is_empty() {
@@ -418,38 +400,71 @@ struct ButtonStyle {
 
 fn button_style(theme: &Theme, kind: BtnKind) -> ButtonStyle {
     let tk = &theme.tokens;
+    let glass = skin::is_modern(theme);
     match kind {
         BtnKind::Primary => ButtonStyle {
             bg: tk.accent,
             fg: tk.accent_ink,
-            border: skin::alpha(tk.ink, 0.12),
+            border: if glass {
+                skin::mix(tk.accent, tk.glass_rim, 0.35)
+            } else {
+                skin::alpha(tk.ink, 0.12)
+            },
             hover_bg: skin::mix(tk.accent, tk.ink, 0.10),
             hover_fg: tk.accent_ink,
-            hover_border: skin::alpha(tk.ink, 0.16),
+            hover_border: if glass {
+                tk.glass_rim
+            } else {
+                skin::alpha(tk.ink, 0.16)
+            },
         },
         BtnKind::Secondary => ButtonStyle {
-            bg: tk.raised,
+            bg: if glass { tk.glass } else { tk.raised },
             fg: tk.ink,
-            border: tk.line,
-            hover_bg: tk.hover,
+            border: if glass { tk.glass_border } else { tk.line },
+            hover_bg: if glass {
+                skin::mix(tk.glass, tk.glass_rim, 0.35)
+            } else {
+                tk.hover
+            },
             hover_fg: tk.ink,
-            hover_border: tk.line_strong,
+            hover_border: if glass { tk.glass_rim } else { tk.line_strong },
         },
         BtnKind::Ghost | BtnKind::Tool => ButtonStyle {
             bg: skin::alpha(tk.raised, 0.0),
             fg: tk.ink2,
             border: skin::alpha(tk.line, 0.0),
-            hover_bg: skin::alpha(tk.ink, 0.06),
+            hover_bg: if glass {
+                skin::mix(tk.glass, tk.glass_rim, 0.30)
+            } else {
+                skin::alpha(tk.ink, 0.06)
+            },
             hover_fg: tk.ink,
             hover_border: skin::alpha(tk.line, 0.0),
         },
         BtnKind::ToolActive => ButtonStyle {
-            bg: tk.accent_soft,
+            bg: if glass {
+                skin::mix(tk.glass_tint, tk.glass, 0.45)
+            } else {
+                tk.accent_soft
+            },
             fg: tk.accent,
-            border: skin::alpha(tk.accent, 0.0),
-            hover_bg: tk.accent_soft,
+            border: if glass {
+                skin::alpha(tk.accent, 0.55)
+            } else {
+                skin::alpha(tk.accent, 0.0)
+            },
+            hover_bg: if glass {
+                skin::mix(tk.glass_tint, tk.glass, 0.30)
+            } else {
+                tk.accent_soft
+            },
             hover_fg: tk.accent,
-            hover_border: skin::alpha(tk.accent, 0.0),
+            hover_border: if glass {
+                tk.accent
+            } else {
+                skin::alpha(tk.accent, 0.0)
+            },
         },
     }
 }
@@ -732,6 +747,11 @@ pub struct Shell {
     stats_view: Option<Entity<StatsView>>,
     prompt_dialog: Option<Entity<TextPromptDialog>>,
     prompt_action: Option<PromptAction>,
+    item_picker: Option<Entity<ItemPickerDialog>>,
+    item_picker_candidates: Vec<usize>,
+    circuit_props_dialog: Option<Entity<CircuitPropsDialog>>,
+    atf_dialog: Option<Entity<AtfDialog>>,
+    optimizer_dialog: Option<Entity<OptimizerDialog>>,
     measurement_ordering: Vec<String>,
     toolchain: Option<digital_hdl::Configuration>,
     toolchain_menu: Option<digital_hdl::ToolchainMenu>,
@@ -762,14 +782,19 @@ impl Shell {
     pub fn new(
         initial_path: Option<PathBuf>,
         extra_lib_dirs: Vec<PathBuf>,
+        experimental: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let config = config::load();
+        let mut config = config::load();
+        if experimental {
+            config.experimental_mode = true;
+        }
         let lang = config.language;
         let system_dark = is_dark_window(window);
         let initial_theme = config.theme.resolve(system_dark);
         Theme::init(cx, initial_theme);
+        Theme::set_font_scale(cx, config.effective_font_scale());
         let theme_fade = ThemeFade::new(initial_theme);
 
         let initial_special = initial_path.as_ref().filter(|p| {
@@ -796,7 +821,10 @@ impl Shell {
         }
 
         let sim_library = build_sim_library(doc.path.as_deref(), &extra_lib_dirs);
-        let library_circuits = scan_library_dirs(&default_library_dirs(doc.path.as_deref()));
+        let library_circuits = scan_library_dirs(&library_dirs_with_extra(
+            doc.path.as_deref(),
+            cfg.library_path_buf().as_deref(),
+        ));
         let sim = Simulation::new(doc.circuit(), &sim_library).ok();
         let scene = build_scene(doc.circuit(), &sim_library);
         let t_spec = theme_spec(initial_theme);
@@ -843,7 +871,7 @@ impl Shell {
             },
         ));
 
-        let left_visible = cfg.left_panel;
+        let left_visible = cfg.left_panel || cfg.default_tree_select;
         let right_visible = cfg.right_panel;
         let theme_choice = cfg.theme;
         let wave_view = cx.new(|cx| WaveView::new(lang, cx));
@@ -925,6 +953,11 @@ impl Shell {
             stats_view: None,
             prompt_dialog: None,
             prompt_action: None,
+            item_picker: None,
+            item_picker_candidates: Vec::new(),
+            circuit_props_dialog: None,
+            atf_dialog: None,
+            optimizer_dialog: None,
             measurement_ordering: Vec::new(),
             toolchain: None,
             toolchain_menu: None,
@@ -979,8 +1012,26 @@ impl Shell {
 
     fn apply_canvas_grid(&self, cx: &mut Context<Self>) {
         let show = self.config.show_grid;
-        self.canvas
-            .update(cx, |c, cx| c.set_show_grid(show, true, cx));
+        let font_scale = self.config.effective_font_scale();
+        let show_wire_width = self.config.show_wire_width;
+        let ieee = self.config.ieee_shapes;
+        let thin = self.config.thin_lines;
+        let mac = self.config.mac_mouse;
+        let snap = self.config.snap_to_grid;
+        let wheel = self.config.wheel_zoom;
+        let pin_names = self.config.show_pin_names;
+        self.canvas.update(cx, |c, cx| {
+            c.set_show_grid(show, true, cx);
+            c.set_view_options(font_scale, show_wire_width, ieee, thin, mac, cx);
+            c.set_edit_options(snap, wheel, pin_names, cx);
+        });
+    }
+
+    fn wire_widths(&self) -> Vec<Option<u32>> {
+        self.sim
+            .as_ref()
+            .map(|s| s.wire_widths())
+            .unwrap_or_default()
     }
 
     fn wire_levels(&self) -> Vec<Option<u8>> {
@@ -997,8 +1048,11 @@ impl Shell {
 
     fn refresh_canvas_levels(&mut self, cx: &mut Context<Self>) {
         let levels = self.wire_levels();
-        self.canvas
-            .update(cx, |c, cx| c.set_wire_levels(levels, cx));
+        let widths = self.wire_widths();
+        self.canvas.update(cx, |c, cx| {
+            c.set_wire_levels(levels, cx);
+            c.set_wire_widths(widths, cx);
+        });
     }
 
     fn rebuild_sim(&mut self, cx: &mut Context<Self>) {
@@ -1174,8 +1228,21 @@ impl Shell {
             && idx < self.doc.circuit().elements.len()
             && self.doc.circuit().elements[idx].attributes.label() != text
         {
-            let _ = self.doc.set_element_label(idx, &text);
-            self.after_doc_edit(cx);
+            let el = &self.doc.circuit().elements[idx];
+            if el.element_name == "Tunnel" {
+                let old = el.attributes.string("NetName");
+                let rename_labels = self.config.rename_tunnels;
+                if self
+                    .doc
+                    .rename_tunnel_with_labels(&old, &text, rename_labels)
+                    .is_ok()
+                {
+                    self.after_doc_edit(cx);
+                }
+            } else {
+                let _ = self.doc.set_element_label(idx, &text);
+                self.after_doc_edit(cx);
+            }
         }
         cx.notify();
     }
@@ -1207,8 +1274,10 @@ impl Shell {
                 let _ = config::save(&self.config);
                 self.sim_library =
                     build_sim_library(self.doc.path.as_deref(), &self.extra_lib_dirs);
-                self.library_circuits =
-                    scan_library_dirs(&default_library_dirs(self.doc.path.as_deref()));
+                self.library_circuits = scan_library_dirs(&library_dirs_with_extra(
+                    self.doc.path.as_deref(),
+                    self.config.library_path_buf().as_deref(),
+                ));
                 self.tool = CanvasTool::Select;
                 self.rebuild_sim(cx);
                 let scene = build_scene(self.doc.circuit(), &self.sim_library);
@@ -1301,6 +1370,10 @@ impl Shell {
             || self.graph_view.is_some()
             || self.stats_view.is_some()
             || self.prompt_dialog.is_some()
+            || self.item_picker.is_some()
+            || self.circuit_props_dialog.is_some()
+            || self.atf_dialog.is_some()
+            || self.optimizer_dialog.is_some()
     }
 
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1334,6 +1407,11 @@ impl Shell {
         self.stats_view = None;
         self.prompt_dialog = None;
         self.prompt_action = None;
+        self.item_picker = None;
+        self.item_picker_candidates.clear();
+        self.circuit_props_dialog = None;
+        self.atf_dialog = None;
+        self.optimizer_dialog = None;
         self.save_peripheral_config(cx);
         self.canvas.update(cx, |c, cx| c.clear_highlights(cx));
         self.open_menu = None;
@@ -1382,6 +1460,201 @@ impl Shell {
         cx.notify();
     }
 
+    fn open_item_picker(&mut self, candidates: Vec<usize>, cx: &mut Context<Self>) {
+        if candidates.is_empty() {
+            return;
+        }
+        let lang = self.lang;
+        let items: Vec<String> = candidates
+            .iter()
+            .map(|&i| {
+                let el = &self.doc.circuit().elements[i];
+                let label = el.attributes.label();
+                let name = localized_element_name(lang, &el.element_name, &el.element_name);
+                if label.is_empty() {
+                    format!("{name} ({}, {})", el.pos.0, el.pos.1)
+                } else {
+                    format!("{name} · {label} ({}, {})", el.pos.0, el.pos.1)
+                }
+            })
+            .collect();
+        let title = t(lang, "item_picker.title").to_string();
+        let dlg = cx.new(|cx| ItemPickerDialog::new(lang, title, items, cx));
+        let sub = cx.subscribe(
+            &dlg,
+            |this: &mut Self, _d, ev: &ItemPickerEvent, cx| match ev {
+                ItemPickerEvent::Close => {
+                    this.item_picker = None;
+                    this.item_picker_candidates.clear();
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+                ItemPickerEvent::Picked(index) => {
+                    let picked = this.item_picker_candidates.get(*index).copied();
+                    this.item_picker = None;
+                    this.item_picker_candidates.clear();
+                    if let Some(element) = picked {
+                        this.selected_elements = vec![element];
+                        this.selected_wires.clear();
+                        this.canvas.update(cx, |c, cx| {
+                            c.set_selection(vec![element], Vec::new(), cx);
+                        });
+                        this.sync_label_input(cx);
+                    }
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.item_picker_candidates = candidates;
+        self.item_picker = Some(dlg);
+        cx.notify();
+    }
+
+    fn open_optimizer_dialog(&mut self, fsm: digital_fsm::Fsm, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        if let Err(err) = digital_fsm::Optimizer::new(&fsm) {
+            self.show_toast(err.to_string(), ToastTone::Warn, cx);
+            return;
+        }
+        let dlg = cx.new(|cx| OptimizerDialog::new(lang, fsm, cx).expect("optimizer validated"));
+        let sub = cx.subscribe(
+            &dlg,
+            |this: &mut Self, _d, ev: &OptimizerDialogEvent, cx| match ev {
+                OptimizerDialogEvent::Close => {
+                    this.optimizer_dialog = None;
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+                OptimizerDialogEvent::Apply { fsm } => {
+                    if let Some(v) = &this.fsm_view {
+                        let fsm = (**fsm).clone();
+                        v.update(cx, |v, cx| v.apply_optimized_fsm(fsm, cx));
+                        this.show_toast(t(this.lang, "fsm.optimized"), ToastTone::Ok, cx);
+                    }
+                    this.optimizer_dialog = None;
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.optimizer_dialog = Some(dlg);
+        cx.notify();
+    }
+
+    fn open_circuit_props(&mut self, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        let circuit = self.doc.circuit().clone();
+        let dlg = cx.new(|cx| CircuitPropsDialog::new(lang, &circuit, cx));
+        let sub = cx.subscribe(
+            &dlg,
+            |this: &mut Self, _d, ev: &CircuitPropsEvent, cx| match ev {
+                CircuitPropsEvent::Close => {
+                    this.circuit_props_dialog = None;
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+                CircuitPropsEvent::Apply { changes } => {
+                    let mut ok = true;
+                    for (key, value) in changes {
+                        let res = match value {
+                            Some(v) => this.doc.set_circuit_attribute(key, v.clone()),
+                            None => this.doc.remove_circuit_attribute(key),
+                        };
+                        if res.is_err() {
+                            ok = false;
+                        }
+                    }
+                    if ok {
+                        this.after_doc_edit(cx);
+                        this.show_toast(
+                            t(this.lang, "toast.circuit_props_applied"),
+                            ToastTone::Ok,
+                            cx,
+                        );
+                    }
+                    this.circuit_props_dialog = None;
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.circuit_props_dialog = Some(dlg);
+        cx.notify();
+    }
+
+    fn open_atf_export(&mut self, cx: &mut Context<Self>) {
+        let lang = self.lang;
+        let Some(table) = self.truth_table_for_export(cx) else {
+            self.show_toast(t(lang, "atf.no_table"), ToastTone::Warn, cx);
+            return;
+        };
+        let dir = self
+            .doc
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let name = self
+            .doc
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "project".to_string());
+        let mut state = AtfExportState::new(dir, name);
+        state.atmisp_path = self.config.toolchain_config.clone();
+        let dlg = cx.new(|cx| AtfDialog::new(lang, table, state, cx));
+        let sub = cx.subscribe(
+            &dlg,
+            |this: &mut Self, _d, ev: &AtfDialogEvent, cx| match ev {
+                AtfDialogEvent::Close => {
+                    this.atf_dialog = None;
+                    this.refocus_canvas = true;
+                    cx.notify();
+                }
+                AtfDialogEvent::StartAtmisp {
+                    program,
+                    args,
+                    working_dir,
+                } => {
+                    match std::process::Command::new(program)
+                        .args(args)
+                        .current_dir(working_dir)
+                        .spawn()
+                    {
+                        Ok(_) => {
+                            this.show_toast(t(this.lang, "atf.atmisp_started"), ToastTone::Ok, cx)
+                        }
+                        Err(err) => this.show_toast(
+                            format!("{}: {err}", t(this.lang, "atf.atmisp_failed")),
+                            ToastTone::Err,
+                            cx,
+                        ),
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.atf_dialog = Some(dlg);
+        cx.notify();
+    }
+
+    fn truth_table_for_export(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<digital_analysis::TruthTable> {
+        if let Some(v) = &self.truth_view {
+            return Some(v.read(cx).to_truth_table());
+        }
+        digital_analysis::analyse_truth_table(self.doc.circuit(), &self.sim_library).ok()
+    }
+
     fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.overlay_seq = self.overlay_seq.wrapping_add(1);
         self.palette_dialog = None;
@@ -1414,7 +1687,32 @@ impl Shell {
                     if this.config.apply_setting(key, value) {
                         let _ = config::save(&this.config);
                         match *key {
-                            "show_grid" => this.apply_canvas_grid(cx),
+                            "font_scale" => {
+                                Theme::set_font_scale(cx, this.config.effective_font_scale());
+                                this.apply_canvas_grid(cx);
+                            }
+                            "show_grid" | "show_wire_width" | "ieee_shapes" | "thin_lines"
+                            | "mac_mouse" | "snap_to_grid" | "wheel_zoom" | "show_pin_names" => {
+                                this.apply_canvas_grid(cx)
+                            }
+                            "library_path" => {
+                                this.sim_library = build_sim_library(
+                                    this.doc.path.as_deref(),
+                                    &this.extra_lib_dirs,
+                                );
+                                this.library_circuits =
+                                    scan_library_dirs(&library_dirs_with_extra(
+                                        this.doc.path.as_deref(),
+                                        this.config.library_path_buf().as_deref(),
+                                    ));
+                                this.after_doc_edit(cx);
+                            }
+                            "experimental_mode" => {
+                                let on = this.config.experimental_mode;
+                                if let Some(v) = &this.fsm_view {
+                                    v.update(cx, |v, cx| v.set_experimental(on, cx));
+                                }
+                            }
                             "max_steps" | "oscillation_recovery" => {
                                 if let Some(s) = &mut this.sim {
                                     s.model_mut().set_recover_from_oscillation(
@@ -2554,7 +2852,14 @@ impl Shell {
                 self.sync_label_input(cx);
             }
             CanvasEvent::MoveElements { indices, dx, dy } => {
-                if self.doc.move_elements(indices, *dx, *dy).is_ok() {
+                let swapped = if indices.len() == 1 {
+                    self.doc
+                        .swap_elements_on_overlap(indices[0], *dx, *dy)
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+                if swapped || self.doc.move_elements(indices, *dx, *dy).is_ok() {
                     self.after_doc_edit(cx);
                 }
             }
@@ -2606,6 +2911,9 @@ impl Shell {
                 }
                 self.set_tool(CanvasTool::Select, cx);
             }
+            CanvasEvent::PickElement { candidates } => {
+                self.open_item_picker(candidates.clone(), cx);
+            }
             CanvasEvent::PlaceElement { element_name, x, y } => {
                 self.place_element_at(element_name, (*x, *y), cx);
                 self.set_tool(CanvasTool::Select, cx);
@@ -2629,6 +2937,9 @@ impl Shell {
             .map(|(k, v)| (k, default_attr_to_value(&v)))
             .collect();
         let idx = self.doc.add_element(name, pos, &attrs);
+        if self.config.auto_wire && idx != usize::MAX {
+            let _ = self.doc.auto_wire_placed_element(idx);
+        }
         self.selected_elements = vec![idx];
         self.selected_wires.clear();
         self.canvas.update(cx, |c, cx| {
@@ -2838,7 +3149,10 @@ impl Shell {
                     self.selected_elements.clear();
                     self.selected_wires.clear();
                     self.sim_library = build_sim_library(None, &self.extra_lib_dirs);
-                    self.library_circuits = scan_library_dirs(&default_library_dirs(None));
+                    self.library_circuits = scan_library_dirs(&library_dirs_with_extra(
+                        None,
+                        self.config.library_path_buf().as_deref(),
+                    ));
                     self.after_doc_edit(cx);
                     self.canvas.update(cx, |c, cx| c.reset_zoom(cx));
                 }
@@ -2889,7 +3203,11 @@ impl Shell {
             C::Paste => {
                 let frag = clipboard::paste_fragment().or_else(|| self.clipboard.clone());
                 if let Some(frag) = frag {
-                    let indices = self.doc.paste(&frag, (20, 20));
+                    let indices = if self.config.rename_tunnels {
+                        self.doc.paste_renaming_labels(&frag, (20, 20))
+                    } else {
+                        self.doc.paste(&frag, (20, 20))
+                    };
                     self.selected_elements = indices.clone();
                     self.selected_wires.clear();
                     self.canvas.update(cx, |c, cx| {
@@ -2992,19 +3310,69 @@ impl Shell {
             }
             C::PlaceTunnel => self.start_place("Tunnel".to_string(), cx),
             C::ProgramElement => {
-                if let Some(&idx) = self.selected_elements.first()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Hex", &["hex", "txt"])
-                        .pick_file()
-                    && let Ok(text) = std::fs::read_to_string(&path)
-                {
-                    let data = hex_file_to_data(&text);
-                    let _ = self
-                        .doc
-                        .set_element_attribute(idx, "Data", AttrValue::Text(data));
+                let mut changed = 0;
+                for &idx in &self.selected_elements {
+                    if let Ok(Some(_)) = self.doc.program_element(idx) {
+                        changed += 1;
+                    }
+                }
+                if changed > 0 {
                     self.after_doc_edit(cx);
+                    self.show_toast(t(self.lang, "toast.programmed"), ToastTone::Info, cx);
                 }
             }
+            C::RestoreFuses => match self.doc.restore_all_fuses() {
+                Ok(count) => {
+                    if count > 0 {
+                        self.after_doc_edit(cx);
+                    }
+                    let msg = format_placeholders(
+                        t(self.lang, "toast.fuses_restored"),
+                        &[&count.to_string()],
+                    );
+                    self.show_toast(msg, ToastTone::Info, cx);
+                }
+                Err(err) => self.show_toast(err, ToastTone::Warn, cx),
+            },
+            C::InsertAsNew => {
+                if let Some(text) = clipboard::paste_text()
+                    && digital_rs::document::parse_clipboard_circuit(&text).is_ok()
+                {
+                    let xml = text.clone();
+                    let extra = self.extra_lib_dirs.clone();
+                    let bounds = clamped_window_bounds(cx, 1440.0, 900.0);
+                    cx.open_window(
+                        WindowOptions {
+                            window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            titlebar: Some(TitlebarOptions {
+                                title: Some("Digital-RS".into()),
+                                appears_transparent: true,
+                                traffic_light_position: None,
+                            }),
+                            window_min_size: Some(size(px(1080.), px(680.))),
+                            ..Default::default()
+                        },
+                        move |window, cx| {
+                            let xml = xml.clone();
+                            let extra = extra.clone();
+                            cx.new(|cx| {
+                                let mut shell = Shell::new(None, extra, false, window, cx);
+                                if let Ok(doc) = SchematicDocument::from_xml(&xml) {
+                                    shell.doc = doc;
+                                    shell.after_doc_edit(cx);
+                                }
+                                shell
+                            })
+                        },
+                    )
+                    .detach_and_log_err(cx);
+                    self.show_toast(t(self.lang, "toast.pasted_new_window"), ToastTone::Ok, cx);
+                } else {
+                    self.show_toast(t(self.lang, "toast.clipboard_empty"), ToastTone::Warn, cx);
+                }
+            }
+            C::CircuitProps => self.open_circuit_props(cx),
+            C::AtfExport => self.open_atf_export(cx),
             C::Run => {
                 if self.sim.is_none() {
                     self.rebuild_sim(cx);
@@ -3572,6 +3940,9 @@ impl Shell {
                     let table = fsm_table_to_analysis(tt);
                     this.open_truth_table_with(Some(table), cx);
                 }
+                FsmViewEvent::OpenOptimizer(fsm) => {
+                    this.open_optimizer_dialog((**fsm).clone(), cx);
+                }
                 FsmViewEvent::CounterCircuit(xml) => match SchematicDocument::from_xml(xml) {
                     Ok(doc) => {
                         this.doc = doc;
@@ -3587,6 +3958,8 @@ impl Shell {
             },
         );
         self._subscriptions.push(sub);
+        let experimental = self.config.experimental_mode;
+        view.update(cx, |v, cx| v.set_experimental(experimental, cx));
         self.fsm_view = Some(view);
         self.focus_overlay = true;
         cx.notify();
@@ -3765,7 +4138,7 @@ impl Shell {
                 window_min_size: Some(size(px(1080.), px(680.))),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Shell::new(path, extra, window, cx)),
+            move |window, cx| cx.new(|cx| Shell::new(path, extra, false, window, cx)),
         )
         .detach_and_log_err(cx);
     }
@@ -4103,7 +4476,11 @@ impl Shell {
         let key = hover_key(id);
         let hovered = self.hovered == Some(key);
         let base_bg = skin::alpha(tk.ink, 0.0);
-        let hover_bg = skin::alpha(tk.ink, 0.06);
+        let hover_bg = if skin::is_modern(&theme) {
+            skin::mix(tk.glass, tk.glass_rim, 0.35)
+        } else {
+            skin::alpha(tk.ink, 0.06)
+        };
         let el = div()
             .id(id)
             .w(px(26.))
@@ -4111,7 +4488,7 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(theme.radii.sm))
+            .rounded(px(theme.radii.xl))
             .bg(base_bg)
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
@@ -4153,7 +4530,9 @@ impl Shell {
             .items_center()
             .justify_center()
             .gap(px(1.))
-            .rounded(px(theme.radii.sm))
+            .rounded(px(theme.radii.xl))
+            .border_1()
+            .border_color(s.border)
             .bg(s.bg)
             .text_color(s.fg)
             .cursor_pointer()
@@ -4182,7 +4561,11 @@ impl Shell {
         let key = hover_key(id);
         let hovered = self.hovered == Some(key);
         let base_bg = skin::alpha(tk.ink, 0.0);
-        let hover_bg = skin::alpha(tk.ink, 0.06);
+        let hover_bg = if skin::is_modern(&theme) {
+            skin::mix(tk.glass, tk.glass_rim, 0.35)
+        } else {
+            skin::alpha(tk.ink, 0.06)
+        };
         let el = div()
             .id(id)
             .w(px(theme.layout.control))
@@ -4190,7 +4573,7 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(theme.radii.sm))
+            .rounded(px(theme.radii.xl))
             .bg(base_bg)
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
@@ -4222,19 +4605,22 @@ impl Shell {
         let key = hover_key(id);
         let hovered = self.hovered == Some(key);
         let active = self.view_mode == mode;
+        let glass = skin::is_modern(&theme);
         let base_bg = if active {
-            tk.raised
+            if glass { tk.glass_strong } else { tk.raised }
         } else {
             skin::alpha(tk.raised, 0.0)
         };
         let base_fg = if active { tk.ink } else { tk.ink2 };
         let base_border = if active {
-            tk.line
+            if glass { tk.glass_border } else { tk.line }
         } else {
             skin::alpha(tk.line, 0.0)
         };
         let hover_bg = if active {
-            tk.raised
+            if glass { tk.glass_strong } else { tk.raised }
+        } else if glass {
+            skin::mix(tk.glass, tk.glass_rim, 0.30)
         } else {
             skin::alpha(tk.ink, 0.06)
         };
@@ -4247,7 +4633,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(5.))
-            .rounded(px(theme.radii.sm - 1.0))
+            .rounded(px(theme.radii.xl))
             .border_1()
             .bg(base_bg)
             .border_color(base_border)
@@ -4273,7 +4659,11 @@ impl Shell {
             .child(icon(icon_name, 13.0, base_fg))
             .child(label);
         let el = if active {
-            el.shadow(skin::shadow_sm(&theme))
+            el.shadow(if glass {
+                skin::glass_shadows(&theme)
+            } else {
+                skin::shadow_sm(&theme)
+            })
         } else {
             el
         };
@@ -4425,19 +4815,24 @@ impl Shell {
 
         let switcher_key = hover_key("theme-switcher");
         let switcher_hovered = self.hovered == Some(switcher_key);
-        let switcher_bg = tk.raised;
+        let glass = skin::is_modern(&theme);
+        let switcher_bg = if glass { tk.glass } else { tk.raised };
         let switcher = div()
             .id("theme-switcher")
             .flex()
             .items_center()
             .gap(px(6.))
             .h(px(26.))
-            .px(px(8.))
-            .rounded(px(theme.radii.sm))
+            .px(px(10.))
+            .rounded(px(theme.radii.xl))
             .border_1()
             .bg(switcher_bg)
-            .border_color(tk.line)
-            .shadow(skin::shadow_sm(&theme))
+            .border_color(if glass { tk.glass_border } else { tk.line })
+            .shadow(if glass {
+                skin::glass_shadows(&theme)
+            } else {
+                skin::shadow_sm(&theme)
+            })
             .text_size(px(theme.sizes.xs))
             .font_weight(FontWeight::MEDIUM)
             .text_color(tk.ink)
@@ -4460,28 +4855,36 @@ impl Shell {
             switcher_key,
             switcher_hovered,
             switcher_bg,
-            tk.hover,
-            tk.line,
-            tk.line_strong,
+            if glass {
+                skin::mix(tk.glass, tk.glass_rim, 0.35)
+            } else {
+                tk.hover
+            },
+            if glass { tk.glass_border } else { tk.line },
+            if glass { tk.glass_rim } else { tk.line_strong },
             tk.ink,
             tk.ink,
         );
 
         let lang_key = hover_key("lang-switch");
         let lang_hovered = self.hovered == Some(lang_key);
-        let lang_bg = tk.raised;
+        let lang_bg = if glass { tk.glass } else { tk.raised };
         let lang_btn = div()
             .id("lang-switch")
             .h(px(26.))
-            .px(px(8.))
+            .px(px(10.))
             .flex()
             .items_center()
             .gap(px(5.))
-            .rounded(px(theme.radii.sm))
+            .rounded(px(theme.radii.xl))
             .border_1()
             .bg(lang_bg)
-            .border_color(tk.line)
-            .shadow(skin::shadow_sm(&theme))
+            .border_color(if glass { tk.glass_border } else { tk.line })
+            .shadow(if glass {
+                skin::glass_shadows(&theme)
+            } else {
+                skin::shadow_sm(&theme)
+            })
             .text_size(px(theme.sizes.xs))
             .font_weight(FontWeight::MEDIUM)
             .text_color(tk.ink2)
@@ -4500,72 +4903,87 @@ impl Shell {
             lang_key,
             lang_hovered,
             lang_bg,
-            tk.hover,
-            tk.line,
-            tk.line_strong,
+            if glass {
+                skin::mix(tk.glass, tk.glass_rim, 0.35)
+            } else {
+                tk.hover
+            },
+            if glass { tk.glass_border } else { tk.line },
+            if glass { tk.glass_rim } else { tk.line_strong },
             tk.ink2,
             tk.ink,
         );
 
-        div()
+        let mut bar = div()
             .flex()
             .items_center()
             .justify_between()
             .w_full()
             .h(px(theme.layout.titlebar))
             .px(px(theme.sizes.sm))
-            .gap(px(theme.radii.sm))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme.radii.sm))
-                    .flex_shrink_0()
-                    .child(menus),
-            )
-            .child(
-                div()
-                    .id("titlebar-drag")
-                    .window_control_area(WindowControlArea::Drag)
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(px(theme.sizes.sm))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.ink)
-                            .child(doc_title(&self.doc, lang)),
-                    ),
-            )
-            .child({
-                let theme_btn_bounds = self.theme_btn_bounds.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .flex_shrink_0()
-                    .child(self.title_icon_button(
-                        "title-palette",
-                        "command",
-                        CommandId::CommandPalette,
-                        cx,
-                    ))
-                    .child(self.title_icon_button(
-                        "title-settings",
-                        "gearshape",
-                        CommandId::Settings,
-                        cx,
-                    ))
-                    .child(switcher)
-                    .child(lang_btn)
-                    .child(lights)
-                    .on_children_prepainted(move |bounds, _window, _cx| {
-                        *theme_btn_bounds.borrow_mut() = bounds.get(2).copied();
-                    })
-            })
+            .gap(px(theme.radii.sm));
+        if skin::is_modern(&theme) {
+            bar = bar
+                .mx(px(theme.radii.sm))
+                .mt(px(theme.radii.sm))
+                .w_full()
+                .rounded(px(theme.radii.lg))
+                .bg(skin::glass_fill(&theme, false))
+                .border_1()
+                .border_color(skin::alpha(tk.glass_border, 0.9))
+                .shadow(skin::glass_shadows(&theme));
+        }
+        bar.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme.radii.sm))
+                .flex_shrink_0()
+                .child(menus),
+        )
+        .child(
+            div()
+                .id("titlebar-drag")
+                .window_control_area(WindowControlArea::Drag)
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(theme.sizes.sm))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.ink)
+                        .child(doc_title(&self.doc, lang)),
+                ),
+        )
+        .child({
+            let theme_btn_bounds = self.theme_btn_bounds.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .flex_shrink_0()
+                .child(self.title_icon_button(
+                    "title-palette",
+                    "command",
+                    CommandId::CommandPalette,
+                    cx,
+                ))
+                .child(self.title_icon_button(
+                    "title-settings",
+                    "gearshape",
+                    CommandId::Settings,
+                    cx,
+                ))
+                .child(switcher)
+                .child(lang_btn)
+                .child(lights)
+                .on_children_prepainted(move |bounds, _window, _cx| {
+                    *theme_btn_bounds.borrow_mut() = bounds.get(2).copied();
+                })
+        })
     }
     fn render_menu_dropdown(&self, idx: usize, cx: &mut Context<Self>) -> Option<Div> {
         let menu = MENUS.get(idx)?;
@@ -5040,27 +5458,30 @@ impl Shell {
             tk.ink,
         );
 
+        let glass = skin::is_modern(&theme);
         div()
             .flex()
             .items_center()
             .w_full()
             .h(px(theme.layout.tabbar))
-            .px(px(8.))
+            .px(px(theme.radii.md))
             .gap(px(4.))
-            .border_b_1()
-            .border_color(tk.line)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .h(px(theme.layout.tabbar - 6.0))
-                    .px(px(10.))
-                    .rounded(px(theme.radii.sm))
-                    .bg(tk.surface)
+                    .px(px(12.))
+                    .rounded(px(theme.radii.xl))
+                    .bg(if glass { tk.glass } else { tk.surface })
                     .border_1()
-                    .border_color(tk.line)
-                    .shadow(skin::shadow_sm(&theme))
+                    .border_color(if glass { tk.glass_border } else { tk.line })
+                    .shadow(if glass {
+                        skin::glass_shadows(&theme)
+                    } else {
+                        skin::shadow_sm(&theme)
+                    })
                     .text_size(px(theme.sizes.xs))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tk.ink)
@@ -5094,6 +5515,14 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(2.))
+            .child(self.tool_button(
+                "tb-new",
+                "doc.badge.plus",
+                t(lang, "toolbar.new"),
+                BtnKind::Ghost,
+                CommandId::New,
+                cx,
+            ))
             .child(self.tool_button(
                 "tb-open",
                 "folder",
@@ -5158,8 +5587,18 @@ impl Shell {
             .items_center()
             .gap(px(2.))
             .p(px(2.))
-            .rounded(px(theme.radii.sm + 2.0))
-            .bg(skin::alpha(tk.ink, 0.06))
+            .rounded(px(theme.radii.xl))
+            .border_1()
+            .border_color(if skin::is_modern(&theme) {
+                tk.glass_border
+            } else {
+                skin::alpha(tk.line, 0.0)
+            })
+            .bg(if skin::is_modern(&theme) {
+                skin::alpha(tk.glass, 0.55)
+            } else {
+                skin::alpha(tk.ink, 0.06)
+            })
             .child(self.view_button(
                 "view-schematic",
                 "square.on.square",
@@ -5245,21 +5684,88 @@ impl Shell {
                 BtnKind::Ghost,
                 CommandId::Fit,
                 cx,
+            ))
+            .child(sep())
+            .child(self.tool_button(
+                "tb-tests",
+                "checkmark.circle",
+                t(lang, "toolbar.tests_run"),
+                BtnKind::Ghost,
+                CommandId::RunTests,
+                cx,
+            ))
+            .child(self.tool_button(
+                "tb-table",
+                "tablecells",
+                t(lang, "toolbar.data_table"),
+                BtnKind::Ghost,
+                CommandId::DataTable,
+                cx,
+            ))
+            .child(self.tool_button(
+                "tb-truth",
+                "grid",
+                t(lang, "toolbar.truth_table"),
+                BtnKind::Ghost,
+                CommandId::TruthTable,
+                cx,
+            ))
+            .child(self.tool_button(
+                "tb-graph",
+                "waveform",
+                t(lang, "toolbar.data_graph"),
+                BtnKind::Ghost,
+                CommandId::DataGraph,
+                cx,
+            ))
+            .child(sep())
+            .child(self.tool_button(
+                "tb-demo",
+                "rectangle.portrait.and.arrow.right",
+                t(lang, "toolbar.demo"),
+                if self.demo_mode {
+                    BtnKind::ToolActive
+                } else {
+                    BtnKind::Ghost
+                },
+                CommandId::DemoMode,
+                cx,
+            ))
+            .child(self.tool_button(
+                "tb-tree",
+                "sidebar.left",
+                t(lang, "toolbar.tree"),
+                if self.left_visible {
+                    BtnKind::ToolActive
+                } else {
+                    BtnKind::Ghost
+                },
+                CommandId::ToggleLeftPanel,
+                cx,
             ));
 
-        div()
+        let mut bar = div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(theme.radii.sm))
             .w_full()
             .h(px(theme.layout.toolbar))
-            .px(px(theme.sizes.sm))
-            .border_b_1()
-            .border_color(tk.line)
-            .child(left)
-            .child(view_seg)
-            .child(right)
+            .px(px(theme.sizes.sm));
+        if skin::is_modern(&theme) {
+            bar = bar
+                .mx(px(theme.radii.sm))
+                .mb(px(theme.radii.xs))
+                .w_full()
+                .rounded(px(theme.radii.lg))
+                .bg(skin::glass_fill(&theme, false))
+                .border_1()
+                .border_color(skin::alpha(tk.glass_border, 0.9))
+                .shadow(skin::glass_shadows(&theme));
+        } else {
+            bar = bar.border_b_1().border_color(tk.line);
+        }
+        bar.child(left).child(view_seg).child(right)
     }
 
     fn render_library_section(
@@ -5482,10 +5988,10 @@ impl Shell {
                             .flex()
                             .items_center()
                             .rounded(px(theme.radii.xl))
-                            .bg(skin::alpha(tk.glass_strong, 0.9))
+                            .bg(skin::glass_fill(&theme, true))
                             .border_1()
                             .border_color(tk.glass_border)
-                            .shadow(skin::shadow_sm(&theme))
+                            .shadow(skin::glass_shadows(&theme))
                             .text_size(px(theme.sizes.xs))
                             .text_color(tk.ink2)
                             .child(format!(
@@ -5504,10 +6010,10 @@ impl Shell {
                             .flex()
                             .items_center()
                             .rounded(px(theme.radii.xl))
-                            .bg(skin::alpha(tk.glass_strong, 0.9))
+                            .bg(skin::glass_fill(&theme, true))
                             .border_1()
                             .border_color(tk.glass_border)
-                            .shadow(skin::shadow_sm(&theme))
+                            .shadow(skin::glass_shadows(&theme))
                             .text_size(px(theme.sizes.xs))
                             .text_color(tk.ink2)
                             .child(format!(
@@ -5599,6 +6105,28 @@ impl Shell {
                         &theme,
                         false,
                     ));
+                if el.element_name.ends_with(".dig") {
+                    let open_key = hover_key("open-subcircuit");
+                    let open_hovered = self.hovered == Some(open_key);
+                    let open = div()
+                        .id("open-subcircuit")
+                        .on_hover(self.hover_listener(cx, open_key))
+                        .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+                            if let Some(&idx) = this.selected_elements.first()
+                                && let Some(path) = this.doc.subcircuit_source_path(idx)
+                            {
+                                this.open_document_path(&path, window, cx);
+                            }
+                        }))
+                        .child(t(lang, "attr.open_circuit"));
+                    body = body.child(div().px(px(theme.sizes.sm)).child(styled_button(
+                        open,
+                        open_key,
+                        &theme,
+                        BtnKind::Secondary,
+                        open_hovered,
+                    )));
+                }
                 let apply_key = hover_key("apply-label");
                 let apply_hovered = self.hovered == Some(apply_key);
                 let apply = div()
@@ -5820,65 +6348,76 @@ impl Shell {
         };
         let sep = || div().text_color(tk.ink3).child("\u{00b7}");
 
-        div()
+        let mut bar = div()
             .flex()
             .items_center()
             .justify_between()
             .w_full()
             .h(px(theme.layout.status))
             .px(px(theme.sizes.sm + 2.0))
-            .border_t_1()
-            .border_color(tk.line)
             .text_size(px(theme.sizes.xs))
-            .text_color(tk.ink2)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .when(running, |d| {
-                                d.child(skin::pulse_dot("status-pulse", dot_color, 6.0))
-                            })
-                            .when(!running, |d| {
-                                d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color))
-                            })
-                            .child(status_msg),
-                    )
-                    .child(sep())
-                    .child(format!(
-                        "{} {}",
-                        t(lang, "status.elements"),
-                        self.doc.circuit().elements.len()
-                    ))
-                    .child(sep())
-                    .child(format!(
-                        "{} {}",
-                        t(lang, "status.wires"),
-                        self.doc.circuit().wires.len()
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(format!(
-                        "{} {}",
-                        t(lang, "status.theme"),
-                        t(lang, theme_key_for(Theme::of(cx).id))
-                    ))
-                    .child(sep())
-                    .child(format!(
-                        "{} {}",
-                        t(lang, "status.language"),
-                        self.lang.name()
-                    )),
-            )
+            .text_color(tk.ink2);
+        if skin::is_modern(&theme) {
+            bar = bar
+                .mx(px(theme.radii.sm))
+                .mb(px(theme.radii.sm))
+                .w_full()
+                .rounded(px(theme.radii.xl))
+                .bg(skin::glass_fill(&theme, false))
+                .border_1()
+                .border_color(skin::alpha(tk.glass_border, 0.9))
+                .shadow(skin::glass_shadows(&theme));
+        } else {
+            bar = bar.border_t_1().border_color(tk.line);
+        }
+        bar.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .when(running, |d| {
+                            d.child(skin::pulse_dot("status-pulse", dot_color, 6.0))
+                        })
+                        .when(!running, |d| {
+                            d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color))
+                        })
+                        .child(status_msg),
+                )
+                .child(sep())
+                .child(format!(
+                    "{} {}",
+                    t(lang, "status.elements"),
+                    self.doc.circuit().elements.len()
+                ))
+                .child(sep())
+                .child(format!(
+                    "{} {}",
+                    t(lang, "status.wires"),
+                    self.doc.circuit().wires.len()
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(format!(
+                    "{} {}",
+                    t(lang, "status.theme"),
+                    t(lang, theme_key_for(Theme::of(cx).id))
+                ))
+                .child(sep())
+                .child(format!(
+                    "{} {}",
+                    t(lang, "status.language"),
+                    self.lang.name()
+                )),
+        )
     }
 }
 
@@ -6158,9 +6697,9 @@ impl Render for Shell {
                             .flex_1()
                             .w_full()
                             .min_h(px(0.))
-                            .gap(px(theme.radii.sm))
-                            .px(px(theme.radii.sm))
-                            .pb(px(theme.radii.sm))
+                            .gap(px(theme.radii.md))
+                            .px(px(theme.radii.md))
+                            .pb(px(theme.radii.md))
                             .child(self.render_left_panel(cx))
                             .child(self.render_center(cx))
                             .child(self.render_right_panel(cx)),
@@ -6459,6 +6998,46 @@ impl Render for Shell {
                 skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
                     .into_any_element(),
             );
+        }
+        for (key, element) in [
+            (
+                "item-picker",
+                self.item_picker
+                    .as_ref()
+                    .map(|v| v.clone().into_any_element()),
+            ),
+            (
+                "circuit-props",
+                self.circuit_props_dialog
+                    .as_ref()
+                    .map(|v| v.clone().into_any_element()),
+            ),
+            (
+                "atf-dialog",
+                self.atf_dialog
+                    .as_ref()
+                    .map(|v| v.clone().into_any_element()),
+            ),
+            (
+                "optimizer-dialog",
+                self.optimizer_dialog
+                    .as_ref()
+                    .map(|v| v.clone().into_any_element()),
+            ),
+        ] {
+            if let Some(element) = element {
+                let anim = skin::fade_slide_in(
+                    div().child(element),
+                    hover_key(&format!("{key}-anim-{seq}")),
+                    160,
+                    10.0,
+                );
+                let panel = overlay_scrim(&theme, true).child(anim);
+                overlays.push(
+                    skin::fade_in(panel, hover_key(&format!("scrim-anim-{seq}")), 120)
+                        .into_any_element(),
+                );
+            }
         }
         if let Some(v) = &self.data_table_view {
             let anim = skin::fade_slide_in(

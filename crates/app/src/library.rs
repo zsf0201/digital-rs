@@ -456,9 +456,19 @@ pub fn scan_library_dirs(dirs: &[PathBuf]) -> Vec<LibraryCircuit> {
 /// the document's own folder (primary, so sibling subcircuits resolve), then
 /// `DIGITAL_RS_LIB` entries, then the bundled `<exe>/lib` folder.
 pub fn default_library_dirs(circuit_path: Option<&Path>) -> Vec<PathBuf> {
+    library_dirs_with_extra(circuit_path, None)
+}
+
+/// Like [`default_library_dirs`] but inserts the user-configured library
+/// directory (`SETTINGS_LIBRARY_PATH`, FILE-06) right after the document's
+/// own folder so user circuits take precedence over bundled ones.
+pub fn library_dirs_with_extra(circuit_path: Option<&Path>, extra: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(parent) = circuit_path.and_then(|p| p.parent()) {
         dirs.push(parent.to_path_buf());
+    }
+    if let Some(extra) = extra {
+        dirs.push(extra.to_path_buf());
     }
     if let Some(lib) = std::env::var_os("DIGITAL_RS_LIB") {
         for part in std::env::split_paths(&lib) {

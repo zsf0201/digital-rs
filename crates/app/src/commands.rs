@@ -83,6 +83,11 @@ pub enum CommandId {
     HelpCenter,
     CheckUpdate,
     RemoteControl,
+    // Round 7: remaining gaps
+    RestoreFuses,
+    InsertAsNew,
+    CircuitProps,
+    AtfExport,
     // Round 4: remaining GUI gaps
     NewWindow,
     DemoMode,
@@ -199,6 +204,10 @@ impl CommandId {
         CommandId::RemovePrefix,
         CommandId::RemovePinNumbers,
         CommandId::OrderMeasurements,
+        CommandId::RestoreFuses,
+        CommandId::InsertAsNew,
+        CommandId::CircuitProps,
+        CommandId::AtfExport,
         CommandId::Shortcuts,
         CommandId::About,
         CommandId::ThemeSystem,
@@ -218,9 +227,8 @@ impl CommandId {
             New | Open | Save | SaveAs | Export | ImportSvg | Close | Exit | NewWindow => {
                 CommandGroup::File
             }
-            Undo | Redo | Cut | Copy | Paste | Duplicate | Delete | SelectAll | Find => {
-                CommandGroup::Edit
-            }
+            Undo | Redo | Cut | Copy | Paste | Duplicate | Delete | SelectAll | Find
+            | InsertAsNew | CircuitProps => CommandGroup::Edit,
             ZoomIn | ZoomOut | Fit | ResetZoom | ShowGrid | ToggleLeftPanel | ToggleRightPanel
             | ViewSchematic | ViewWaveform | ViewTests | DemoMode | RunTests | TestRunner
             | DataTable | DataGraph => CommandGroup::View,
@@ -228,7 +236,9 @@ impl CommandId {
             | SplitWire | PlaceTunnel | PipetteCopy | PipetteReplace | ProgramElement
             | ToggleLock | TestEditor | ExpressionDialog | CustomShape | GenericArgs
             | Peripherals | NumberingWizard | LabelPins | AddPrefix | RemovePrefix
-            | RemovePinNumbers | OrderMeasurements | Toolchain => CommandGroup::Tools,
+            | RemovePinNumbers | OrderMeasurements | Toolchain | RestoreFuses | AtfExport => {
+                CommandGroup::Tools
+            }
             Run | Stop | Step | ResetSim | ClockStep | RunToBreak | RunMicro | FastForward
             | ToggleBreakpoint => CommandGroup::Simulation,
             CommandPalette | Settings | Shortcuts | About | SwitchLanguage | FsmEditor
@@ -327,6 +337,10 @@ impl CommandId {
             RemovePrefix => "cmd.remove_prefix",
             RemovePinNumbers => "cmd.remove_pin_numbers",
             OrderMeasurements => "cmd.order_measurements",
+            RestoreFuses => "cmd.restore_fuses",
+            InsertAsNew => "cmd.insert_as_new",
+            CircuitProps => "cmd.circuit_props",
+            AtfExport => "cmd.atf_export",
             ThemeSystem => "settings.theme_system",
             ThemeClearLight => "theme.clear_light",
             ThemeClearDark => "theme.clear_dark",
@@ -432,6 +446,10 @@ impl CommandId {
             RemovePrefix => "remove prefix label",
             RemovePinNumbers => "remove pin numbers",
             OrderMeasurements => "order measurements probe columns",
+            RestoreFuses => "restore all fuses reset fuse blown",
+            InsertAsNew => "paste as new window insert as new clipboard",
+            CircuitProps => "circuit properties attributes shape type rom preload",
+            AtfExport => "atf150x cupl chn pl tt2 fitter atmisp export pld",
             ThemeSystem => "theme system auto",
             ThemeClearLight => "theme clear light blue glass",
             ThemeClearDark => "theme clear dark blue glass",
@@ -541,12 +559,14 @@ pub const MENUS: &[MenuDef] = &[
             I(C::Cut),
             I(C::Copy),
             I(C::Paste),
+            I(C::InsertAsNew),
             I(C::Duplicate),
             I(C::Delete),
             S,
             I(C::SelectAll),
             I(C::Find),
             S,
+            I(C::CircuitProps),
             I(C::Settings),
         ],
     },
@@ -590,6 +610,8 @@ pub const MENUS: &[MenuDef] = &[
             S,
             I(C::DataTable),
             I(C::DataGraph),
+            S,
+            I(C::RestoreFuses),
         ],
     },
     MenuDef {
@@ -609,6 +631,7 @@ pub const MENUS: &[MenuDef] = &[
             I(C::Analysis),
             I(C::Statistics),
             I(C::HdlExport),
+            I(C::AtfExport),
             I(C::Toolchain),
             I(C::DataEditor),
             I(C::Attributes),

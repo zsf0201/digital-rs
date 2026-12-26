@@ -2,8 +2,10 @@
 //! bridge and UI state modules shared with the GPUI binary.
 
 pub mod analysis_view;
+pub mod atf_dialog;
 pub mod attr_view;
 pub mod canvas;
+pub mod circuit_props;
 pub mod clipboard;
 pub mod commands;
 pub mod data_table_view;
@@ -19,8 +21,11 @@ pub mod generic_dialog;
 pub mod graph_view;
 pub mod hdl_view;
 pub mod help_view;
+pub mod item_picker;
 pub mod library;
+pub mod logging;
 pub mod numbering;
+pub mod optimizer_dialog;
 pub mod palette_state;
 pub mod periph_view;
 pub mod plugin_view;
@@ -28,6 +33,7 @@ pub mod shape_view;
 pub mod shortcuts;
 pub mod simulation;
 pub mod skin;
+pub mod startup;
 pub mod stats_view;
 pub mod test_editor_view;
 pub mod test_runner_view;

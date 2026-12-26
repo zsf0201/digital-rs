@@ -3,7 +3,7 @@
 ; All paths default to locations relative to this script so the file can be
 ; compiled standalone; scripts/package.ps1 overrides them with /D defines:
 ;   APP_VERSION, APP_VERSION_4, STAGE_DIR, OUT_FILE, ICON_FILE,
-;   ESTIMATED_SIZE_KB, HAVE_LIB, HAVE_EXAMPLES.
+;   ESTIMATED_SIZE_KB, HAVE_LIB, HAVE_EXAMPLES, HAVE_DOCU.
 ;
 ; No administrator rights are required: everything is installed under
 ; %LOCALAPPDATA%\Programs\Digital-RS and registered under HKCU only.
@@ -37,6 +37,8 @@ Unicode true
 !define APP_ID "DigitalRS"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Digital-RS"
 !define ASSOC_PROGID "DigitalRS.dig"
+!define ASSOC_FSM_PROGID "DigitalRS.fsm"
+!define ASSOC_TRU_PROGID "DigitalRS.tru"
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
@@ -93,6 +95,10 @@ Section "Digital RS（必需）" SecMain
   SetOutPath "$INSTDIR\examples"
   File /r "${STAGE_DIR}\examples\*.*"
 !endif
+!ifdef HAVE_DOCU
+  SetOutPath "$INSTDIR\docu"
+  File /r "${STAGE_DIR}\docu\*.*"
+!endif
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
@@ -114,11 +120,19 @@ Section "桌面快捷方式" SecDesktop
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 SectionEnd
 
-Section /o "关联 .dig 电路文件（当前用户）" SecAssoc
+Section /o "关联 .dig / .fsm / .tru 文件（当前用户）" SecAssoc
   WriteRegStr HKCU "Software\Classes\.dig" "" "${ASSOC_PROGID}"
   WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}" "" "Digital RS 电路"
   WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
   WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCU "Software\Classes\.fsm" "" "${ASSOC_FSM_PROGID}"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_FSM_PROGID}" "" "Digital RS 状态机"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_FSM_PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_FSM_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCU "Software\Classes\.tru" "" "${ASSOC_TRU_PROGID}"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_TRU_PROGID}" "" "Digital RS 真值表"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_TRU_PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCU "Software\Classes\${ASSOC_TRU_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
@@ -131,6 +145,16 @@ Section "Uninstall"
     DeleteRegKey HKCU "Software\Classes\.dig"
   ${EndIf}
   DeleteRegKey HKCU "Software\Classes\${ASSOC_PROGID}"
+  ReadRegStr $0 HKCU "Software\Classes\.fsm" ""
+  ${If} $0 == "${ASSOC_FSM_PROGID}"
+    DeleteRegKey HKCU "Software\Classes\.fsm"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\${ASSOC_FSM_PROGID}"
+  ReadRegStr $0 HKCU "Software\Classes\.tru" ""
+  ${If} $0 == "${ASSOC_TRU_PROGID}"
+    DeleteRegKey HKCU "Software\Classes\.tru"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\${ASSOC_TRU_PROGID}"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINST_KEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

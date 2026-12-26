@@ -251,6 +251,15 @@ theme_colors!(
     glow_a => "glowA",
     glow_b => "glowB",
     window_tint => "windowTint",
+    glass_rim => "glassRim",
+    glass_rim_soft => "glassRimSoft",
+    glass_edge => "glassEdge",
+    glass_shadow => "glassShadow",
+    glass_tint => "glassTint",
+    glass_sheen => "glassSheen",
+    ambient_a => "ambientA",
+    ambient_b => "ambientB",
+    ambient_c => "ambientC",
 );
 
 /// Fixed layout dimensions (logical pixels) from `tokens.json.layout`.
@@ -655,11 +664,22 @@ mod tests {
         assert_eq!(ThemeId::ClearLight.backdrop(), WindowBackdrop::Opaque);
         assert_eq!(ThemeId::Inkline.style(), ThemeStyle::Classic);
         let frost = &theme_spec(ThemeId::FrostLight).tokens;
-        assert!(frost.glass.a >= 0.8 && frost.glass.a < 1.0);
+        // Liquid Glass: translucent body with a luminous rim and ambient light.
+        assert!(frost.glass.a >= 0.5 && frost.glass.a < 1.0);
+        assert!(frost.glass_strong.a > frost.glass.a && frost.glass_strong.a < 1.0);
+        assert!(frost.glass_rim.a > 0.0);
+        assert!(frost.ambient_a.a > 0.0);
         assert!(frost.window_tint.a < 1.0);
         let clear = &theme_spec(ThemeId::ClearLight).tokens;
         assert_eq!(clear.glow_a.a, 0.0);
         assert_eq!(clear.glow_b.a, 0.0);
+        assert!(clear.glass_rim.a > 0.0);
+        assert!(clear.ambient_a.a > 0.0);
+        // Classic themes stay flat: no rim, no ambient blobs.
+        let classic = &theme_spec(ThemeId::Inkline).tokens;
+        assert_eq!(classic.glass_rim.a, 0.0);
+        assert_eq!(classic.glass_sheen.a, 0.0);
+        assert_eq!(classic.ambient_a, classic.bg);
     }
 
     /// DPI/scale contract for the existing token API (there is no separate

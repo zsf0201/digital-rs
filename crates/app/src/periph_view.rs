@@ -2508,14 +2508,16 @@ impl PeriphView {
             Some(PeripheralState::Midi(snapshot)) => Some(snapshot.clone()),
             _ => None,
         };
-        let (available, channel, instrument, events) = match snapshot {
+        let (available, channel, instrument, events, backend, device) = match snapshot {
             Some(snapshot) => (
                 snapshot.available,
                 snapshot.channel,
                 snapshot.instrument,
                 snapshot.events,
+                snapshot.backend,
+                snapshot.device,
             ),
-            None => (false, 0, String::new(), Vec::new()),
+            None => (false, 0, String::new(), Vec::new(), String::new(), None),
         };
         let status = if available {
             widgets::status_badge(theme, t(lang, "periph.midi_available"), Tone::Ok)
@@ -2554,6 +2556,18 @@ impl PeriphView {
             .border_b_1()
             .border_color(tokens.line)
             .child(status)
+            .when(!backend.is_empty(), |el| {
+                el.child(widgets::badge(
+                    theme,
+                    format!("{}: {}", t(lang, "periph.midi_backend"), backend),
+                ))
+            })
+            .when_some(device.clone(), |el, dev| {
+                el.child(widgets::badge(
+                    theme,
+                    format!("{}: {}", t(lang, "periph.midi_device"), dev),
+                ))
+            })
             .child(widgets::badge(
                 theme,
                 format!("{}: {}", t(lang, "periph.midi_channel"), channel),
@@ -2587,6 +2601,13 @@ impl PeriphView {
                     .text_color(tokens.ink3)
                     .child(t(lang, "periph.midi_empty")),
             );
+            if !available {
+                list = list.child(
+                    div()
+                        .text_color(tokens.ink3)
+                        .child(t(lang, "periph.midi_fallback")),
+                );
+            }
         } else {
             for event in &events {
                 list = list.child(

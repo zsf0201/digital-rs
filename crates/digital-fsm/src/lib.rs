@@ -41,7 +41,9 @@ pub use fsm_file::{fsm_to_xml, load_fsm, parse_fsm};
 pub use model::{
     CircuitRepresentation, Extras, Fsm, MovableRef, MovingState, State, Transition, Vec2,
 };
-pub use optimizer::{Optimizer, calc_complexity, complexity_details, fac, get_time_complexity};
+pub use optimizer::{
+    Optimizer, calc_complexity, complexity_details, fac, get_time_complexity, one_bit_per_state,
+};
 pub use permute::{Divider, PermPull, Permute};
 pub use qm::{minimize_all, minimize_complexity, minimize_first};
 pub use svg::{

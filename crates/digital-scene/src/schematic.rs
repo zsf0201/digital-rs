@@ -334,6 +334,11 @@ impl Schematic {
         self.hit_test(camera.screen_to_world(screen), camera.zoom)
     }
 
+    /// All hits at a screen position, ordered by priority.
+    pub fn hit_test_all_screen(&self, screen: Vec2, camera: &Camera) -> Vec<Hit> {
+        crate::hit_test::hit_test_all(self, camera.screen_to_world(screen), camera.zoom)
+    }
+
     /// Box-select query in world coordinates; see [`BoxSelectMode`].
     pub fn box_select(&self, rect: Rect, mode: BoxSelectMode) -> Selection {
         crate::hit_test::box_select(self, rect, mode)

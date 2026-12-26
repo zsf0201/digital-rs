@@ -13,8 +13,8 @@
 
 use crate::bits::Value;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub type SignalId = usize;
 pub type NodeId = usize;
@@ -258,6 +258,9 @@ pub struct SignalRegistration {
     pub name: String,
     pub id: SignalId,
     pub setter: SignalSetter,
+    /// Java `Signal.isShowInGraph`: whether the signal appears in the
+    /// measurement graph (`addValueToGraph` attribute, SIM-07).
+    pub show_in_graph: bool,
 }
 
 /// A `Reset` element: its output is cleared to `invert_out` once the model
@@ -663,9 +666,16 @@ pub struct WriteCtx {
     step: u32,
     changed: Vec<SignalId>,
     retrigger: bool,
+    stop_requested: bool,
 }
 
 impl WriteCtx {
+    /// Requests the model to close after the current micro step (`Stop`
+    /// element, Java `Model.close()`).
+    pub fn request_stop(&mut self) {
+        self.stop_requested = true;
+    }
+
     pub fn set_raw(
         &mut self,
         signals: &mut [Signal],
@@ -737,6 +747,44 @@ impl StatsEntry {
     }
 }
 
+/// Runtime handle of a `ScopeTrigger` element (SIM-07).
+///
+/// The node sets `triggered` and bumps `count` whenever the configured clock
+/// edge occurs; the GUI polls the handle to open the measurement graph.
+#[derive(Clone, Debug)]
+pub struct ScopeTriggerHandle {
+    pub label: String,
+    pub trigger: String,
+    pub triggered: Arc<AtomicBool>,
+    pub count: Arc<AtomicUsize>,
+}
+
+impl ScopeTriggerHandle {
+    pub fn new(label: impl Into<String>, trigger: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            trigger: trigger.into(),
+            triggered: Arc::new(AtomicBool::new(false)),
+            count: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// True once the trigger edge has occurred (sticky until [`Self::clear`]).
+    pub fn is_triggered(&self) -> bool {
+        self.triggered.load(Ordering::Relaxed)
+    }
+
+    /// Number of trigger edges seen so far.
+    pub fn count(&self) -> usize {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    /// Clears the sticky trigger flag.
+    pub fn clear(&self) {
+        self.triggered.store(false, Ordering::Relaxed);
+    }
+}
+
 pub struct Model {
     pub signals: Vec<Signal>,
     nodes: Vec<Option<Box<dyn Node>>>,
@@ -766,6 +814,11 @@ pub struct Model {
     pub resets: Vec<ResetRef>,
     /// Enabled `Break` elements (Java `Model.breaks`).
     pub breaks: Vec<BreakRef>,
+    /// `ScopeTrigger` elements registered while building (SIM-07).
+    pub scope_triggers: Vec<ScopeTriggerHandle>,
+    /// `Button` elements mapped to keyboard keys (`mapToKey`, COMP-08):
+    /// (key label, output signal).
+    pub button_keys: Vec<(String, SignalId)>,
     br_val: Option<Vec<BreakDetector>>,
     /// Java `Model.recoverFromOscillation`: use noise during the oscillation
     /// collecting phase to try to break the loop.
@@ -838,6 +891,8 @@ impl Model {
             noise_seed: None,
             noise_rng: None,
             oscillation_report: None,
+            scope_triggers: Vec::new(),
+            button_keys: Vec::new(),
         }
     }
 
@@ -909,9 +964,23 @@ impl Model {
         if name.is_empty() {
             return false;
         }
-        self.registered_signals
-            .push(SignalRegistration { name, id, setter });
+        self.registered_signals.push(SignalRegistration {
+            name,
+            id,
+            setter,
+            show_in_graph: true,
+        });
         true
+    }
+
+    /// Java `Signal.setShowInGraph`: excludes a signal from the measurement
+    /// graph when `addValueToGraph` is false.
+    pub fn set_show_in_graph(&mut self, id: SignalId, show: bool) {
+        for reg in &mut self.registered_signals {
+            if reg.id == id {
+                reg.show_in_graph = show;
+            }
+        }
     }
 
     /// Registers an input signal (Java `Model.addInput`, ignores empty names).
@@ -1080,6 +1149,19 @@ impl Model {
                 cycles,
                 enabled,
             });
+        }
+    }
+
+    /// Registers a `ScopeTrigger` handle (SIM-07).
+    pub fn add_scope_trigger(&mut self, handle: ScopeTriggerHandle) {
+        self.scope_triggers.push(handle);
+    }
+
+    /// Maps a keyboard key label to a `Button` output signal (COMP-08).
+    pub fn add_button_key(&mut self, key: impl Into<String>, id: SignalId) {
+        let key = key.into();
+        if !key.trim().is_empty() {
+            self.button_keys.push((key, id));
         }
     }
 
@@ -1590,6 +1672,7 @@ impl Model {
                 step: 0,
                 changed: Vec::new(),
                 retrigger: false,
+                stop_requested: false,
             };
             let _ = node.write(&mut self.signals, &mut ctx);
             self.nodes[id] = Some(node);
@@ -1896,6 +1979,7 @@ impl Model {
                     step,
                     changed: Vec::new(),
                     retrigger: false,
+                    stop_requested: false,
                 };
                 let r = node
                     .read(&self.signals)
@@ -1907,6 +1991,11 @@ impl Model {
                 }
                 if let Err(e) = r {
                     self.error_occurred(e);
+                    return;
+                }
+                if ctx.stop_requested {
+                    self.act = act;
+                    self.close();
                     return;
                 }
             }
@@ -1932,6 +2021,7 @@ impl Model {
                     step,
                     changed: Vec::new(),
                     retrigger: false,
+                    stop_requested: false,
                 };
                 let r = node.write(&mut self.signals, &mut ctx);
                 self.nodes[id] = Some(node);
@@ -1941,6 +2031,11 @@ impl Model {
                 }
                 if let Err(e) = r {
                     self.error_occurred(e);
+                    return;
+                }
+                if ctx.stop_requested {
+                    self.act = act;
+                    self.close();
                     return;
                 }
             }

@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::i18n::{Language, t};
 use crate::theme::Theme;
-use crate::tokens::{ThemeTokens, lerp_rgba};
+use crate::tokens::{ThemeStyle, ThemeTokens, lerp_rgba};
 
 /// Spacing scale from `docs/design/tokens.json` (`space`).
 pub mod space {
@@ -234,8 +234,51 @@ pub fn panel_colors(theme: &Theme, variant: PanelVariant) -> PanelColors {
     }
 }
 
+/// True for the Liquid Glass themes (Clear / Frost); classic themes stay flat.
+pub fn is_liquid_glass(theme: &Theme) -> bool {
+    !matches!(theme.meta.style, ThemeStyle::Classic)
+}
+
+/// Liquid Glass lensing shadow: deep soft outer shadow plus inset specular
+/// rim (top light), refraction edge (bottom) and a 1 px inner rim.
+pub fn glass_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    if !is_liquid_glass(theme) {
+        return Vec::new();
+    }
+    let t = &theme.tokens;
+    let s = t.glass_shadow;
+    vec![
+        BoxShadow::new(px(0.), px(10.), s.into())
+            .blur_radius(px(28.))
+            .spread_radius(px(-8.)),
+        BoxShadow::new(px(0.), px(2.), alpha_rgba(s, s.a * 0.35).into())
+            .blur_radius(px(6.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(1.), alpha_rgba(t.glass_rim, 0.85).into())
+            .blur_radius(px(1.))
+            .inset(),
+        BoxShadow::new(px(0.), px(-1.), alpha_rgba(t.glass_edge, 0.75).into())
+            .blur_radius(px(2.))
+            .inset(),
+        BoxShadow::new(px(0.), px(0.), alpha_rgba(t.glass_rim_soft, 0.55).into())
+            .blur_radius(px(0.))
+            .spread_radius(px(1.))
+            .inset(),
+    ]
+}
+
+fn alpha_rgba(c: gpui::Rgba, a: f32) -> gpui::Rgba {
+    gpui::Rgba {
+        a: a.clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 /// Soft, token-coloured elevation shadow used by panels, menus and toasts.
 pub fn panel_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    if is_liquid_glass(theme) {
+        return glass_shadow(theme);
+    }
     let shadow: Hsla = theme.tokens.shadow.into();
     vec![
         BoxShadow::new(px(0.), px(space::S1), shadow)
@@ -374,6 +417,19 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     focus_ring,
                     opacity,
                 }
+            } else if is_liquid_glass(theme) {
+                ButtonColors {
+                    bg: tokens.glass,
+                    fg: tokens.ink,
+                    border: tokens.glass_border,
+                    hover_bg: mix(tokens.glass, tokens.glass_rim, 0.35),
+                    hover_fg: tokens.ink,
+                    hover_border: tokens.glass_rim,
+                    active_bg: mix(tokens.glass, tokens.glass_edge, 0.30),
+                    active_fg: tokens.ink,
+                    focus_ring,
+                    opacity,
+                }
             } else {
                 ButtonColors {
                     bg: tokens.raised,
@@ -391,6 +447,11 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
         }
         ButtonVariant::Ghost => {
             let clear = transparent(tokens.surface);
+            let hover_bg = if is_liquid_glass(theme) {
+                mix(tokens.glass, tokens.glass_rim, 0.25)
+            } else {
+                tokens.hover
+            };
             if state.selected {
                 let hover = mix(tokens.accent_soft, tokens.accent, HOVER_LIFT);
                 let active = mix(tokens.accent_soft, tokens.accent, ACTIVE_LIFT);
@@ -411,7 +472,7 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     bg: clear,
                     fg: tokens.ink2,
                     border: clear,
-                    hover_bg: tokens.hover,
+                    hover_bg,
                     hover_fg: tokens.ink,
                     hover_border: clear,
                     active_bg: tokens.active,
@@ -434,6 +495,19 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     hover_border: tokens.accent,
                     active_bg: active,
                     active_fg: tokens.accent,
+                    focus_ring,
+                    opacity,
+                }
+            } else if is_liquid_glass(theme) {
+                ButtonColors {
+                    bg: tokens.glass,
+                    fg: tokens.ink,
+                    border: tokens.glass_border,
+                    hover_bg: mix(tokens.glass, tokens.glass_rim, 0.35),
+                    hover_fg: tokens.ink,
+                    hover_border: tokens.glass_rim,
+                    active_bg: mix(tokens.glass, tokens.glass_edge, 0.30),
+                    active_fg: tokens.ink,
                     focus_ring,
                     opacity,
                 }
@@ -485,7 +559,35 @@ pub fn button_font_size(theme: &Theme, size: ButtonSize) -> f32 {
 pub fn button_radius(theme: &Theme, variant: ButtonVariant) -> f32 {
     match variant {
         ButtonVariant::Pill => theme.radii.xl,
+        _ if is_liquid_glass(theme) => theme.radii.xl,
         _ => theme.radii.sm,
+    }
+}
+
+/// Elevation for a button: glass lensing for secondary/pill, accent glow for
+/// primary, none for ghost or classic themes.
+fn button_shadow(theme: &Theme, variant: ButtonVariant, state: ControlState) -> Vec<BoxShadow> {
+    if !is_liquid_glass(theme) || state.disabled {
+        return Vec::new();
+    }
+    match variant {
+        ButtonVariant::Primary => {
+            let a = theme.tokens.accent;
+            vec![
+                BoxShadow::new(px(0.), px(2.), alpha_rgba(a, 0.35).into())
+                    .blur_radius(px(8.))
+                    .spread_radius(px(-2.)),
+                BoxShadow::new(
+                    px(0.),
+                    px(1.),
+                    alpha_rgba(theme.tokens.glass_rim, 0.55).into(),
+                )
+                .blur_radius(px(1.))
+                .inset(),
+            ]
+        }
+        ButtonVariant::Secondary | ButtonVariant::Pill => glass_shadow(theme),
+        ButtonVariant::Ghost => Vec::new(),
     }
 }
 
@@ -551,6 +653,7 @@ pub fn button(
         .font_weight(weight)
         .text_color(colors.fg)
         .whitespace_nowrap()
+        .shadow(button_shadow(theme, variant, state))
         .child(label.into());
     apply_button_interaction(el, theme, colors, state, focus)
 }
@@ -580,6 +683,7 @@ pub fn icon_button(
         .bg(colors.bg)
         .text_size(px(button_font_size(theme, size)))
         .text_color(colors.fg)
+        .shadow(button_shadow(theme, variant, state))
         .child(icon);
     apply_button_interaction(el, theme, colors, state, focus)
 }
@@ -629,9 +733,26 @@ pub fn segment(
 ) -> Stateful<Div> {
     let tokens = &theme.tokens;
     let clear = transparent(tokens.surface);
-    let bg = if selected { tokens.raised } else { clear };
+    let glass = is_liquid_glass(theme);
+    let bg = if selected {
+        if glass {
+            tokens.glass_strong
+        } else {
+            tokens.raised
+        }
+    } else {
+        clear
+    };
     let fg = if selected { tokens.ink } else { tokens.ink2 };
-    let border = if selected { tokens.line_strong } else { clear };
+    let border = if selected {
+        if glass {
+            tokens.glass_border
+        } else {
+            tokens.line_strong
+        }
+    } else {
+        clear
+    };
     let weight = if selected {
         FontWeight::SEMIBOLD
     } else {
@@ -653,6 +774,11 @@ pub fn segment(
         .font_weight(weight)
         .text_color(fg)
         .whitespace_nowrap()
+        .shadow(if selected && glass {
+            glass_shadow(theme)
+        } else {
+            Vec::new()
+        })
         .child(label.into());
     if state.disabled {
         el = el.opacity(DISABLED_OPACITY).cursor_not_allowed();
@@ -660,7 +786,13 @@ pub fn segment(
         el = el.cursor_pointer().hover(|style| {
             style
                 .bg(if selected {
-                    tokens.raised
+                    if glass {
+                        tokens.glass_strong
+                    } else {
+                        tokens.raised
+                    }
+                } else if glass {
+                    mix(tokens.glass, tokens.glass_rim, 0.25)
                 } else {
                     tokens.hover
                 })
@@ -697,10 +829,22 @@ pub fn segmented_control(
         .items_center()
         .gap(px(space::S0))
         .p(px(space::S0))
-        .bg(tokens.surface)
+        .bg(if is_liquid_glass(theme) {
+            tokens.glass
+        } else {
+            tokens.surface
+        })
         .border_1()
-        .border_color(tokens.line_control)
-        .rounded(px(theme.radii.md))
+        .border_color(if is_liquid_glass(theme) {
+            tokens.glass_border
+        } else {
+            tokens.line_control
+        })
+        .rounded(px(if is_liquid_glass(theme) {
+            theme.radii.xl
+        } else {
+            theme.radii.md
+        }))
         .opacity(if state.disabled {
             DISABLED_OPACITY
         } else {
@@ -785,6 +929,8 @@ pub fn switch(
     let metrics = switch_metrics(theme);
     let track_bg = if checked {
         tokens.accent
+    } else if is_liquid_glass(theme) {
+        tokens.glass
     } else {
         tokens.line_control
     };
@@ -858,9 +1004,17 @@ fn checkbox_visual(theme: &Theme, checked: bool, indeterminate: bool, disabled: 
     let tokens = &theme.tokens;
     let side = theme.sizes.xs + space::S0;
     let active = checked || indeterminate;
-    let bg = if active { tokens.accent } else { tokens.raised };
+    let bg = if active {
+        tokens.accent
+    } else if is_liquid_glass(theme) {
+        tokens.glass
+    } else {
+        tokens.raised
+    };
     let border = if active {
         tokens.accent
+    } else if is_liquid_glass(theme) {
+        tokens.glass_border
     } else {
         tokens.line_control
     };
@@ -1869,7 +2023,12 @@ mod tests {
         );
         assert!(button_padding_x(&t, ButtonSize::Sm) < button_padding_x(&t, ButtonSize::Lg));
         assert_eq!(button_radius(&t, ButtonVariant::Pill), t.radii.xl);
-        assert_eq!(button_radius(&t, ButtonVariant::Primary), t.radii.sm);
+        assert_eq!(button_radius(&t, ButtonVariant::Primary), t.radii.xl);
+        let classic = theme(ThemeId::Inkline);
+        assert_eq!(
+            button_radius(&classic, ButtonVariant::Primary),
+            classic.radii.sm
+        );
     }
 
     #[test]

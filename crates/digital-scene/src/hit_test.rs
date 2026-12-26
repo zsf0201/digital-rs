@@ -104,6 +104,49 @@ pub fn hit_test(schematic: &Schematic, p: Vec2, zoom: f32) -> Option<Hit> {
     best_wire.map(|(_, i)| Hit::Wire(i))
 }
 
+/// Returns every hit at `p`, ordered by priority: pins by distance, then
+/// elements topmost-first, then wires by distance. Used by the item picker
+/// when several elements overlap at the clicked position.
+pub fn hit_test_all(schematic: &Schematic, p: Vec2, zoom: f32) -> Vec<Hit> {
+    let z = positive_zoom(zoom);
+    let pin_radius = PIN_HIT_RADIUS_PX / z;
+    let mut out = Vec::new();
+    let mut pins: Vec<(f32, usize, usize, usize)> = Vec::new();
+    for (slot, el) in schematic.elements.iter().enumerate() {
+        for (pin_index, pin) in el.pins.iter().enumerate() {
+            let pos = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+            let d = p.distance(pos);
+            if d <= pin_radius {
+                pins.push((d, slot, pin_index, el.index));
+            }
+        }
+    }
+    pins.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    for (_, _, pin_index, element_index) in pins {
+        out.push(Hit::Pin {
+            element: element_index,
+            pin_index,
+        });
+    }
+    for el in schematic.elements.iter().rev() {
+        if el.body.contains(p) {
+            out.push(Hit::Element(el.index));
+        }
+    }
+    let wire_radius = WIRE_HIT_RADIUS_PX / z;
+    let mut wires: Vec<(f32, usize)> = Vec::new();
+    for (index, &(a, b)) in schematic.wires.iter().enumerate() {
+        if point_on_segment(p, a, b, wire_radius) {
+            wires.push((point_segment_distance(p, a, b), index));
+        }
+    }
+    wires.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, i) in wires {
+        out.push(Hit::Wire(i));
+    }
+    out
+}
+
 fn rect_contains_rect(outer: Rect, inner: Rect) -> bool {
     inner.x >= outer.x
         && inner.y >= outer.y

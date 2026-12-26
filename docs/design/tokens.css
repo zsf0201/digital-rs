@@ -28,11 +28,11 @@
   --s-6: 32px;
   --s-7: 48px;
   --s-8: 64px;
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 20px;
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
   --m-durInstant: 80ms;
   --m-durFast: 120ms;
   --m-durBase: 180ms;
@@ -93,12 +93,21 @@
   --info: #0066CC;
   --scrim: rgba(0,0,0,0.28);
   --shadow: rgba(0,0,0,0.16);
-  --glass: rgba(255,255,255,0.86);
-  --glass-strong: rgba(255,255,255,0.96);
-  --glass-border: rgba(0,0,0,0.08);
+  --glass: rgba(255,255,255,0.58);
+  --glass-strong: rgba(255,255,255,0.76);
+  --glass-border: rgba(255,255,255,0.60);
   --glow-a: rgba(0,0,0,0);
   --glow-b: rgba(0,0,0,0);
   --window-tint: #F5F5F7;
+  --glass-rim: rgba(255,255,255,0.92);
+  --glass-rim-soft: rgba(255,255,255,0.50);
+  --glass-edge: rgba(60,60,67,0.16);
+  --glass-shadow: rgba(15,23,42,0.20);
+  --glass-tint: rgba(0,122,255,0.18);
+  --glass-sheen: rgba(255,255,255,0.55);
+  --ambient-a: rgba(120,170,255,0.55);
+  --ambient-b: rgba(255,190,120,0.45);
+  --ambient-c: rgba(190,150,255,0.38);
 }
 
 [data-theme="clear-dark"] {
@@ -132,12 +141,21 @@
   --info: #4DA3FF;
   --scrim: rgba(0,0,0,0.5);
   --shadow: rgba(0,0,0,0.45);
-  --glass: rgba(36,36,38,0.86);
-  --glass-strong: rgba(44,44,46,0.96);
-  --glass-border: rgba(255,255,255,0.10);
+  --glass: rgba(28,28,32,0.56);
+  --glass-strong: rgba(38,38,42,0.74);
+  --glass-border: rgba(255,255,255,0.14);
   --glow-a: rgba(0,0,0,0);
   --glow-b: rgba(0,0,0,0);
   --window-tint: #1C1C1E;
+  --glass-rim: rgba(255,255,255,0.34);
+  --glass-rim-soft: rgba(255,255,255,0.12);
+  --glass-edge: rgba(0,0,0,0.50);
+  --glass-shadow: rgba(0,0,0,0.60);
+  --glass-tint: rgba(10,132,255,0.30);
+  --glass-sheen: rgba(255,255,255,0.10);
+  --ambient-a: rgba(40,110,255,0.50);
+  --ambient-b: rgba(255,120,80,0.30);
+  --ambient-c: rgba(140,90,255,0.40);
 }
 
 [data-theme="frost-light"] {
@@ -171,12 +189,21 @@
   --info: #0066CC;
   --scrim: rgba(0,0,0,0.28);
   --shadow: rgba(0,0,0,0.18);
-  --glass: rgba(255,255,255,0.86);
-  --glass-strong: rgba(255,255,255,0.95);
-  --glass-border: rgba(0,0,0,0.08);
+  --glass: rgba(255,255,255,0.62);
+  --glass-strong: rgba(255,255,255,0.80);
+  --glass-border: rgba(255,255,255,0.55);
   --glow-a: rgba(0,0,0,0);
   --glow-b: rgba(0,0,0,0);
   --window-tint: rgba(236,236,238,0.82);
+  --glass-rim: rgba(255,255,255,0.90);
+  --glass-rim-soft: rgba(255,255,255,0.45);
+  --glass-edge: rgba(60,60,67,0.14);
+  --glass-shadow: rgba(15,23,42,0.20);
+  --glass-tint: rgba(0,122,255,0.16);
+  --glass-sheen: rgba(255,255,255,0.50);
+  --ambient-a: rgba(120,170,255,0.48);
+  --ambient-b: rgba(255,190,120,0.40);
+  --ambient-c: rgba(190,150,255,0.32);
 }
 
 [data-theme="frost-dark"] {
@@ -210,12 +237,21 @@
   --info: #4DA3FF;
   --scrim: rgba(0,0,0,0.5);
   --shadow: rgba(0,0,0,0.5);
-  --glass: rgba(38,38,40,0.86);
-  --glass-strong: rgba(44,44,46,0.95);
-  --glass-border: rgba(255,255,255,0.10);
+  --glass: rgba(34,34,38,0.60);
+  --glass-strong: rgba(44,44,48,0.78);
+  --glass-border: rgba(255,255,255,0.13);
   --glow-a: rgba(0,0,0,0);
   --glow-b: rgba(0,0,0,0);
   --window-tint: rgba(30,30,32,0.82);
+  --glass-rim: rgba(255,255,255,0.30);
+  --glass-rim-soft: rgba(255,255,255,0.10);
+  --glass-edge: rgba(0,0,0,0.48);
+  --glass-shadow: rgba(0,0,0,0.58);
+  --glass-tint: rgba(10,132,255,0.28);
+  --glass-sheen: rgba(255,255,255,0.09);
+  --ambient-a: rgba(40,110,255,0.44);
+  --ambient-b: rgba(255,120,80,0.26);
+  --ambient-c: rgba(140,90,255,0.34);
 }
 
 [data-theme="inkline"] {
@@ -255,6 +291,15 @@
   --glow-a: rgba(184,58,36,0.10);
   --glow-b: rgba(29,92,138,0.08);
   --window-tint: #EFEAE0;
+  --glass-rim: rgba(0,0,0,0);
+  --glass-rim-soft: rgba(0,0,0,0);
+  --glass-edge: rgba(0,0,0,0);
+  --glass-shadow: rgba(31,26,17,0.18);
+  --glass-tint: rgba(0,0,0,0);
+  --glass-sheen: rgba(0,0,0,0);
+  --ambient-a: #EFEAE0;
+  --ambient-b: #EFEAE0;
+  --ambient-c: #EFEAE0;
 }
 
 [data-theme="graphite"] {
@@ -294,6 +339,15 @@
   --glow-a: rgba(214,142,88,0.10);
   --glow-b: rgba(111,168,214,0.08);
   --window-tint: #16181B;
+  --glass-rim: rgba(0,0,0,0);
+  --glass-rim-soft: rgba(0,0,0,0);
+  --glass-edge: rgba(0,0,0,0);
+  --glass-shadow: rgba(0,0,0,0.50);
+  --glass-tint: rgba(0,0,0,0);
+  --glass-sheen: rgba(0,0,0,0);
+  --ambient-a: #16181B;
+  --ambient-b: #16181B;
+  --ambient-c: #16181B;
 }
 
 [data-theme="blueprint"] {
@@ -333,6 +387,15 @@
   --glow-a: rgba(21,101,168,0.10);
   --glow-b: rgba(11,110,106,0.08);
   --window-tint: #DDE9F4;
+  --glass-rim: rgba(0,0,0,0);
+  --glass-rim-soft: rgba(0,0,0,0);
+  --glass-edge: rgba(0,0,0,0);
+  --glass-shadow: rgba(13,43,71,0.20);
+  --glass-tint: rgba(0,0,0,0);
+  --glass-sheen: rgba(0,0,0,0);
+  --ambient-a: #DDE9F4;
+  --ambient-b: #DDE9F4;
+  --ambient-c: #DDE9F4;
 }
 
 [data-theme="phosphor"] {
@@ -372,4 +435,13 @@
   --glow-a: rgba(88,227,151,0.10);
   --glow-b: rgba(127,214,232,0.06);
   --window-tint: #04100A;
+  --glass-rim: rgba(0,0,0,0);
+  --glass-rim-soft: rgba(0,0,0,0);
+  --glass-edge: rgba(0,0,0,0);
+  --glass-shadow: rgba(0,0,0,0.60);
+  --glass-tint: rgba(0,0,0,0);
+  --glass-sheen: rgba(0,0,0,0);
+  --ambient-a: #04100A;
+  --ambient-b: #04100A;
+  --ambient-c: #04100A;
 }

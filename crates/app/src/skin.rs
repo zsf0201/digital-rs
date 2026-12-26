@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use digital_ui::{Theme, ThemeStyle};
 use gpui::{
-    Animation, AnimationElement, AnimationExt, BoxShadow, Div, ElementId, Hsla, IntoElement, Rgba,
-    SpringAnimation, SpringAnimationElement, SpringConfig, Styled, Window, div, px,
+    Animation, AnimationElement, AnimationExt, Background, BoxShadow, Div, ElementId, Hsla,
+    IntoElement, ParentElement, Rgba, SpringAnimation, SpringAnimationElement, SpringConfig,
+    Styled, Window, div, linear_color_stop, linear_gradient, px,
 };
 
 /// Clamps an overlay's preferred size to the window viewport so headers and
@@ -98,6 +99,58 @@ pub fn focus_ring(theme: &Theme) -> Vec<BoxShadow> {
     ]
 }
 
+/// Liquid Glass lensing shadows: a deep, soft outer shadow plus inset
+/// specular rim (top light), refraction edge (bottom) and a 1 px inner rim.
+/// Classic themes stay flat.
+pub fn glass_shadows(theme: &Theme) -> Vec<BoxShadow> {
+    if !is_modern(theme) {
+        return Vec::new();
+    }
+    let t = &theme.tokens;
+    let s = t.glass_shadow;
+    vec![
+        BoxShadow::new(px(0.), px(10.), hsla(alpha(s, s.a * 0.55)))
+            .blur_radius(px(28.))
+            .spread_radius(px(-8.)),
+        BoxShadow::new(px(0.), px(2.), hsla(alpha(s, s.a * 0.35)))
+            .blur_radius(px(6.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(1.), hsla(alpha(t.glass_rim, 0.85)))
+            .blur_radius(px(1.))
+            .inset(),
+        BoxShadow::new(px(0.), px(-1.), hsla(alpha(t.glass_edge, 0.75)))
+            .blur_radius(px(2.))
+            .inset(),
+        BoxShadow::new(px(0.), px(0.), hsla(alpha(t.glass_rim_soft, 0.55)))
+            .blur_radius(px(0.))
+            .spread_radius(px(1.))
+            .inset(),
+    ]
+}
+
+/// Liquid Glass surface fill: a top specular sheen fading into the glass
+/// body (regular variant). Classic themes use a flat surface colour.
+pub fn glass_fill(theme: &Theme, strong: bool) -> Background {
+    let t = &theme.tokens;
+    if !is_modern(theme) {
+        let c = if strong { t.overlay } else { t.surface };
+        return gpui::solid_background(c);
+    }
+    let body = if strong { t.glass_strong } else { t.glass };
+    let top = mix(body, t.glass_rim, 0.16);
+    linear_gradient(
+        180.0,
+        linear_color_stop(top, 0.0),
+        linear_color_stop(body, 0.62),
+    )
+}
+
+/// Concentric corner radius: an inner shape inset by `inset` from an outer
+/// shape with radius `outer` shares the same optical centre.
+pub fn concentric_radius(theme: &Theme, outer: f32, inset: f32) -> f32 {
+    (outer - inset).max(theme.radii.xs)
+}
+
 /// Subtle control shadow (macOS push buttons and segmented thumbs).
 pub fn shadow_sm(theme: &Theme) -> Vec<BoxShadow> {
     if !is_modern(theme) {
@@ -143,8 +196,34 @@ pub fn shadow_lg(theme: &Theme) -> Vec<BoxShadow> {
     ]
 }
 
-/// Full-window background: flat for classic and clear themes, a translucent
-/// tint over the OS acrylic backdrop for `Frost` (macOS vibrancy).
+/// Soft ambient light blob used in the content layer behind Liquid Glass.
+fn ambient_blob(color: Rgba, size: f32, x: f32, y: f32) -> Div {
+    let mut blob = div()
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(size))
+        .h(px(size));
+    for (scale, a) in [(1.0, 0.30), (0.68, 0.42), (0.38, 0.55)] {
+        let s = size * scale;
+        let off = (size - s) * 0.5;
+        blob = blob.child(
+            div()
+                .absolute()
+                .left(px(off))
+                .top(px(off))
+                .w(px(s))
+                .h(px(s))
+                .rounded_full()
+                .bg(alpha(color, color.a * a)),
+        );
+    }
+    blob
+}
+
+/// Full-window background: flat for classic themes; for the Liquid Glass
+/// themes a luminous content layer with soft ambient light blobs and a top
+/// sheen that the glass surfaces float above.
 pub fn ambient_backdrop(theme: &Theme) -> Div {
     let t = &theme.tokens;
     let base = div()
@@ -154,13 +233,33 @@ pub fn ambient_backdrop(theme: &Theme) -> Div {
         .size_full()
         .overflow_hidden();
     match theme.meta.style {
-        ThemeStyle::Classic | ThemeStyle::Clear => base.bg(t.bg),
-        ThemeStyle::Frost => base.bg(t.window_tint),
+        ThemeStyle::Classic => base.bg(t.bg),
+        ThemeStyle::Clear | ThemeStyle::Frost => base
+            .bg(t.bg)
+            .child(ambient_blob(t.ambient_a, 640.0, -180.0, -220.0))
+            .child(
+                ambient_blob(t.ambient_b, 560.0, 0.0, 0.0)
+                    .right(px(-160.0))
+                    .bottom(px(-180.0)),
+            )
+            .child(ambient_blob(t.ambient_c, 480.0, 620.0, 160.0))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(alpha(t.glass_sheen, 0.55), 0.0),
+                        linear_color_stop(alpha(t.glass_sheen, 0.0), 0.42),
+                    )),
+            ),
     }
 }
 
-/// Sidebar material: translucent vibrancy for `Frost`, solid surface for
-/// `Clear`, flat instrument surface for the classic themes.
+/// Floating Liquid Glass panel (sidebar, inspector, toolbar bar): translucent
+/// glass with a specular sheen, lensing rim and deep soft shadow.
 pub fn glass_panel(theme: &Theme) -> Div {
     let t = &theme.tokens;
     match theme.meta.style {
@@ -169,22 +268,17 @@ pub fn glass_panel(theme: &Theme) -> Div {
             .border_1()
             .border_color(t.line)
             .rounded(px(theme.radii.lg)),
-        ThemeStyle::Clear => div()
-            .bg(t.surface)
+        ThemeStyle::Clear | ThemeStyle::Frost => div()
+            .bg(glass_fill(theme, false))
             .border_1()
-            .border_color(t.line)
-            .rounded(px(theme.radii.md))
-            .shadow(shadow_sm(theme)),
-        ThemeStyle::Frost => div()
-            .bg(t.glass)
-            .border_1()
-            .border_color(t.glass_border)
-            .rounded(px(theme.radii.md))
-            .shadow(shadow_sm(theme)),
+            .border_color(alpha(t.glass_border, 0.9))
+            .rounded(px(theme.radii.lg))
+            .shadow(glass_shadows(theme)),
     }
 }
 
-/// Content frame: always a solid surface so schematics stay legible.
+/// Content frame: the schematic canvas stays opaque for legibility while the
+/// surrounding frame picks up the glass rim and rounded corners.
 pub fn canvas_frame(theme: &Theme) -> Div {
     let t = &theme.tokens;
     match theme.meta.style {
@@ -192,13 +286,14 @@ pub fn canvas_frame(theme: &Theme) -> Div {
         _ => div()
             .bg(t.surface)
             .border_1()
-            .border_color(t.line)
-            .rounded(px(theme.radii.md))
-            .shadow(shadow_sm(theme)),
+            .border_color(alpha(t.glass_border, 0.9))
+            .rounded(px(theme.radii.lg))
+            .shadow(glass_shadows(theme)),
     }
 }
 
-/// Elevated surface for menus, popovers, command palette and sheets.
+/// Elevated surface for menus, popovers, command palette and sheets: the
+/// thicker "regular" glass variant with deeper shadow and stronger rim.
 pub fn glass_overlay(theme: &Theme) -> Div {
     let t = &theme.tokens;
     match theme.meta.style {
@@ -207,27 +302,67 @@ pub fn glass_overlay(theme: &Theme) -> Div {
             .border_1()
             .border_color(t.line_control)
             .rounded(px(theme.radii.lg)),
-        ThemeStyle::Clear => div()
-            .bg(t.overlay)
-            .border_1()
-            .border_color(t.line)
-            .rounded(px(theme.radii.lg))
-            .shadow(shadow_lg(theme)),
-        ThemeStyle::Frost => div()
-            .bg(t.glass_strong)
+        ThemeStyle::Clear | ThemeStyle::Frost => div()
+            .bg(glass_fill(theme, true))
             .border_1()
             .border_color(t.glass_border)
             .rounded(px(theme.radii.lg))
-            .shadow(shadow_lg(theme)),
+            .shadow(glass_shadows(theme)),
     }
 }
 
-/// Toolbar group container: flat strip for the modern themes (macOS unified
-/// toolbar), bordered group for the classic themes.
+/// Small glass card used for rows and grouped controls inside panels.
+pub fn glass_card(theme: &Theme) -> Div {
+    let t = &theme.tokens;
+    if is_modern(theme) {
+        div()
+            .bg(alpha(t.glass, 0.55))
+            .border_1()
+            .border_color(alpha(t.glass_border, 0.55))
+            .rounded(px(theme.radii.md))
+    } else {
+        div()
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.line)
+            .rounded(px(theme.radii.md))
+    }
+}
+
+/// Capsule-shaped Liquid Glass control surface (toolbar buttons, chips,
+/// segmented-control thumbs).
+pub fn glass_pill(theme: &Theme) -> Div {
+    let t = &theme.tokens;
+    if is_modern(theme) {
+        div()
+            .bg(glass_fill(theme, false))
+            .border_1()
+            .border_color(alpha(t.glass_border, 0.9))
+            .rounded(px(theme.radii.xl))
+            .shadow(glass_shadows(theme))
+    } else {
+        div()
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.line)
+            .rounded(px(theme.radii.md))
+    }
+}
+
+/// Toolbar group container: floating glass capsule for the modern themes,
+/// bordered group for the classic themes.
 pub fn pill_group(theme: &Theme) -> Div {
     let t = &theme.tokens;
     if is_modern(theme) {
-        div().flex().items_center().gap_1().p(px(theme.radii.xs))
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .p(px(theme.radii.xs))
+            .rounded(px(theme.radii.xl))
+            .bg(alpha(t.glass, 0.45))
+            .border_1()
+            .border_color(alpha(t.glass_border, 0.6))
     } else {
         div()
             .flex()

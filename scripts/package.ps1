@@ -20,6 +20,7 @@ param(
     [string]$ExePath = '',
     [string]$ExamplesDir = '',
     [string]$LibDir = '',
+    [string]$DocuDir = '',
     [string]$OutDir = '',
     [string]$RceditPath = '',
     [string]$NsisDir = '',
@@ -188,9 +189,11 @@ $readmeText = $readmeText.Replace('{{VERSION}}', $Version)
 
 $examplesSrc = Resolve-BundleDir $ExamplesDir 'DIGITAL_RS_EXAMPLES' 'D:\digital-ref\Digital-v0.31\Digital\examples' (Join-Path $Root 'examples')
 $libSrc = Resolve-BundleDir $LibDir 'DIGITAL_RS_LIB_DIR' 'D:\digital-ref\Digital-v0.31\Digital\lib' (Join-Path $Root 'lib')
+$docuSrc = Resolve-BundleDir $DocuDir 'DIGITAL_RS_DOCU_DIR' 'D:\digital-ref\Digital-v0.31\Digital\docu' (Join-Path $Root 'docu')
 
 $haveExamples = $false
 $haveLib = $false
+$haveDocu = $false
 if ($examplesSrc) {
     $n = Copy-BundleDir $examplesSrc (Join-Path $StageDir 'examples')
     $haveExamples = $n -gt 0
@@ -204,6 +207,13 @@ if ($libSrc) {
     Write-Host "    lib: $libSrc ($n files)"
 } else {
     Write-Warning 'lib directory not found; package will not include lib/'
+}
+if ($docuSrc) {
+    $n = Copy-BundleDir $docuSrc (Join-Path $StageDir 'docu')
+    $haveDocu = $n -gt 0
+    Write-Host "    docu: $docuSrc ($n files)"
+} else {
+    Write-Warning 'docu directory not found; package will not include docu/'
 }
 
 # --- rcedit ------------------------------------------------------------------
@@ -278,6 +288,7 @@ if (-not $SkipInstaller) {
         )
         if ($haveLib) { $defs += '/DHAVE_LIB=1' }
         if ($haveExamples) { $defs += '/DHAVE_EXAMPLES=1' }
+        if ($haveDocu) { $defs += '/DHAVE_DOCU=1' }
         if (Test-Path -LiteralPath $setupExe) { Remove-Item -LiteralPath $setupExe -Force }
         & $makensis /V2 @defs $NsiPath
         if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }

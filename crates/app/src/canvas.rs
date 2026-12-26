@@ -130,6 +130,11 @@ pub enum CanvasEvent {
         src: usize,
         dst: usize,
     },
+    /// Several elements overlap at the clicked position; the shell shows the
+    /// item picker so the user can choose one.
+    PickElement {
+        candidates: Vec<usize>,
+    },
     PlaceElement {
         element_name: String,
         x: i64,
@@ -257,6 +262,17 @@ pub struct SchematicCanvas {
     lang: Language,
     highlighted_elements: Vec<usize>,
     highlight_current: Option<usize>,
+    font_scale: f32,
+    show_wire_width: bool,
+    ieee_shapes: bool,
+    thin_lines: bool,
+    mac_mouse: bool,
+    wire_widths: Vec<Option<u32>>,
+    hover_screen: Vec2,
+    marquee_square: bool,
+    snap_to_grid: bool,
+    wheel_zoom: bool,
+    show_pin_names: bool,
 }
 
 impl EventEmitter<CanvasEvent> for SchematicCanvas {}
@@ -312,6 +328,17 @@ impl SchematicCanvas {
             lang: Language::default(),
             highlighted_elements: Vec::new(),
             highlight_current: None,
+            font_scale: 1.0,
+            show_wire_width: false,
+            ieee_shapes: true,
+            thin_lines: false,
+            mac_mouse: false,
+            wire_widths: Vec::new(),
+            hover_screen: Vec2::ZERO,
+            marquee_square: false,
+            snap_to_grid: true,
+            wheel_zoom: true,
+            show_pin_names: true,
         }
     }
 
@@ -448,6 +475,116 @@ impl SchematicCanvas {
     pub fn set_wire_levels(&mut self, levels: Vec<Option<u8>>, cx: &mut Context<Self>) {
         self.wire_levels = levels;
         cx.notify();
+    }
+
+    /// Per-wire bit widths used by the `show_wire_width` overlay.
+    pub fn set_wire_widths(&mut self, widths: Vec<Option<u32>>, cx: &mut Context<Self>) {
+        self.wire_widths = widths;
+        cx.notify();
+    }
+
+    /// Applies view preferences: font scaling (100–200%), wire width labels,
+    /// IEEE vs DIN gate shapes, thin lines and macOS-style mouse modifiers.
+    pub fn set_view_options(
+        &mut self,
+        font_scale: f32,
+        show_wire_width: bool,
+        ieee_shapes: bool,
+        thin_lines: bool,
+        mac_mouse: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = font_scale.clamp(1.0, 2.0);
+        if (self.font_scale - scale).abs() > f32::EPSILON
+            || self.show_wire_width != show_wire_width
+            || self.ieee_shapes != ieee_shapes
+            || self.thin_lines != thin_lines
+            || self.mac_mouse != mac_mouse
+        {
+            self.font_scale = scale;
+            self.show_wire_width = show_wire_width;
+            self.ieee_shapes = ieee_shapes;
+            self.thin_lines = thin_lines;
+            self.mac_mouse = mac_mouse;
+            cx.notify();
+        }
+    }
+
+    /// Editing preferences: grid snapping, wheel zoom and pin-name labels.
+    pub fn set_edit_options(
+        &mut self,
+        snap_to_grid: bool,
+        wheel_zoom: bool,
+        show_pin_names: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snap_to_grid != snap_to_grid
+            || self.wheel_zoom != wheel_zoom
+            || self.show_pin_names != show_pin_names
+        {
+            self.snap_to_grid = snap_to_grid;
+            self.wheel_zoom = wheel_zoom;
+            self.show_pin_names = show_pin_names;
+            cx.notify();
+        }
+    }
+
+    /// Tooltip text for the element, pin or wire currently under the pointer.
+    pub fn hover_tooltip(&self) -> Option<String> {
+        match self.hover? {
+            Hit::Element(index) => {
+                let el = self.scene.element_by_index(index)?;
+                let label = el.label();
+                let name = if label.is_empty() {
+                    el.element_name.clone()
+                } else {
+                    format!("{} ({})", el.element_name, label)
+                };
+                Some(
+                    self.lang
+                        .lang_code()
+                        .t_fmt("canvas.hover_element", &[&name]),
+                )
+            }
+            Hit::Pin { element, pin_index } => {
+                let el = self.scene.element_by_index(element)?;
+                let pin = el.pins.get(pin_index)?;
+                let dir = match pin.dir {
+                    digital_components::pins::PinDir::Input => {
+                        digital_ui::i18n::t(self.lang, "canvas.pin_input")
+                    }
+                    digital_components::pins::PinDir::Output => {
+                        digital_ui::i18n::t(self.lang, "canvas.pin_output")
+                    }
+                    digital_components::pins::PinDir::Both => {
+                        digital_ui::i18n::t(self.lang, "canvas.pin_both")
+                    }
+                };
+                Some(
+                    self.lang
+                        .lang_code()
+                        .t_fmt("canvas.hover_pin", &[&pin.name, dir]),
+                )
+            }
+            Hit::Wire(index) => {
+                let &(a, b) = self.scene.wires.get(index)?;
+                let bits = self
+                    .wire_widths
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|w| w.to_string())
+                    .unwrap_or_else(|| "?".to_string());
+                Some(self.lang.lang_code().t_fmt(
+                    "canvas.hover_wire",
+                    &[
+                        &format!("({}, {})", a.x.round() as i64, a.y.round() as i64),
+                        &format!("({}, {})", b.x.round() as i64, b.y.round() as i64),
+                        &bits,
+                    ],
+                ))
+            }
+        }
     }
 
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -665,14 +802,18 @@ impl SchematicCanvas {
             ScrollDelta::Lines(p) => (p.x * 40.0, p.y * 40.0),
         };
         let local = self.local_pos(ev.position);
-        if ev.modifiers.control {
+        if ev.modifiers.control && self.wheel_zoom {
             let factor = (dy * 0.002).exp();
             self.camera.zoom_at(local, factor);
         } else if ev.modifiers.shift {
             self.camera.pan_by_pixels(dy, dx);
         } else if dy.abs() > f32::EPSILON {
-            let factor = (dy * 0.0018).exp();
-            self.camera.zoom_at(local, factor);
+            if self.wheel_zoom {
+                let factor = (dy * 0.0018).exp();
+                self.camera.zoom_at(local, factor);
+            } else {
+                self.camera.pan_by_pixels(0.0, dy);
+            }
         } else if dx.abs() > f32::EPSILON {
             self.camera.pan_by_pixels(dx, 0.0);
         }
@@ -708,8 +849,16 @@ impl SchematicCanvas {
                     return;
                 }
                 self.last_placed = Some(name);
-                if let Some(ev) = place_at_event(&self.tool, world) {
+                if let Some(ev) = place_at_event(&self.tool, world, self.snap_to_grid) {
                     cx.emit(ev);
+                }
+                let keep = if self.mac_mouse {
+                    ev.modifiers.shift
+                } else {
+                    ev.modifiers.control
+                };
+                if !keep {
+                    cx.emit(CanvasEvent::CancelMode);
                 }
             }
             CanvasTool::Wire => {
@@ -778,7 +927,13 @@ impl SchematicCanvas {
                 cx.notify();
             }
             CanvasTool::Select => {
-                self.select_mouse_down(local, world, ev.modifiers.shift, ev.click_count, cx)
+                let modifier = if self.mac_mouse {
+                    ev.modifiers.shift
+                } else {
+                    ev.modifiers.control || ev.modifiers.shift
+                };
+                self.marquee_square = modifier;
+                self.select_mouse_down(local, world, modifier, ev.click_count, cx)
             }
         }
     }
@@ -830,6 +985,22 @@ impl SchematicCanvas {
         cx: &mut Context<Self>,
     ) {
         self.press_on_in = None;
+        let element_hits: Vec<usize> = self
+            .scene
+            .hit_test_all_screen(local, &self.camera)
+            .into_iter()
+            .filter_map(|h| match h {
+                Hit::Element(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        if element_hits.len() >= 2 {
+            cx.emit(CanvasEvent::PickElement {
+                candidates: element_hits,
+            });
+            cx.notify();
+            return;
+        }
         match self.scene.hit_test_screen(local, &self.camera) {
             Some(Hit::Pin { element, .. }) | Some(Hit::Element(element)) => {
                 let is_in = self
@@ -924,6 +1095,7 @@ impl SchematicCanvas {
         let local = self.local_pos(ev.position);
         let world = self.camera.screen_to_world(local);
         self.mouse_world = world;
+        self.hover_screen = local;
 
         match &mut self.drag {
             Some(DragState::Pan { last_screen }) => {
@@ -977,7 +1149,12 @@ impl SchematicCanvas {
             }
             None => {
                 if let Some(start) = self.marquee_start {
-                    self.marquee = Some(Rect::from_two(start, world));
+                    let end = if self.marquee_square {
+                        square_marquee_end(start, world)
+                    } else {
+                        world
+                    };
+                    self.marquee = Some(Rect::from_two(start, end));
                 } else {
                     let layout = scrollbar_layout(&self.camera, self.scene.bbox);
                     if let Some((axis, _)) = scrollbar_hit(&layout, local) {
@@ -1026,7 +1203,11 @@ impl SchematicCanvas {
                     if edit_allowed(self.locked) {
                         let raw_dx = (current_world.x - start_world.x).round() as i64;
                         let raw_dy = (current_world.y - start_world.y).round() as i64;
-                        let (dx, dy) = snap_delta(raw_dx, raw_dy);
+                        let (dx, dy) = if self.snap_to_grid {
+                            snap_delta(raw_dx, raw_dy)
+                        } else {
+                            (raw_dx, raw_dy)
+                        };
                         if dx != 0 || dy != 0 {
                             cx.emit(CanvasEvent::MoveElements { indices, dx, dy });
                         }
@@ -1067,10 +1248,11 @@ impl SchematicCanvas {
             Some(DragState::Pan { .. }) | None => {}
         }
         self.press_on_in = None;
+        self.marquee_square = false;
         if let (Some(start), Some(rect)) = (self.marquee_start.take(), self.marquee.take()) {
             let r = Rect::from_two(start, rect.min());
             if r.w > 1.0 || r.h > 1.0 {
-                let sel = self.scene.box_select(r, BoxSelectMode::Intersect);
+                let sel = self.scene.box_select(r, BoxSelectMode::Contain);
                 self.selected_elements = sel.elements;
                 self.selected_wires = sel.wires;
             } else {
@@ -1181,6 +1363,24 @@ impl SchematicCanvas {
         cx.emit(drop_place_event(item, world));
         cx.notify();
     }
+}
+
+/// Constrains a marquee drag to a square (Java `CircuitComponent.dragged`
+/// with the click modifier held).
+fn square_marquee_end(start: Vec2, end: Vec2) -> Vec2 {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let ax = dx.abs();
+    let ay = dy.abs();
+    if (ax - ay).abs() < f32::EPSILON {
+        return end;
+    }
+    let (nx, ny) = if ax > ay {
+        (dx, if dy >= 0.0 { ax } else { -ax })
+    } else {
+        (if dx >= 0.0 { ay } else { -ay }, dy)
+    };
+    Vec2::new(start.x + nx, start.y + ny)
 }
 
 fn snap_delta(dx: i64, dy: i64) -> (i64, i64) {
@@ -1481,9 +1681,13 @@ fn repeat_placement_tool(last: Option<&str>) -> Option<CanvasTool> {
     last.map(|name| CanvasTool::Place(name.to_string()))
 }
 
-fn place_at_event(tool: &CanvasTool, world: Vec2) -> Option<CanvasEvent> {
+fn place_at_event(tool: &CanvasTool, world: Vec2, snap: bool) -> Option<CanvasEvent> {
     if let CanvasTool::Place(_) = tool {
-        let p = snap_point(world);
+        let p = if snap {
+            snap_point(world)
+        } else {
+            Vec2::new(world.x.round(), world.y.round())
+        };
         Some(CanvasEvent::PlaceAt {
             x: p.x.round() as i64,
             y: p.y.round() as i64,
@@ -1716,8 +1920,70 @@ fn compute_highlight_rects(
     out
 }
 
+fn scale_draw_text(dl: &mut DrawList, scale: f32) {
+    if (scale - 1.0).abs() < f32::EPSILON {
+        return;
+    }
+    for cmd in dl.iter_mut() {
+        if let DrawCommand::Text { size, .. } = cmd {
+            *size *= scale;
+        }
+    }
+}
+
 fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camera) {
     let palette = &this.palette;
+    if this.show_wire_width {
+        for (i, &(a, b)) in this.scene.wires.iter().enumerate() {
+            let Some(Some(bits)) = this.wire_widths.get(i).copied() else {
+                continue;
+            };
+            if bits <= 1 {
+                continue;
+            }
+            let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            let pos = cam.world_to_screen(mid);
+            let text = this
+                .lang
+                .lang_code()
+                .t_fmt("canvas.wire_bits", &[&bits.to_string()]);
+            let size = 11.0 * this.font_scale;
+            let w = text.chars().count() as f32 * size * 0.62 + 8.0;
+            dl.push(DrawCommand::Rect {
+                rect: Rect::new(pos.x - w * 0.5, pos.y - size * 0.75, w, size * 1.5),
+                fill: Some(palette.canvas_bg),
+                stroke: None,
+                width: 0.0,
+            });
+            dl.push(DrawCommand::Text {
+                text,
+                position: Vec2::new(pos.x, pos.y + size * 0.35),
+                size,
+                color: palette.label,
+                align: TextAlign::Center,
+            });
+        }
+    }
+    if let Some(tip) = this.hover_tooltip() {
+        let size = 12.0 * this.font_scale;
+        let w = tip.chars().count() as f32 * size * 0.72 + 16.0;
+        let h = size * 1.9;
+        let x = (this.hover_screen.x + 14.0).min((cam.viewport_w - w - 4.0).max(4.0));
+        let y = (this.hover_screen.y + 18.0).min((cam.viewport_h - h - 4.0).max(4.0));
+        dl.push(DrawCommand::Rect {
+            rect: Rect::new(x, y, w, h),
+            fill: Some(palette.canvas_bg),
+            stroke: Some(palette.body_stroke),
+            width: 1.0,
+        });
+        dl.push(DrawCommand::Text {
+            text: tip,
+            position: Vec2::new(x + 8.0, y + h * 0.68),
+            size,
+            color: palette.label,
+            align: TextAlign::Left,
+        });
+    }
     let preview = if let Some(DragState::WireEndpoint {
         fixed,
         current,
@@ -1946,8 +2212,12 @@ impl Render for SchematicCanvas {
                         } else {
                             Some(this.wire_levels.as_slice())
                         },
+                        thin_lines: this.thin_lines,
+                        ieee_shapes: this.ieee_shapes,
+                        show_pin_names: this.show_pin_names,
                     };
                     let mut dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
+                    scale_draw_text(&mut dl, this.font_scale);
                     append_canvas_overlays(&mut dl, this, &cam);
                     let highlights = compute_highlight_rects(
                         &this.scene,
@@ -2649,11 +2919,15 @@ mod tests {
             Some(CanvasTool::Place("And".to_string()))
         );
         assert_eq!(
-            place_at_event(&CanvasTool::Place("And".into()), Vec2::new(23.0, 27.0)),
+            place_at_event(
+                &CanvasTool::Place("And".into()),
+                Vec2::new(23.0, 27.0),
+                true
+            ),
             Some(CanvasEvent::PlaceAt { x: 20, y: 30 })
         );
         assert_eq!(
-            place_at_event(&CanvasTool::Select, Vec2::new(23.0, 27.0)),
+            place_at_event(&CanvasTool::Select, Vec2::new(23.0, 27.0), true),
             None
         );
         let item = LibraryDragItem::new("Or", "Or");

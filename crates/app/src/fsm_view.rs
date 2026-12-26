@@ -67,6 +67,7 @@ pub enum FsmViewEvent {
     Toast(String),
     TransitionTable(Box<digital_fsm::TruthTable>),
     CounterCircuit(String),
+    OpenOptimizer(Box<Fsm>),
 }
 
 /// Editable property fields in the inspector panel.
@@ -106,6 +107,7 @@ pub struct FsmView {
     redo_stack: Vec<Fsm>,
     layout_seq: u64,
     show_help: bool,
+    experimental: bool,
     lang: Language,
     focus_handle: Option<FocusHandle>,
     editing: Option<FsmField>,
@@ -343,6 +345,15 @@ impl FsmView {
             .unwrap_or_else(|| "state".to_string())
     }
 
+    /// Enables experimental features (`experimental` startup argument):
+    /// counter generation uses one bit per state (`FSMFrame.oneBitPerState`).
+    pub fn set_experimental(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.experimental != on {
+            self.experimental = on;
+            cx.notify();
+        }
+    }
+
     /// True when an undo snapshot is available.
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
@@ -570,6 +581,7 @@ impl FsmView {
             redo_stack: Vec::new(),
             layout_seq: 0,
             show_help: false,
+            experimental: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -599,6 +611,7 @@ impl FsmView {
             redo_stack: Vec::new(),
             layout_seq: 0,
             show_help: false,
+            experimental: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -628,6 +641,7 @@ impl FsmView {
             redo_stack: Vec::new(),
             layout_seq: 0,
             show_help: false,
+            experimental: false,
             lang,
             focus_handle: None,
             editing: None,
@@ -778,7 +792,15 @@ impl FsmView {
     }
 
     fn counter_circuit_inner(&self) -> Result<String, String> {
-        let table = self.transition_table_inner()?;
+        let table = if self.experimental {
+            let mut fsm = self.fsm.clone();
+            let _ = digital_fsm::one_bit_per_state(&mut fsm);
+            TransitionTableCreator::new(&fsm, Some(&self.state_signal_name()))
+                .create()
+                .map_err(|e| e.to_string())?
+        } else {
+            self.transition_table_inner()?
+        };
         let mut analysis = digital_analysis::TruthTable::with_vars(table.vars.clone());
         for result in &table.results {
             analysis.add_result(result.name.clone());
@@ -1329,6 +1351,21 @@ impl FsmView {
                 t(self.lang, "fsm.error")
             ))),
         }
+    }
+
+    fn optimizer_action(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit();
+        cx.emit(FsmViewEvent::OpenOptimizer(Box::new(self.fsm.clone())));
+        cx.notify();
+    }
+
+    /// Replaces the FSM with an optimized numbering (from the optimizer
+    /// dialog), recording an undo snapshot.
+    pub fn apply_optimized_fsm(&mut self, fsm: Fsm, cx: &mut Context<Self>) {
+        self.push_undo();
+        self.fsm = fsm;
+        self.dirty = true;
+        cx.notify();
     }
 
     fn optimize_action(&mut self, cx: &mut Context<Self>) {
@@ -2065,6 +2102,14 @@ impl Render for FsmView {
                 ButtonVariant::Secondary,
                 cx,
                 |view, cx| view.optimize_action(cx),
+            ))
+            .child(action_button(
+                &theme,
+                "fsm-optimizer",
+                t(lang, "fsm.optimizer"),
+                ButtonVariant::Secondary,
+                cx,
+                |view, cx| view.optimizer_action(cx),
             ))
             .child(action_button(
                 &theme,

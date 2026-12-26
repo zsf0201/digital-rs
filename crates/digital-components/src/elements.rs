@@ -11,8 +11,8 @@ use crate::pins::{
 use digital_core::attrs::{AttrValue, Attrs};
 use digital_core::bits::{bits_down, bits_up, is_negative, mask, sign_extend, signed_flag_mask};
 use digital_core::model::{
-    AsyncInfo, CoreError, CoreResult, Model, Node, Signal, SignalId, SignalSetter, StatsEntry,
-    WriteCtx,
+    AsyncInfo, CoreError, CoreResult, Model, Node, ScopeTriggerHandle, Signal, SignalId,
+    SignalSetter, StatsEntry, WriteCtx,
 };
 use digital_core::testing_parser::JavaRandom;
 use digital_formats::DigElement;
@@ -2150,6 +2150,66 @@ pub fn instantiate_monoflop(
     Ok(())
 }
 
+/// `Stop` element (SIM-05): closes the model when its input is high.
+struct StopNode {
+    input: SignalId,
+}
+
+impl Node for StopNode {
+    fn read(&mut self, _signals: &[Signal]) -> CoreResult<()> {
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], ctx: &mut WriteCtx) -> CoreResult<()> {
+        if signals[self.input].get_bool() {
+            ctx.request_stop();
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TriggerEdge {
+    Rising,
+    Falling,
+    Both,
+}
+
+/// `ScopeTrigger` element (SIM-07): fires on the configured edge of `T`.
+struct ScopeTriggerNode {
+    clock: SignalId,
+    last_clock: bool,
+    mode: TriggerEdge,
+    handle: ScopeTriggerHandle,
+}
+
+impl Node for ScopeTriggerNode {
+    fn read(&mut self, _signals: &[Signal]) -> CoreResult<()> {
+        Ok(())
+    }
+
+    fn write(&mut self, signals: &mut [Signal], _ctx: &mut WriteCtx) -> CoreResult<()> {
+        let clock = signals[self.clock].get_bool();
+        if clock != self.last_clock {
+            let fire = match self.mode {
+                TriggerEdge::Rising => !self.last_clock && clock,
+                TriggerEdge::Falling => self.last_clock && !clock,
+                TriggerEdge::Both => true,
+            };
+            if fire {
+                self.handle
+                    .triggered
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                self.handle
+                    .count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        self.last_clock = clock;
+        Ok(())
+    }
+}
+
 pub fn instantiate(
     el: &DigElement,
     inputs: &[SignalId],
@@ -2210,6 +2270,7 @@ pub fn instantiate_with_root(
                 }
             }
             model.add_input(out, &label, pin_attr());
+            model.set_show_in_graph(out, a.bool_or("addValueToGraph", true));
             if def_z || is_high_z {
                 // Java `In`: bidirectional output reads back the pin via the
                 // extra input added for `Pin.Direction.both` pins.
@@ -2225,6 +2286,7 @@ pub fn instantiate_with_root(
             let label = a.label();
             if !label.trim().is_empty() {
                 model.add_output(inputs[0], &label, pin_attr());
+                model.set_show_in_graph(inputs[0], a.bool_or("addValueToGraph", true));
             }
             Ok(())
         }
@@ -2258,6 +2320,10 @@ pub fn instantiate_with_root(
             let label = a.label();
             if !label.trim().is_empty() {
                 model.register_signal(out, &label, SignalSetter::None);
+                model.set_show_in_graph(out, a.bool_or("addValueToGraph", true));
+            }
+            if a.bool_or("mapToKey", false) {
+                model.add_button_key(label.trim(), out);
             }
             Ok(())
         }
@@ -3029,8 +3095,10 @@ pub fn instantiate_with_root(
                 return Ok(());
             }
             let mode = a.string("probeMode").trim().to_ascii_uppercase();
+            let show_in_graph = a.bool_or("addValueToGraph", true);
             if mode.is_empty() || mode == "VALUE" {
                 model.add_test_output(inputs[0], &label, None);
+                model.set_show_in_graph(inputs[0], show_in_graph);
             } else {
                 let m = match mode.as_str() {
                     "UP" => 1,
@@ -3039,6 +3107,7 @@ pub fn instantiate_with_root(
                 };
                 let cnt = model.new_signal("probe", 64);
                 model.add_test_output(cnt, &label, None);
+                model.set_show_in_graph(cnt, show_in_graph);
                 let last = model.signals[inputs[0]].get_bool();
                 let node = ProbeNode {
                     input: inputs[0],
@@ -3235,6 +3304,32 @@ pub fn instantiate_with_root(
             check_bits(&model.signals[inputs[0]], 1)?;
             Ok(())
         }
+        "Stop" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            let node = StopNode { input: inputs[0] };
+            model.add_node(&inputs[0..1], Box::new(node));
+            Ok(())
+        }
+        "ScopeTrigger" => {
+            check_bits(&model.signals[inputs[0]], 1)?;
+            let trigger = a.string_or("trigger", "both").trim().to_ascii_lowercase();
+            let handle = ScopeTriggerHandle::new(a.label(), trigger.clone());
+            let mode = match trigger.as_str() {
+                "rising" => TriggerEdge::Rising,
+                "falling" => TriggerEdge::Falling,
+                _ => TriggerEdge::Both,
+            };
+            model.add_scope_trigger(handle.clone());
+            let node = ScopeTriggerNode {
+                clock: inputs[0],
+                last_clock: false,
+                mode,
+                handle,
+            };
+            model.add_node(&inputs[0..1], Box::new(node));
+            Ok(())
+        }
+        "Data" => Ok(()),
         "DiodeForward" | "DiodeBackward" => {
             check_bits(&model.signals[inputs[0]], 1)?;
             {

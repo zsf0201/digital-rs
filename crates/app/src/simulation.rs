@@ -1497,6 +1497,22 @@ impl Simulation {
     /// Current logic level per top-level `circuit.wires` entry, in wire order
     /// (`None` when the wire has no model signal). Always has length
     /// `circuit.wires.len()`.
+    /// Bit width of the signal connected to each wire (`None` when the wire
+    /// is not connected to a signal).
+    pub fn wire_widths(&self) -> Vec<Option<u32>> {
+        (0..self.circuit.wires.len())
+            .map(|i| {
+                self.probes
+                    .wires
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|sig| *sig < self.model.signals.len())
+                    .map(|sig| self.model.signals[sig].bits)
+            })
+            .collect()
+    }
+
     pub fn wire_states(&self) -> Vec<Option<WireLogic>> {
         (0..self.circuit.wires.len())
             .map(|i| {

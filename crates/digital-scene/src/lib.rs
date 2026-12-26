@@ -25,7 +25,7 @@ pub use draw::{
     DrawCommand, DrawList, DrawOptions, GridStyle, TextAlign, build_draw_list, wire_level_color,
 };
 pub use geom::{Rect, Vec2};
-pub use hit_test::{BoxSelectMode, Hit, Selection, box_select, hit_test};
+pub use hit_test::{BoxSelectMode, Hit, Selection, box_select, hit_test, hit_test_all};
 pub use palette::Palette;
 pub use schematic::{ElementShape, MinimizedShape, Schematic, SchematicElement};
 pub use text_format::{

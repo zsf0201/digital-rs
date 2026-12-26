@@ -5,6 +5,7 @@ pub mod elements;
 pub mod external;
 pub mod generic;
 pub mod keys;
+pub mod midi;
 pub mod peripherals;
 pub mod pins;
 pub mod switch_net;

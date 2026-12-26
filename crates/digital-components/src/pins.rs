@@ -129,14 +129,7 @@ pub fn seven_seg_common_anode(attrs: &Attrs) -> bool {
 pub fn is_ignored_element(name: &str) -> bool {
     matches!(
         name,
-        "Text"
-            | "Rectangle"
-            | "TestCase"
-            | "Testcase"
-            | "GenericCode"
-            | "GenericInitCode"
-            | "Data"
-            | "ScopeTrigger"
+        "Text" | "Rectangle" | "TestCase" | "Testcase" | "GenericCode" | "GenericInitCode" | "Data"
     )
 }
 
@@ -931,6 +924,9 @@ pub fn element_pins(el: &DigElement) -> Result<Vec<ElemPin>, CoreError> {
         }
         "Break" => {
             raw.push(("brk".into(), PinDir::Input, (0, 0)));
+        }
+        "ScopeTrigger" => {
+            raw.push(("T".into(), PinDir::Input, (0, 0)));
         }
         "NFET" | "FGNFET" => {
             raw.push(("G".into(), PinDir::Input, (0, SIZE * 2)));

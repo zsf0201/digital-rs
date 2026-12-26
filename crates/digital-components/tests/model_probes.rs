@@ -224,7 +224,6 @@ fn ignored_elements_keep_row_alignment() {
 <visualElement><elementName>And</elementName><elementAttributes/><pos x="100" y="0"/></visualElement>
 <visualElement><elementName>Out</elementName><elementAttributes><entry><string>Label</string><string>Y</string></entry></elementAttributes><pos x="240" y="20"/></visualElement>
 <visualElement><elementName>GenericCode</elementName><elementAttributes/><pos x="0" y="500"/></visualElement>
-<visualElement><elementName>ScopeTrigger</elementName><elementAttributes/><pos x="0" y="600"/></visualElement>
 </visualElements>
 <wires>
 <wire><p1 x="0" y="0"/><p2 x="100" y="0"/></wire>
@@ -232,13 +231,13 @@ fn ignored_elements_keep_row_alignment() {
 <wire><p1 x="160" y="20"/><p2 x="240" y="20"/></wire>
 </wires></circuit>"#;
     let data = parse(src);
-    assert_eq!(data.elements.len(), 10);
+    assert_eq!(data.elements.len(), 9);
     let (mut model, probes) =
         create_model_with_library_and_probes(&data, &Library::empty()).unwrap();
 
     assert_eq!(probes.element_pins.len(), data.elements.len());
     assert_eq!(probes.wires.len(), data.wires.len());
-    for i in [1usize, 2, 3, 4, 8, 9] {
+    for i in [1usize, 2, 3, 4, 8] {
         assert!(
             probes.element_pins[i].is_empty() || probes.element_pins[i].iter().all(Option::is_none),
             "ignored element index {i} must have no probes"

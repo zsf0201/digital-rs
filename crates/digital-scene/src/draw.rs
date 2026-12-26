@@ -90,6 +90,13 @@ pub struct DrawOptions<'a> {
     /// Per-wire logic state: `Some(0)` low, `Some(1)` high, `Some(2)` high-Z,
     /// `Some(3)` (or any other value) unknown/conflict, `None` un-simulated.
     pub wire_levels: Option<&'a [Option<u8>]>,
+    /// Draw wires and bodies with thinner strokes (`SETTINGS_THIN_LINES`).
+    pub thin_lines: bool,
+    /// Draw gates with IEEE distinctive shapes; `false` uses DIN rectangles
+    /// with `&`/`≥1`/`=1` symbols (`SETTINGS_IEEE_SHAPES`).
+    pub ieee_shapes: bool,
+    /// Draw pin names next to the pins (`SETTINGS_SHOW_PIN_NAMES`).
+    pub show_pin_names: bool,
 }
 
 impl Default for DrawOptions<'_> {
@@ -103,6 +110,9 @@ impl Default for DrawOptions<'_> {
             marquee: None,
             wire_preview: None,
             wire_levels: None,
+            thin_lines: false,
+            ieee_shapes: true,
+            show_pin_names: true,
         }
     }
 }
@@ -188,7 +198,13 @@ pub fn build_draw_list(
             from: camera.world_to_screen(a),
             to: camera.world_to_screen(b),
             color,
-            width: if selected { 2.4 } else { 1.8 },
+            width: if selected {
+                2.4
+            } else if options.thin_lines {
+                1.0
+            } else {
+                1.8
+            },
         });
     }
 
@@ -353,7 +369,13 @@ fn draw_element(
     } else {
         palette.body_stroke
     };
-    let stroke_width = if selected || hovered { 2.0 } else { 1.6 };
+    let stroke_width = if selected || hovered {
+        2.0
+    } else if options.thin_lines {
+        1.0
+    } else {
+        1.6
+    };
     let label = el.label();
 
     if zoom < 0.4 {
@@ -437,7 +459,11 @@ fn draw_element(
             zoom,
         );
     } else if is_gate(el.shape) {
-        draw_gate(out, el, camera, palette, hovered_pin, stroke, stroke_width);
+        if options.ieee_shapes {
+            draw_gate(out, el, camera, palette, hovered_pin, stroke, stroke_width);
+        } else {
+            draw_gate_din(out, el, camera, palette, hovered_pin, stroke, stroke_width);
+        }
     } else if el.shape == ElementShape::Text {
         let raw = el
             .attributes
@@ -550,7 +576,7 @@ fn draw_element(
         });
     }
 
-    if zoom >= 0.6 {
+    if zoom >= 0.6 && options.show_pin_names {
         draw_pin_names(out, el, camera, palette, body_screen, hovered_pin);
     }
 
@@ -849,6 +875,95 @@ fn draw_gate(
             });
             if gate_has_inverted_output(el.shape) {
                 let bc_local = Vec2::new(el.local_body.right() + 5.0, p_local.y);
+                out.push(DrawCommand::Circle {
+                    center: camera.world_to_screen(el.local_to_world(bc_local)),
+                    radius: bubble_r,
+                    fill: Some(palette.body_fill),
+                    stroke: Some(stroke),
+                    width: stroke_width,
+                });
+            }
+        }
+        out.push(DrawCommand::Circle {
+            center: ps,
+            radius: 2.2,
+            fill: Some(pin_color),
+            stroke: None,
+            width: 0.0,
+        });
+    }
+}
+
+fn din_gate_symbol(shape: ElementShape) -> &'static str {
+    match shape {
+        ElementShape::And | ElementShape::NAnd => "&",
+        ElementShape::Or | ElementShape::NOr => "≥1",
+        ElementShape::Xor | ElementShape::XNOr => "=1",
+        ElementShape::Not => "1",
+        _ => "",
+    }
+}
+
+fn draw_gate_din(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    hovered_pin: Option<usize>,
+    stroke: u32,
+    stroke_width: f32,
+) {
+    let lb = el.local_body;
+    out.push(DrawCommand::Rect {
+        rect: screen_rect(camera, el.body),
+        fill: Some(palette.body_fill),
+        stroke: Some(stroke),
+        width: stroke_width,
+    });
+    let symbol = din_gate_symbol(el.shape);
+    if !symbol.is_empty() {
+        let size = (lb.h * 0.62 * camera.zoom).clamp(8.0, 26.0);
+        out.push(DrawCommand::Text {
+            text: symbol.to_string(),
+            position: camera.world_to_screen(
+                el.local_to_world(Vec2::new(lb.x + lb.w * 0.5, lb.y + lb.h * 0.5)),
+            ),
+            size,
+            color: palette.label,
+            align: TextAlign::Center,
+        });
+    }
+    let bubble_r = (4.0 * camera.zoom).clamp(2.0, 6.0);
+    let mid_y = gate_mid_y(lb);
+    for (pin_index, pin) in el.pins.iter().enumerate() {
+        let Some(p_local) = el.pin_local_pos(pin_index) else {
+            continue;
+        };
+        let p_world = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+        let ps = camera.world_to_screen(p_world);
+        let pin_color = if hovered_pin == Some(pin_index) {
+            palette.pin_selected
+        } else {
+            palette.pin
+        };
+        if pin.dir != digital_components::pins::PinDir::Output {
+            let anchor = camera.world_to_screen(el.local_to_world(Vec2::new(lb.x, p_local.y)));
+            out.push(DrawCommand::Line {
+                from: ps,
+                to: anchor,
+                color: pin_color,
+                width: 1.5,
+            });
+        } else {
+            let anchor = camera.world_to_screen(el.local_to_world(Vec2::new(lb.right(), mid_y)));
+            out.push(DrawCommand::Line {
+                from: anchor,
+                to: ps,
+                color: pin_color,
+                width: 1.5,
+            });
+            if gate_has_inverted_output(el.shape) {
+                let bc_local = Vec2::new(lb.right() + 5.0, mid_y);
                 out.push(DrawCommand::Circle {
                     center: camera.world_to_screen(el.local_to_world(bc_local)),
                     radius: bubble_r,

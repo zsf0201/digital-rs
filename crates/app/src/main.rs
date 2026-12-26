@@ -9,28 +9,19 @@ mod app;
 
 use std::path::PathBuf;
 
+use digital_rs::logging;
+use digital_rs::startup::{StartupTarget, parse_startup_args};
 use digital_rs::text_input::bind_text_input_keys;
 use gpui::{App, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 
-fn parse_gui_args(args: &[String]) -> (Option<PathBuf>, Vec<PathBuf>) {
-    let mut initial_path = None;
-    let mut extra_libs = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "--lib" {
-            if let Some(dir) = args.get(i + 1) {
-                extra_libs.push(PathBuf::from(dir));
-                i += 2;
-                continue;
-            }
-        } else if !arg.starts_with('-') && initial_path.is_none() {
-            initial_path = Some(PathBuf::from(arg));
-        }
-        i += 1;
-    }
-    (initial_path, extra_libs)
+fn parse_gui_args(args: &[String]) -> (Option<PathBuf>, Vec<PathBuf>, bool) {
+    let parsed = parse_startup_args(args);
+    let path = match parsed.target {
+        StartupTarget::Circuit(p) | StartupTarget::Fsm(p) | StartupTarget::TruthTable(p) => Some(p),
+        StartupTarget::Empty => None,
+    };
+    (path, parsed.extra_lib_dirs, parsed.experimental)
 }
 
 #[cfg(all(windows, not(debug_assertions)))]
@@ -60,9 +51,10 @@ fn main() {
         std::process::exit(code);
     }
 
-    let (initial_path, extra_lib_dirs) = parse_gui_args(&cli_args);
+    logging::install_panic_hook();
+    let (initial_path, extra_lib_dirs, experimental) = parse_gui_args(&cli_args);
 
-    application().run(|cx: &mut App| {
+    application().run(move |cx: &mut App| {
         bind_text_input_keys(cx);
 
         let cfg = digital_ui::config::load();
@@ -78,7 +70,11 @@ fn main() {
                 window_min_size: Some(size(px(1080.), px(680.))),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| app::Shell::new(initial_path, extra_lib_dirs, window, cx)),
+            move |window, cx| {
+                cx.new(move |cx| {
+                    app::Shell::new(initial_path, extra_lib_dirs, experimental, window, cx)
+                })
+            },
         )
         .detach_and_log_err(cx);
         cx.activate(true);

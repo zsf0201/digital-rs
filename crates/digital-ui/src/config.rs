@@ -172,6 +172,12 @@ pub struct AppConfig {
     pub snap_to_grid: bool,
     /// Editor: Ctrl + wheel zooms the canvas.
     pub wheel_zoom: bool,
+    /// Editor: draw gates with IEEE shapes (`SETTINGS_IEEE_SHAPES`).
+    pub ieee_shapes: bool,
+    /// Editor: draw wires and bodies with thin strokes.
+    pub thin_lines: bool,
+    /// Editor: macOS-style mouse modifiers (`SETTINGS_MAC_MOUSE`).
+    pub mac_mouse: bool,
     /// Editor: ask for a new label when renaming a tab.
     pub rename_tabs: bool,
     /// Editor: ask for a new net name when renaming a tunnel.
@@ -206,6 +212,14 @@ pub struct AppConfig {
     pub ghdl_path: String,
     /// Optional Icarus Verilog executable override (EXT-02).
     pub iverilog_path: String,
+    /// Custom element-library directory (FILE-06); empty uses the bundled `lib/`.
+    pub library_path: String,
+    /// Experimental features (FILE-13 `experimental` startup argument).
+    pub experimental_mode: bool,
+    /// Show the component tree at startup (`SETTINGS_DEFAULT_TREESELECT`).
+    pub default_tree_select: bool,
+    /// Remembered positions/sizes of secondary windows keyed by dialog name (FILE-14).
+    pub dialog_positions: BTreeMap<String, WindowBoundsConfig>,
     /// Unknown keys read from the config file, preserved verbatim on save.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -227,6 +241,9 @@ impl Default for AppConfig {
             show_pin_names: true,
             snap_to_grid: true,
             wheel_zoom: true,
+            ieee_shapes: true,
+            thin_lines: false,
+            mac_mouse: false,
             rename_tabs: true,
             rename_tunnels: true,
             equals_as_plus: false,
@@ -244,6 +261,10 @@ impl Default for AppConfig {
             toolchain_config: String::new(),
             ghdl_path: String::new(),
             iverilog_path: String::new(),
+            library_path: String::new(),
+            experimental_mode: false,
+            default_tree_select: false,
+            dialog_positions: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -317,6 +338,39 @@ impl AppConfig {
         self.max_steps.clamp(MIN_MAX_STEPS, MAX_MAX_STEPS)
     }
 
+    /// Custom library directory when configured and non-empty (FILE-06).
+    pub fn library_path_buf(&self) -> Option<PathBuf> {
+        let trimmed = self.library_path.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    }
+
+    /// Remembered bounds of a secondary window (FILE-14); invalid entries are
+    /// ignored.
+    pub fn dialog_position(&self, key: &str) -> Option<WindowBoundsConfig> {
+        self.dialog_positions
+            .get(key)
+            .copied()
+            .filter(WindowBoundsConfig::is_valid)
+    }
+
+    /// Stores the bounds of a secondary window; invalid bounds are ignored.
+    pub fn set_dialog_position(&mut self, key: &str, bounds: WindowBoundsConfig) -> bool {
+        if key.is_empty() || !bounds.is_valid() {
+            return false;
+        }
+        self.dialog_positions.insert(key.to_string(), bounds);
+        true
+    }
+
+    /// Forgets the remembered bounds of a secondary window.
+    pub fn clear_dialog_position(&mut self, key: &str) -> bool {
+        self.dialog_positions.remove(key).is_some()
+    }
+
     /// Remote-control port, falling back to the default when zero.
     pub fn effective_remote_port(&self) -> u16 {
         if self.remote_port == 0 {
@@ -341,6 +395,9 @@ impl AppConfig {
             "show_pin_names" => SettingValue::Bool(self.show_pin_names),
             "snap_to_grid" => SettingValue::Bool(self.snap_to_grid),
             "wheel_zoom" => SettingValue::Bool(self.wheel_zoom),
+            "ieee_shapes" => SettingValue::Bool(self.ieee_shapes),
+            "thin_lines" => SettingValue::Bool(self.thin_lines),
+            "mac_mouse" => SettingValue::Bool(self.mac_mouse),
             "rename_tabs" => SettingValue::Bool(self.rename_tabs),
             "rename_tunnels" => SettingValue::Bool(self.rename_tunnels),
             "equals_as_plus" => SettingValue::Bool(self.equals_as_plus),
@@ -357,6 +414,9 @@ impl AppConfig {
             "toolchain_config" => SettingValue::Text(self.toolchain_config.clone()),
             "ghdl_path" => SettingValue::Text(self.ghdl_path.clone()),
             "iverilog_path" => SettingValue::Text(self.iverilog_path.clone()),
+            "library_path" => SettingValue::Text(self.library_path.clone()),
+            "experimental_mode" => SettingValue::Bool(self.experimental_mode),
+            "default_tree_select" => SettingValue::Bool(self.default_tree_select),
             _ => return None,
         })
     }
@@ -382,6 +442,9 @@ impl AppConfig {
             ("show_pin_names", SettingValue::Bool(v)) => self.show_pin_names = *v,
             ("snap_to_grid", SettingValue::Bool(v)) => self.snap_to_grid = *v,
             ("wheel_zoom", SettingValue::Bool(v)) => self.wheel_zoom = *v,
+            ("ieee_shapes", SettingValue::Bool(v)) => self.ieee_shapes = *v,
+            ("thin_lines", SettingValue::Bool(v)) => self.thin_lines = *v,
+            ("mac_mouse", SettingValue::Bool(v)) => self.mac_mouse = *v,
             ("rename_tabs", SettingValue::Bool(v)) => self.rename_tabs = *v,
             ("rename_tunnels", SettingValue::Bool(v)) => self.rename_tunnels = *v,
             ("equals_as_plus", SettingValue::Bool(v)) => self.equals_as_plus = *v,
@@ -410,6 +473,9 @@ impl AppConfig {
             ("toolchain_config", SettingValue::Text(v)) => self.toolchain_config = v.clone(),
             ("ghdl_path", SettingValue::Text(v)) => self.ghdl_path = v.clone(),
             ("iverilog_path", SettingValue::Text(v)) => self.iverilog_path = v.clone(),
+            ("library_path", SettingValue::Text(v)) => self.library_path = v.clone(),
+            ("experimental_mode", SettingValue::Bool(v)) => self.experimental_mode = *v,
+            ("default_tree_select", SettingValue::Bool(v)) => self.default_tree_select = *v,
             _ => return false,
         }
         true
@@ -1013,5 +1079,58 @@ mod tests {
         assert_eq!(parsed, WindowBoundsConfig::new(1.0, 2.0, 3.0, 4.0));
         let partial: WindowBoundsConfig = serde_json::from_str(r#"{"w":800}"#).unwrap();
         assert_eq!(partial, WindowBoundsConfig::new(0.0, 0.0, 800.0, 900.0));
+    }
+
+    #[test]
+    fn library_path_and_experimental_mode_roundtrip() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.library_path_buf(), None);
+        assert!(!cfg.experimental_mode);
+        assert!(cfg.apply_setting(
+            "library_path",
+            &SettingValue::Text("  D:/my-lib  ".to_string())
+        ));
+        assert!(cfg.apply_setting("experimental_mode", &SettingValue::Bool(true)));
+        assert_eq!(cfg.library_path_buf(), Some(PathBuf::from("D:/my-lib")));
+        assert_eq!(
+            cfg.get_setting("library_path"),
+            Some(SettingValue::Text("  D:/my-lib  ".to_string()))
+        );
+        assert_eq!(
+            cfg.get_setting("experimental_mode"),
+            Some(SettingValue::Bool(true))
+        );
+        let dir = temp_dir("library-path");
+        let path = dir.join("config.json");
+        save_to(&path, &cfg).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded.library_path, "  D:/my-lib  ");
+        assert!(loaded.experimental_mode);
+        assert_eq!(loaded.library_path_buf(), Some(PathBuf::from("D:/my-lib")));
+        cfg.library_path = "   ".to_string();
+        assert_eq!(cfg.library_path_buf(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dialog_positions_are_validated_and_persisted() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.dialog_position("stats"), None);
+        let bounds = WindowBoundsConfig::new(40.0, 60.0, 640.0, 420.0);
+        assert!(cfg.set_dialog_position("stats", bounds));
+        assert!(!cfg.set_dialog_position("", bounds));
+        assert!(!cfg.set_dialog_position("bad", WindowBoundsConfig::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(cfg.dialog_position("stats"), Some(bounds));
+        assert_eq!(cfg.dialog_position("bad"), None);
+        let dir = temp_dir("dialog-positions");
+        let path = dir.join("config.json");
+        save_to(&path, &cfg).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded.dialog_position("stats"), Some(bounds));
+        let mut loaded = loaded;
+        assert!(loaded.clear_dialog_position("stats"));
+        assert!(!loaded.clear_dialog_position("stats"));
+        assert_eq!(loaded.dialog_position("stats"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

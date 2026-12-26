@@ -15,6 +15,7 @@
 //! - Errors are returned as `Result<_, String>`. Out-of-bounds indices fail
 //!   atomically without mutating XML, `dirty`, the cache, or the undo stacks.
 
+use digital_components::pins::{PinDir, element_pins};
 use digital_core::attrs::AttrValue;
 use digital_formats::xml::{XmlElement, XmlNode};
 use digital_formats::{CircuitData, DigElement, DigFile, DigWire};
@@ -70,6 +71,122 @@ struct Snapshot {
 }
 
 /// Lossless schematic document model.
+/// Parses clipboard text as a `.dig` circuit (Java `menu_insertAsNew` /
+/// `CircuitTransferable`). Returns an error when the text is not a valid
+/// circuit document.
+pub fn parse_clipboard_circuit(text: &str) -> Result<DigFile, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("clipboard is empty".to_string());
+    }
+    let file = DigFile::parse(trimmed, None).map_err(|e| e.to_string())?;
+    let circuit = file.circuit();
+    if circuit.elements.is_empty() && circuit.wires.is_empty() {
+        return Err("clipboard contains no importable data".to_string());
+    }
+    Ok(file)
+}
+
+/// One parsed label with a trailing number (`A1` → class `(element, "A")`,
+/// number `1`), mirroring Java `CopiedElementLabelRenamer.LabelInstance`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelInstance {
+    pub element_name: String,
+    pub prefix: String,
+    pub number: u32,
+}
+
+impl LabelInstance {
+    pub fn parse(element_name: &str, label: &str) -> Option<Self> {
+        if label.is_empty() {
+            return None;
+        }
+        let bytes = label.as_bytes();
+        if !bytes[bytes.len() - 1].is_ascii_digit() {
+            return None;
+        }
+        let mut pos = label.len();
+        let mut number: u32 = 0;
+        let mut base: u32 = 1;
+        while pos > 0 && bytes[pos - 1].is_ascii_digit() {
+            pos -= 1;
+            number += u32::from(bytes[pos] - b'0') * base;
+            base = base.saturating_mul(10);
+        }
+        Some(Self {
+            element_name: element_name.to_string(),
+            prefix: label[..pos].to_string(),
+            number,
+        })
+    }
+
+    pub fn label(&self, number: u32) -> String {
+        format!("{}{}", self.prefix, number)
+    }
+}
+
+/// Java `CopiedElementLabelRenamer`: renames labels of copied elements that
+/// collide with labels already present in the circuit.
+pub fn rename_copied_labels(elements: &mut [DigElement], existing: &[DigElement]) {
+    use std::collections::{HashMap, HashSet};
+    let mut present: HashMap<(String, String), (HashSet<u32>, u32)> = HashMap::new();
+    for el in existing {
+        let label = el.attributes.string("Label");
+        if let Some(li) = LabelInstance::parse(&el.element_name, &label) {
+            let entry = present
+                .entry((li.element_name.clone(), li.prefix.clone()))
+                .or_insert_with(|| (HashSet::new(), 0));
+            entry.0.insert(li.number);
+            entry.1 = entry.1.max(li.number);
+        }
+    }
+    let mut insert_min: HashMap<(String, String), u32> = HashMap::new();
+    for el in elements.iter() {
+        let label = el.attributes.string("Label");
+        if let Some(li) = LabelInstance::parse(&el.element_name, &label) {
+            let key = (li.element_name.clone(), li.prefix.clone());
+            let entry = insert_min.entry(key).or_insert(li.number);
+            *entry = (*entry).min(li.number);
+        }
+    }
+    for el in elements.iter_mut() {
+        if !el.attributes.string("PinNumber").is_empty() {
+            continue;
+        }
+        let label = el.attributes.string("Label");
+        let Some(li) = LabelInstance::parse(&el.element_name, &label) else {
+            continue;
+        };
+        let key = (li.element_name.clone(), li.prefix.clone());
+        let Some((numbers, max_avail)) = present.get(&key) else {
+            continue;
+        };
+        if !numbers.contains(&li.number) {
+            continue;
+        }
+        let min_to_insert = insert_min.get(&key).copied().unwrap_or(li.number);
+        let delta = max_avail.saturating_sub(min_to_insert) + 1;
+        let new_label = li.label(li.number + delta);
+        el.attributes.insert("Label", AttrValue::Text(new_label));
+    }
+}
+
+/// Element names that carry the `Blown` attribute (Java
+/// `ElementLibrary.isProgrammable`).
+pub const PROGRAMMABLE_ELEMENTS: [&str; 6] = [
+    "Diode",
+    "DiodeBackward",
+    "DiodeForward",
+    "FGNFET",
+    "FGPFET",
+    "Fuse",
+];
+
+/// True when `name` is a programmable element (diode, FGFET or fuse).
+pub fn is_programmable_element(name: &str) -> bool {
+    PROGRAMMABLE_ELEMENTS.contains(&name)
+}
+
 pub struct SchematicDocument {
     pub file: DigFile,
     pub path: Option<PathBuf>,
@@ -309,6 +426,17 @@ impl SchematicDocument {
         value: AttrValue,
     ) -> Result<(), String> {
         self.ensure_unlocked()?;
+        self.set_element_attribute_raw(index, key, value)
+    }
+
+    /// Like [`Self::set_element_attribute`] but bypasses the locked-mode guard
+    /// (Java allows `P` programming even on locked circuits).
+    fn set_element_attribute_raw(
+        &mut self,
+        index: usize,
+        key: &str,
+        value: AttrValue,
+    ) -> Result<(), String> {
         if index >= self.element_count() {
             return Err(format!("element index {index} out of bounds"));
         }
@@ -326,6 +454,53 @@ impl SchematicDocument {
         upsert_entry(attrs_block, key, &value);
         self.finish_edit();
         Ok(())
+    }
+
+    /// Toggles the `Blown` attribute of a programmable element (diode, FGFET,
+    /// fuse) or `Closed` of a `Switch`, matching the Java `P` action (SIM-08).
+    /// Returns the new state, or `None` when the element is not programmable.
+    pub fn program_element(&mut self, index: usize) -> Result<Option<bool>, String> {
+        if index >= self.element_count() {
+            return Err(format!("element index {index} out of bounds"));
+        }
+        let name = self.circuit().elements[index].element_name.clone();
+        if is_programmable_element(&name) {
+            let blown = self.circuit().elements[index]
+                .attributes
+                .bool_or("Blown", false);
+            let next = !blown;
+            self.set_element_attribute_raw(index, "Blown", AttrValue::Text(next.to_string()))?;
+            Ok(Some(next))
+        } else if name == "Switch" {
+            let closed = self.circuit().elements[index]
+                .attributes
+                .bool_or("Closed", false);
+            let next = !closed;
+            self.set_element_attribute_raw(index, "Closed", AttrValue::Text(next.to_string()))?;
+            Ok(Some(next))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Restores every blown fuse/diode/FGFET to working order (Java
+    /// `restoreAllFuses`). Returns the number of elements changed.
+    pub fn restore_all_fuses(&mut self) -> Result<usize, String> {
+        self.ensure_unlocked()?;
+        let indices: Vec<usize> = self
+            .circuit()
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, el)| {
+                is_programmable_element(&el.element_name) && el.attributes.bool_or("Blown", false)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for &i in &indices {
+            self.set_element_attribute_raw(i, "Blown", AttrValue::Text("false".to_string()))?;
+        }
+        Ok(indices.len())
     }
 
     /// Appends a new `<visualElement>` and returns its element index.
@@ -787,6 +962,238 @@ impl SchematicDocument {
         }
         let fragment = self.copy_selection(indices);
         self.paste(&fragment, DUPLICATE_OFFSET)
+    }
+
+    /// Pastes a clipboard fragment like [`Self::paste`] but renames labels that
+    /// collide with labels already present in the circuit (Java
+    /// `CopiedElementLabelRenamer`, `SETTINGS_RENAME_LABELS`).
+    pub fn paste_renaming_labels(
+        &mut self,
+        fragment: &ClipboardFragment,
+        offset: (i64, i64),
+    ) -> Vec<usize> {
+        if self.is_locked() || (fragment.elements.is_empty() && fragment.wires.is_empty()) {
+            return Vec::new();
+        }
+        let mut renamed = fragment.clone();
+        rename_copied_labels(&mut renamed.elements, &self.circuit.elements);
+        self.paste(&renamed, offset)
+    }
+
+    /// Renames every tunnel with `NetName == old` to `new`. When
+    /// `rename_labels` is true, elements whose `Label == old` are renamed as
+    /// well (`SETTINGS_RENAME_LABELS` linkage). Returns the number of changed
+    /// elements.
+    pub fn rename_tunnel_with_labels(
+        &mut self,
+        old: &str,
+        new: &str,
+        rename_labels: bool,
+    ) -> Result<usize, String> {
+        self.ensure_unlocked()?;
+        if old.is_empty() || old == new {
+            return Ok(0);
+        }
+        let tunnels: Vec<usize> = self
+            .circuit
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, el)| el.element_name == "Tunnel" && el.attributes.string("NetName") == old)
+            .map(|(i, _)| i)
+            .collect();
+        let labels: Vec<usize> = if rename_labels {
+            self.circuit
+                .elements
+                .iter()
+                .enumerate()
+                .filter(|(_, el)| {
+                    el.element_name != "Tunnel" && el.attributes.string("Label") == old
+                })
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut changed = 0usize;
+        for &i in &tunnels {
+            self.set_element_attribute_raw(i, "NetName", AttrValue::Text(new.to_string()))?;
+            changed += 1;
+        }
+        for &i in &labels {
+            self.set_element_attribute_raw(i, "Label", AttrValue::Text(new.to_string()))?;
+            changed += 1;
+        }
+        Ok(changed)
+    }
+
+    /// Tunnel names that appear exactly once in the circuit (unpaired tunnels).
+    pub fn unpaired_tunnels(&self) -> Vec<String> {
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for el in &self.circuit.elements {
+            if el.element_name == "Tunnel" {
+                let name = el.attributes.string("NetName");
+                if !name.is_empty() {
+                    *counts.entry(name).or_insert(0) += 1;
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .filter(|(_, n)| *n == 1)
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Source `.dig` path of a custom-circuit element (Java
+    /// `attr_openCircuitLabel`). Relative paths resolve against the document's
+    /// directory.
+    pub fn subcircuit_source_path(&self, index: usize) -> Option<PathBuf> {
+        let el = self.circuit.elements.get(index)?;
+        if !el.element_name.ends_with(".dig") {
+            return None;
+        }
+        let path = PathBuf::from(&el.element_name);
+        if path.is_absolute() {
+            return Some(path);
+        }
+        let base = self.path.as_ref().and_then(|p| p.parent())?;
+        Some(base.join(path))
+    }
+
+    /// Moves element `index` by `(dx, dy)`; when the destination is occupied by
+    /// another element of the same type, the two elements swap positions
+    /// instead (Java `OrderMerger` / `ModifyMoveSelected`). Returns `true` when
+    /// a swap happened.
+    pub fn swap_elements_on_overlap(
+        &mut self,
+        index: usize,
+        dx: i64,
+        dy: i64,
+    ) -> Result<bool, String> {
+        self.ensure_unlocked()?;
+        let count = self.element_count();
+        if index >= count {
+            return Err(format!("element index {index} out of bounds"));
+        }
+        let src = &self.circuit.elements[index];
+        let target = (src.pos.0 + dx, src.pos.1 + dy);
+        let name = src.element_name.clone();
+        let other = self
+            .circuit
+            .elements
+            .iter()
+            .enumerate()
+            .find_map(|(i, el)| {
+                (i != index && el.element_name == name && el.pos == target).then_some(i)
+            });
+        let Some(other) = other else {
+            return Ok(false);
+        };
+        let a_pos = self.circuit.elements[index].pos;
+        let b_pos = self.circuit.elements[other].pos;
+        self.begin_edit();
+        for (i, pos) in [(index, b_pos), (other, a_pos)] {
+            if let Some(ve) = self.element_node_mut(i) {
+                let pos_el = ensure_child(ve, "pos");
+                set_attr(pos_el, "x", pos.0.to_string());
+                set_attr(pos_el, "y", pos.1.to_string());
+            }
+        }
+        self.finish_edit();
+        Ok(true)
+    }
+
+    /// Inserts wires between a freshly placed element `index` and compatible
+    /// pins of neighbouring elements (Java `CircuitComponent.insertWires` /
+    /// `insertWirePin`). For every pin the grid cell one step in the pin's
+    /// outward direction is probed; when exactly one other element has a pin
+    /// there with the opposite direction (`input` ↔ `output`), a wire is
+    /// added unless an identical wire already exists. Returns the number of
+    /// wires inserted.
+    pub fn auto_wire_placed_element(&mut self, index: usize) -> Result<usize, String> {
+        self.ensure_unlocked()?;
+        let count = self.element_count();
+        if index >= count {
+            return Err(format!("element index {index} out of bounds"));
+        }
+        const STEP: i64 = 20;
+        let placed = self.circuit.elements[index].clone();
+        let rot = placed.attributes.rotation();
+        let pins = element_pins(&placed).map_err(|e| e.to_string())?;
+        let mut others: Vec<Vec<digital_components::pins::ElemPin>> = Vec::new();
+        for (i, el) in self.circuit.elements.iter().enumerate() {
+            if i == index {
+                continue;
+            }
+            if let Ok(p) = element_pins(el) {
+                others.push(p);
+            }
+        }
+        let mut to_add: Vec<((i64, i64), (i64, i64))> = Vec::new();
+        for p in &pins {
+            let off = if p.dir == PinDir::Input {
+                (-STEP, 0)
+            } else {
+                (STEP, 0)
+            };
+            let (ox, oy) = match rot.rem_euclid(4) {
+                0 => (off.0, off.1),
+                1 => (off.1, -off.0),
+                2 => (-off.0, -off.1),
+                _ => (-off.1, off.0),
+            };
+            let target = (p.pos.0 + ox, p.pos.1 + oy);
+            let mut found: Option<((i64, i64), PinDir)> = None;
+            let mut abort = false;
+            for opins in &others {
+                if let Some(op) = opins.iter().find(|op| op.pos == target) {
+                    if found.is_some() {
+                        abort = true;
+                        break;
+                    }
+                    found = Some((op.pos, op.dir));
+                }
+                if opins.iter().any(|op| op.pos == p.pos) {
+                    abort = true;
+                    break;
+                }
+            }
+            if abort {
+                continue;
+            }
+            let Some((fpos, fdir)) = found else {
+                continue;
+            };
+            let compatible = matches!(
+                (p.dir, fdir),
+                (PinDir::Input, PinDir::Output) | (PinDir::Output, PinDir::Input)
+            );
+            if !compatible {
+                continue;
+            }
+            let a = fpos;
+            let b = p.pos;
+            let exists = self
+                .circuit
+                .wires
+                .iter()
+                .any(|w| (w.p1 == a && w.p2 == b) || (w.p1 == b && w.p2 == a));
+            let queued = to_add
+                .iter()
+                .any(|&(x, y)| (x == a && y == b) || (x == b && y == a));
+            if !exists && !queued {
+                to_add.push((a, b));
+            }
+        }
+        let mut added = 0;
+        for (a, b) in to_add {
+            if self.add_wire(a, b).is_some() {
+                added += 1;
+            }
+        }
+        Ok(added)
     }
 
     // -----------------------------------------------------------------------
@@ -1365,6 +1772,7 @@ impl Drop for TempDirGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use digital_core::attrs::Attrs;
 
     const SAMPLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <circuit customRootAttr="keepme">
@@ -2014,5 +2422,178 @@ mod tests {
         assert_eq!(dst.attributes.label(), "");
         assert_eq!(dst.attributes.rotation(), 3);
         assert_eq!(dst.attributes.bits(), 4);
+    }
+
+    #[test]
+    fn clipboard_circuit_parses_full_dig_and_rejects_garbage() {
+        let file = parse_clipboard_circuit(SAMPLE).unwrap();
+        assert!(!file.circuit().elements.is_empty());
+        assert!(parse_clipboard_circuit("").is_err());
+        assert!(parse_clipboard_circuit("not xml").is_err());
+        assert!(parse_clipboard_circuit("<circuit><version>1</version></circuit>").is_err());
+    }
+
+    #[test]
+    fn auto_wire_connects_adjacent_compatible_pins_only() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element("In", (0, 0), &[]);
+        doc.add_element("Out", (20, 0), &[]);
+        assert_eq!(doc.auto_wire_placed_element(1).unwrap(), 1);
+        assert_eq!(doc.circuit().wires.len(), 1);
+        let w = &doc.circuit().wires[0];
+        assert!((w.p1 == (0, 0) && w.p2 == (20, 0)) || (w.p1 == (20, 0) && w.p2 == (0, 0)));
+        // Second call finds the existing wire and adds nothing.
+        assert_eq!(doc.auto_wire_placed_element(1).unwrap(), 0);
+        // Two outputs facing each other are not wired.
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element("In", (0, 0), &[]);
+        doc.add_element("In", (20, 0), &[]);
+        assert_eq!(doc.auto_wire_placed_element(1).unwrap(), 0);
+        assert!(doc.circuit().wires.is_empty());
+        // Out of bounds fails.
+        assert!(doc.auto_wire_placed_element(9).is_err());
+    }
+
+    #[test]
+    fn tunnel_rename_renames_all_tunnels_and_optional_labels() {
+        let mut doc = SchematicDocument::new_empty();
+        let tunnel = |name: &str| vec![("NetName".to_string(), AttrValue::Text(name.to_string()))];
+        doc.add_element("Tunnel", (0, 0), &tunnel("A"));
+        doc.add_element("Tunnel", (0, 100), &tunnel("A"));
+        doc.add_element("Tunnel", (0, 200), &tunnel("B"));
+        doc.add_element(
+            "Out",
+            (100, 0),
+            &[("Label".to_string(), AttrValue::Text("A".to_string()))],
+        );
+        assert_eq!(doc.unpaired_tunnels(), vec!["B".to_string()]);
+        let changed = doc.rename_tunnel_with_labels("A", "X", false).unwrap();
+        assert_eq!(changed, 2);
+        let names: Vec<String> = doc
+            .circuit()
+            .elements
+            .iter()
+            .filter(|e| e.element_name == "Tunnel")
+            .map(|e| e.attributes.string("NetName"))
+            .collect();
+        assert_eq!(names, vec!["X", "X", "B"]);
+        assert_eq!(doc.circuit().elements[3].attributes.string("Label"), "A");
+        let changed = doc.rename_tunnel_with_labels("X", "Y", true).unwrap();
+        assert_eq!(changed, 2);
+        assert_eq!(doc.circuit().elements[3].attributes.string("Label"), "A");
+        let changed = doc.rename_tunnel_with_labels("A", "Z", true).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(doc.circuit().elements[3].attributes.string("Label"), "Z");
+        assert_eq!(doc.rename_tunnel_with_labels("Y", "Y", true).unwrap(), 0);
+    }
+
+    #[test]
+    fn subcircuit_source_path_resolves_relative_to_document() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element("sub.dig", (0, 0), &[]);
+        doc.add_element("And", (0, 100), &[]);
+        assert_eq!(doc.subcircuit_source_path(1), None);
+        assert_eq!(doc.subcircuit_source_path(0), None);
+        doc.path = Some(PathBuf::from("C:/work/main.dig"));
+        assert_eq!(
+            doc.subcircuit_source_path(0),
+            Some(PathBuf::from("C:/work/sub.dig"))
+        );
+        assert_eq!(doc.subcircuit_source_path(9), None);
+    }
+
+    #[test]
+    fn moving_onto_same_type_element_swaps_positions() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element("And", (0, 0), &[]);
+        doc.add_element("And", (100, 0), &[]);
+        doc.add_element("Or", (200, 0), &[]);
+        assert!(!doc.swap_elements_on_overlap(0, 50, 0).unwrap());
+        assert!(doc.swap_elements_on_overlap(0, 100, 0).unwrap());
+        assert_eq!(doc.circuit().elements[0].pos, (100, 0));
+        assert_eq!(doc.circuit().elements[1].pos, (0, 0));
+        // Different type: no swap.
+        assert!(!doc.swap_elements_on_overlap(0, 100, 0).unwrap());
+        assert!(doc.swap_elements_on_overlap(9, 0, 0).is_err());
+    }
+
+    #[test]
+    fn copied_labels_are_renamed_on_collision() {
+        let mut existing = Vec::new();
+        let mut el = DigElement {
+            element_name: "In".to_string(),
+            attributes: Attrs::new(),
+            pos: (0, 0),
+        };
+        el.attributes
+            .insert("Label", AttrValue::Text("A1".to_string()));
+        existing.push(el.clone());
+        el.attributes
+            .insert("Label", AttrValue::Text("A2".to_string()));
+        existing.push(el.clone());
+        let mut copied = vec![el.clone(), el.clone()];
+        copied[0]
+            .attributes
+            .insert("Label", AttrValue::Text("A1".to_string()));
+        copied[1]
+            .attributes
+            .insert("Label", AttrValue::Text("A2".to_string()));
+        rename_copied_labels(&mut copied, &existing);
+        assert_eq!(copied[0].attributes.string("Label"), "A3");
+        assert_eq!(copied[1].attributes.string("Label"), "A4");
+        // Non-colliding labels stay untouched.
+        let mut fresh = vec![el.clone()];
+        fresh[0]
+            .attributes
+            .insert("Label", AttrValue::Text("B1".to_string()));
+        rename_copied_labels(&mut fresh, &existing);
+        assert_eq!(fresh[0].attributes.string("Label"), "B1");
+        // Labels without trailing digits are ignored.
+        assert!(LabelInstance::parse("In", "A").is_none());
+        assert!(LabelInstance::parse("In", "").is_none());
+        let li = LabelInstance::parse("In", "Q_12").unwrap();
+        assert_eq!(li.prefix, "Q_");
+        assert_eq!(li.number, 12);
+        assert_eq!(li.label(13), "Q_13");
+    }
+
+    #[test]
+    fn paste_renaming_labels_renames_colliding_elements() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element(
+            "In",
+            (0, 0),
+            &[("Label".to_string(), AttrValue::Text("A1".to_string()))],
+        );
+        let fragment = doc.copy_selection(&[0]);
+        let new_indices = doc.paste_renaming_labels(&fragment, (0, 100));
+        assert_eq!(new_indices.len(), 1);
+        assert_eq!(
+            doc.circuit().elements[new_indices[0]]
+                .attributes
+                .string("Label"),
+            "A2"
+        );
+    }
+
+    #[test]
+    fn program_element_toggles_blown_and_restore_all_fuses() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_element("Fuse", (0, 0), &[]);
+        doc.add_element("DiodeForward", (0, 100), &[]);
+        doc.add_element("And", (0, 200), &[]);
+        assert_eq!(doc.program_element(0).unwrap(), Some(true));
+        assert!(doc.circuit().elements[0].attributes.bool_or("Blown", false));
+        assert_eq!(doc.program_element(0).unwrap(), Some(false));
+        assert!(!doc.circuit().elements[0].attributes.bool_or("Blown", false));
+        assert_eq!(doc.program_element(2).unwrap(), None);
+        doc.program_element(0).unwrap();
+        doc.program_element(1).unwrap();
+        assert_eq!(doc.restore_all_fuses().unwrap(), 2);
+        assert!(!doc.circuit().elements[0].attributes.bool_or("Blown", false));
+        assert!(!doc.circuit().elements[1].attributes.bool_or("Blown", false));
+        // Programming is allowed even when the circuit is locked.
+        doc.set_locked(true).unwrap();
+        assert_eq!(doc.program_element(0).unwrap(), Some(true));
     }
 }

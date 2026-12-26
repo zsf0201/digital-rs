@@ -3331,6 +3331,8 @@ pub struct MidiHandle {
     log: MidiEventLog,
     available: bool,
     config: MidiConfig,
+    backend: String,
+    device: Option<String>,
 }
 
 impl MidiHandle {
@@ -3339,7 +3341,36 @@ impl MidiHandle {
             log,
             available,
             config,
+            backend: "null".to_string(),
+            device: None,
         }
+    }
+
+    pub fn new_with_backend(
+        log: MidiEventLog,
+        available: bool,
+        config: MidiConfig,
+        backend: impl Into<String>,
+        device: Option<String>,
+    ) -> Self {
+        Self {
+            log,
+            available,
+            config,
+            backend: backend.into(),
+            device,
+        }
+    }
+
+    /// Backend identifier (`"winmm"` for the real Windows device, `"null"`
+    /// for the silent fallback).
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    /// Output device name when a real MIDI device is open.
+    pub fn device(&self) -> Option<&str> {
+        self.device.as_deref()
     }
 
     pub fn events(&self) -> Vec<MidiEvent> {
@@ -3365,6 +3396,8 @@ impl MidiHandle {
             instrument: self.config.instrument.clone(),
             prog_change: self.config.prog_change,
             events: self.events(),
+            backend: self.backend.clone(),
+            device: self.device.clone(),
         }
     }
 }
@@ -3691,6 +3724,41 @@ impl MidiNode {
         let node = Self::with_pins(
             config,
             Box::new(backend),
+            note,
+            volume,
+            on_off,
+            prog_change,
+            en,
+            clock,
+        )?;
+        Ok((node, handle))
+    }
+
+    /// Like [`MidiNode::null_with_handle`] but opens the platform MIDI
+    /// backend (Windows `winmm`) and falls back to [`NullMidiBackend`] when no
+    /// device is available.
+    #[allow(clippy::too_many_arguments)]
+    pub fn system_with_handle(
+        config: MidiConfig,
+        note: SignalId,
+        volume: SignalId,
+        on_off: SignalId,
+        prog_change: Option<SignalId>,
+        en: SignalId,
+        clock: SignalId,
+    ) -> Result<(Self, MidiHandle), MidiError> {
+        let (backend, info) = crate::midi::default_midi_backend();
+        let log: MidiEventLog = Arc::new(Mutex::new(Vec::new()));
+        let handle = MidiHandle::new_with_backend(
+            log,
+            info.available,
+            config.clone(),
+            info.backend,
+            info.device,
+        );
+        let node = Self::with_pins(
+            config,
+            backend,
             note,
             volume,
             on_off,
@@ -4703,6 +4771,8 @@ pub struct MidiSnapshot {
     pub instrument: String,
     pub prog_change: bool,
     pub events: Vec<MidiEvent>,
+    pub backend: String,
+    pub device: Option<String>,
 }
 
 /// Snapshot of a rotary encoder.
@@ -5152,7 +5222,7 @@ pub fn instantiate_peripheral(
                 (inputs[0], inputs[1], inputs[2], None, inputs[3], inputs[4])
             };
             let (node, handle) =
-                MidiNode::null_with_handle(config, note, volume, on_off, pc, en, clock)
+                MidiNode::system_with_handle(config, note, volume, on_off, pc, en, clock)
                     .map_err(|e| CoreError::new(e.to_string()))?;
             model.add_node(&[clock], Box::new(node));
             record_peripheral(PeripheralKind::Midi, &label, PeripheralHandle::Midi(handle));
