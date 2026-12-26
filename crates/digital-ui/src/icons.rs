@@ -390,9 +390,7 @@ pub static ICONS: &[(&str, &[u8])] = &[
     // --- component library element glyphs --------------------------------
     (
         "elem.and",
-        line_icon!(
-            r##"<path d="M2 9h4M2 15h4M6 6h6a6 6 0 0 1 0 12H6zM18 12h4"/>"##
-        ),
+        line_icon!(r##"<path d="M2 9h4M2 15h4M6 6h6a6 6 0 0 1 0 12H6zM18 12h4"/>"##),
     ),
     (
         "elem.nand",
@@ -450,7 +448,9 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ),
     (
         "elem.const",
-        line_icon!(r##"<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M12 9v6M10 11l2-2"/>"##),
+        line_icon!(
+            r##"<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M12 9v6M10 11l2-2"/>"##
+        ),
     ),
     (
         "elem.ground",
@@ -462,7 +462,9 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ),
     (
         "elem.arithmetic",
-        line_icon!(r##"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8M12 8v8"/>"##),
+        line_icon!(
+            r##"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8M12 8v8"/>"##
+        ),
     ),
     (
         "elem.mux",
@@ -474,7 +476,9 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ),
     (
         "elem.flipflop",
-        line_icon!(r##"<rect x="5" y="5" width="14" height="14" rx="1.5"/><path d="M5 9l3 3-3 3"/>"##),
+        line_icon!(
+            r##"<rect x="5" y="5" width="14" height="14" rx="1.5"/><path d="M5 9l3 3-3 3"/>"##
+        ),
     ),
     (
         "elem.switch",

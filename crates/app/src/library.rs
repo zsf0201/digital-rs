@@ -301,13 +301,11 @@ pub fn element_icon(element_name: &str) -> &'static str {
         "ROM" | "ROMDualPort" | "RAM" | "RAMDualPort" | "RAMSinglePort" | "RAMSinglePortSel"
         | "RAMAsync" | "RAMDualAccess" | "EEPROM" | "EEPROMDualPort" | "BlockRAMDualPort"
         | "RegisterFile" | "LookUpTable" => "memorychip",
-        "Switch" | "SwitchDT" | "DipSwitch" | "Button" | "Fuse" | "Relay" | "RelayDT"
-        | "NFET" | "PFET" | "FGNFET" | "FGPFET" | "Diode" | "DiodeForward" | "DiodeBackward" => {
+        "Switch" | "SwitchDT" | "DipSwitch" | "Button" | "Fuse" | "Relay" | "RelayDT" | "NFET"
+        | "PFET" | "FGNFET" | "FGPFET" | "Diode" | "DiodeForward" | "DiodeBackward" => {
             "elem.switch"
         }
-        "External" | "ExternalFile" | "GenericCode" | "GenericInitCode" => {
-            "puzzlepiece.extension"
-        }
+        "External" | "ExternalFile" | "GenericCode" | "GenericInitCode" => "puzzlepiece.extension",
         "Testcase" => "list.bullet.rectangle",
         "Seven-Seg" | "Seven-Seg-Hex" | "SixteenSeg" | "LedMatrix" | "VGA" | "GraphicCard" => {
             "square.grid.2x2"
@@ -758,7 +756,10 @@ mod tests {
             );
             let tag = short_element_name(b.element_name);
             assert!(
-                tag.is_empty() || tag.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c == '-'),
+                tag.is_empty()
+                    || tag
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c == '_' || c == '-'),
                 "bad tag {tag} for {}",
                 b.element_name
             );
