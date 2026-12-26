@@ -1,7 +1,7 @@
 {
-  "updated": "2026-12-25",
-  "phase": "round5-s24-s29-parallel + apple-hig-ui-merge + 146-id acceptance audit",
-  "head_commit": "e72d0c1",
+  "updated": "2026-12-26",
+  "phase": "round6-s30-s35-parallel + shell wiring + library icon/name rows",
+  "head_commit": "3ce4026",
   "overall": "Round 5 (S24-S29) landed on top of the merged Apple HIG UI (54f7018): S24 Karnaugh map grouping/drag/invert + AnalysisView (speed test/max path/dependency/cycles) wired into the shell; S25 HDL generic export gaps fixed (125/125 corpus, 14 generic files byte-identical to Java v0.31), AsyncSeq async info + Model async API, ATF fitter helpers, GHDL/iverilog toolchain helpers; S26 SUP-03/04/07/08/09/11 headless verification (sup_bench 6, sup_samples 3, HGS multi-error diagnostics 7, CLI --diagnostics=json 6, sup_kill_test 200 kills 0 corrupt); S27 real-machine GUI verification of the new UI + 9 new views + 7 overlays + multi-window/demo/lock/favorites/close-confirm/update-check/peripherals; S28 146-ID acceptance audit (65 implemented-pending-acceptance / 74 partial / 5 not implemented / 2 deferred / 0 accepted); S29 NFR benchmarks (nfr_5000, nfr_startup, nfr_bench.py, DPI contract + IME guard tests); main agent: merged digital-rs-theme Apple HIG UI and deleted the old theme repo, fixed reset_zoom centering, wired AsyncSeq async mode/clock into simulation.rs, cached compute_pin_names subcircuit loads (Conway headless open 968 -> ~400 ms), instantiated 9 missing elements (Div/BarrelShifter/ROMDualPort/SwitchDT/Button/DipSwitch/RGBLED/PolarityAwareLED/ButtonLED), aligned BitSelector pin order with Java (BitSelect/BitSelect2 HDL byte-identical), loadHex trailing-zero trim, clipboard wires by pin coordinates + ClipboardFragment::from_xml/to_xml, .fsm/.tru startup args, AnalysisView wiring + 34 i18n keys, 12px minimum font sizes; 1041 workspace tests pass (3 ignored); examples 98/98, dig/test exit parity 180/180, svg 34/34, stats 188/189 exact, run 6/6",
   "slices": {
     "G1": {
@@ -338,5 +338,43 @@
     },
     "ci_fix_commit": "e72d0c1",
     "ci_fix": "nfr_startup embedded SAMPLE_XML fixed (XOr output wire + unconnected inputs); CI runner has no D:/digital-ref corpus"
+  },
+  "round6": {
+    "summary": "Round 6 (S30-S35) landed and wired into the shell: editing main chain (wire rect/diag/corner/split/merge/endpoint drag, library double-click/drag/L repeat, system clipboard, pipette, canvas scrollbars); GUI shell (export dialog SVG/PNG/GIF/ZIP, recent files menu + new window, settings dialog 5 tabs 22 controls, typed attributes + element help, error dialog, first-run tutorial, window bounds memory); simulation (breakpoints B/G/V/F7, real-time clock GUI thread, F6 data table, measurement graph, GlobalValues/maxStepCount/recoverFromOscillation, measurement ordering); FSM/TEST (running highlight, Probe .fsm, save as, help, drag modes, undo/redo, TEST-03 row restore, Transitions UI); tools (numbering/label tools, measurement ordering, stats dialog, peripheral persistence); long tail (WASM example plugins + migration guide, External/ExternalFile co-simulation, toolchain menu injection, CLI 7 languages, GIF export, truth table new/reorder, JK equations, MINIMIZED shape + SVG import); library rows now show icon + localized name + short English tag.",
+    "tests": {
+      "workspace_passed": 1215,
+      "workspace_failed": 0,
+      "workspace_ignored": 3
+    },
+    "cli": {
+      "examples": "98/98",
+      "dig_test_exit_parity": "180/180",
+      "svg": "34/34",
+      "flags": "30/30",
+      "stats": "188/189",
+      "csv": "2/2",
+      "run": "6/6"
+    },
+    "nfr_release": {
+      "nfr_startup_conway_ms": 342.9,
+      "nfr_startup_fulladder_ms": 7.8,
+      "nfr_5000_build_ms": 7.4,
+      "nfr_5000_hit1000_ms": 134.8,
+      "nfr_bench_cli_startup_ms": 42.4,
+      "nfr_bench_full_adder_ms": 65.2,
+      "nfr_bench_conway_svg_ms": 1246.4,
+      "nfr_bench_conway_stats_ms": 309.9,
+      "nfr_bench_all_targets_met": true,
+      "sup_bench_undo_p95_ms": 4.9,
+      "sup_bench_redo_p95_ms": 4.5
+    },
+    "portable_zip": "dist/Digital-RS-0.1.0-portable-win64.zip (11.52 MB)",
+    "parity": {
+      "implemented_pending_acceptance": 103,
+      "partial": 41,
+      "not_implemented": 0,
+      "deferred": 2,
+      "accepted": 0
+    }
   }
 }

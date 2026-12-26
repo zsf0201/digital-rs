@@ -402,3 +402,11 @@
 - IME/快捷键守卫：`crates/app/src/text_input.rs` 新增 3 测试（组合期间抑制 Changed/Submitted、TextInput 焦点下 11 个画布单键/space/escape/数字/F4–F11 不触发、Ctrl 和弦白名单）。
 - 未测（需真机）：SUP-06 60 fps 帧时间/首窗 260 ms、SUP-17 微软拼音 0 误触发/200% DPI 截图/Narrator、SUP-16 标签切换/命令面板计时、GUI 峰值内存。
 - 报告：`E:/digital-rs-target/round5_nfr_report.md`、`E:/digital-rs-target/nfr_bench.json`。
+
+### 7.10 第六轮 NFR 复测（2026-12-26，`3ce4026`）
+
+- 5000/5000 场景（`nfr_5000`，release）：构建 7.4 ms、裁剪 0.048 ms、裁剪后 draw list 0.40 ms（1,755 命令）、fit-all 4.21 ms（15,556 命令）、1000 次命中 134.8 ms（134.8 µs/次）。
+- 启动/打开路径（`nfr_startup`，release）：Conway 342.9 ms（解析 112.5、库 6.8、模型 167.9、`Simulation::new` 181.7、场景 39.6、首帧 draw 2.2）；FullAdder 7.8 ms。
+- CLI（`scripts/nfr_bench.py`，release 7 次，`git_head=3ce4026`）：CLI 启动 42.4 ms / 9.2 MB；FullAdder test **65.2 ms** / 10.0 MB（SUP-01 ≤150 ms 达标）；Conway svg 1246.4 ms / 48.0 MB / 输出 5.73 MB；Conway stats **309.9 ms** / 76.3 MB（SUP-01 ≤500 ms 达标）；`all_targets_met=true`（首次运行受系统负载影响 stats 563.9 ms 未达标，空载复测 309.9 ms 达标）。
+- 撤销/重做（`sup_bench` release）：2000 元件文档 undo p95 4.9 ms / max 5.6 ms、redo p95 4.5 ms / max 4.7 ms（≤16 ms 达标）；32 元件 10k 编辑 undo p95 0.061 ms / redo p95 0.052 ms。
+- 报告：`E:/digital-rs-target/nfr_bench.json`、`E:/digital-rs-target/round6_shots/`。
