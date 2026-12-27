@@ -300,25 +300,21 @@ impl CommandPaletteDialog {
         let key = skin::hover_key(&format!("palette-row-{index}"));
         let hovered = self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.0)
         };
         let base_border = if selected {
-            tokens.accent
+            tokens.selection_border
         } else {
             skin::alpha(tokens.line, 0.0)
         };
         let label_color = if selected {
-            tokens.accent_ink
+            tokens.selection_ink
         } else {
             tokens.ink
         };
-        let detail_color = if selected {
-            skin::alpha(tokens.accent_ink, 0.78)
-        } else {
-            tokens.ink3
-        };
+        let detail_color = if selected { tokens.ink2 } else { tokens.ink3 };
 
         let mut left = div().flex().flex_col().flex_1().min_w(px(0.)).child(
             div()
@@ -345,10 +341,10 @@ impl CommandPaletteDialog {
                     .px(px(5.0))
                     .py(px(1.0))
                     .rounded(px(theme.radii.xs))
-                    .bg(skin::alpha(tokens.accent_ink, 0.22))
+                    .bg(skin::alpha(tokens.ink, 0.08))
                     .font_family(theme.fonts.mono.clone())
                     .text_size(px(theme.sizes.xs - 1.0))
-                    .text_color(tokens.accent_ink)
+                    .text_color(tokens.ink2)
                     .child(row.shortcut.clone())
             } else {
                 kbd_chip(row.shortcut.clone(), &theme)
@@ -382,24 +378,33 @@ impl CommandPaletteDialog {
             )
             .child(left)
             .child(right);
+        let el = if selected {
+            el.shadow(skin::selection_shadows(&theme))
+        } else {
+            el
+        };
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
             if selected {
-                tokens.accent
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
             } else {
-                tokens.hover
+                skin::hover_fill(&theme)
             },
             base_border,
             if selected {
-                tokens.accent
+                tokens.selection_border
             } else {
                 skin::alpha(tokens.line, 0.0)
             },
             label_color,
-            label_color,
+            if selected {
+                tokens.selection_ink
+            } else {
+                tokens.ink
+            },
         )
     }
 }
@@ -758,12 +763,20 @@ impl SettingsDialog {
         let locked = self.locked;
         let hovered = !locked && self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent_soft
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.75)
         };
-        let base_border = if selected { tokens.accent } else { tokens.line };
-        let base_fg = if selected { tokens.accent } else { tokens.ink };
+        let base_border = if selected {
+            tokens.selection_border
+        } else {
+            tokens.line
+        };
+        let base_fg = if selected {
+            tokens.selection_ink
+        } else {
+            tokens.ink
+        };
 
         let preview = div()
             .relative()
@@ -861,20 +874,33 @@ impl SettingsDialog {
                         d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(tokens.accent))
                     }),
             );
+        let el = if selected {
+            el.shadow(skin::selection_shadows(&theme))
+        } else {
+            el
+        };
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
-            tokens.hover,
+            if selected {
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+            } else {
+                skin::hover_fill(&theme)
+            },
             base_border,
             if selected {
-                tokens.accent
+                tokens.selection_border
             } else {
                 tokens.line_strong
             },
             base_fg,
-            tokens.ink,
+            if selected {
+                tokens.selection_ink
+            } else {
+                tokens.ink
+            },
         )
     }
 
@@ -888,12 +914,20 @@ impl SettingsDialog {
         let key = skin::hover_key("theme-system");
         let hovered = self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent_soft
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.75)
         };
-        let base_border = if selected { tokens.accent } else { tokens.line };
-        let base_fg = if selected { tokens.accent } else { tokens.ink };
+        let base_border = if selected {
+            tokens.selection_border
+        } else {
+            tokens.line
+        };
+        let base_fg = if selected {
+            tokens.selection_ink
+        } else {
+            tokens.ink
+        };
         let el = div()
             .id("theme-system")
             .flex()
@@ -924,16 +958,33 @@ impl SettingsDialog {
                     .text_color(tokens.ink3)
                     .child(t(self.lang, theme_name_key(self.active))),
             );
+        let el = if selected {
+            el.shadow(skin::selection_shadows(&theme))
+        } else {
+            el
+        };
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
-            tokens.hover,
+            if selected {
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+            } else {
+                skin::hover_fill(&theme)
+            },
             base_border,
-            tokens.line_strong,
+            if selected {
+                tokens.selection_border
+            } else {
+                tokens.line_strong
+            },
             base_fg,
-            tokens.ink,
+            if selected {
+                tokens.selection_ink
+            } else {
+                tokens.ink
+            },
         )
     }
 
@@ -982,7 +1033,7 @@ impl SettingsDialog {
             )
             .child(skin::spring_left(knob_el, key, target, target));
         skin::spring_colors(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             if on { tokens.accent } else { off_track },
@@ -1078,16 +1129,20 @@ impl SettingsDialog {
             let key = skin::hover_key(id);
             let hovered = self.hovered == Some(key);
             let base_bg = if selected {
-                tokens.surface
+                tokens.selection
             } else {
                 skin::alpha(tokens.ink, 0.0)
             };
             let base_border = if selected {
-                tokens.line
+                tokens.selection_border
             } else {
                 skin::alpha(tokens.line, 0.0)
             };
-            let base_fg = if selected { tokens.ink } else { tokens.ink2 };
+            let base_fg = if selected {
+                tokens.selection_ink
+            } else {
+                tokens.ink2
+            };
             let el = div()
                 .id(id)
                 .flex()
@@ -1114,7 +1169,7 @@ impl SettingsDialog {
                 )
                 .child(t(self.lang, label_key));
             skin::spring_hover(
-                el,
+                skin::press_feedback(el, &theme),
                 key,
                 hovered,
                 base_bg,
@@ -1166,13 +1221,17 @@ impl SettingsDialog {
         let key = skin::hover_key(id.as_ref());
         let hovered = self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.75)
         };
-        let base_border = if selected { tokens.accent } else { tokens.line };
+        let base_border = if selected {
+            tokens.selection_border
+        } else {
+            tokens.line
+        };
         let base_fg = if selected {
-            tokens.accent_ink
+            tokens.selection_ink
         } else {
             tokens.ink2
         };
@@ -1204,25 +1263,30 @@ impl SettingsDialog {
                 }),
             )
             .child(label.into());
+        let el = if selected {
+            el.shadow(skin::selection_shadows(&theme))
+        } else {
+            el
+        };
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
             if selected {
-                skin::mix(tokens.accent, tokens.ink, 0.1)
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
             } else {
-                tokens.hover
+                skin::hover_fill(&theme)
             },
             base_border,
             if selected {
-                tokens.accent
+                tokens.selection_border
             } else {
                 tokens.line_strong
             },
             base_fg,
             if selected {
-                tokens.accent_ink
+                tokens.selection_ink
             } else {
                 tokens.ink
             },
@@ -1349,11 +1413,15 @@ impl SettingsDialog {
         let key = skin::hover_key(&id);
         let hovered = self.hovered == Some(key);
         let base_bg = if selected {
-            tokens.accent_soft
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.0)
         };
-        let base_fg = if selected { tokens.accent } else { tokens.ink2 };
+        let base_fg = if selected {
+            tokens.selection_ink
+        } else {
+            tokens.ink2
+        };
         let el = div()
             .id(SharedString::from(id))
             .flex()
@@ -1379,16 +1447,37 @@ impl SettingsDialog {
                 }),
             )
             .child(t(self.lang, tab.label_key()));
+        let el = if selected {
+            el.shadow(skin::selection_shadows(&theme))
+        } else {
+            el
+        };
         skin::spring_colors(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
-            tokens.hover,
-            skin::alpha(tokens.line, 0.0),
-            skin::alpha(tokens.line, 0.0),
+            if selected {
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+            } else {
+                skin::hover_fill(&theme)
+            },
+            if selected {
+                tokens.selection_border
+            } else {
+                skin::alpha(tokens.line, 0.0)
+            },
+            if selected {
+                tokens.selection_border
+            } else {
+                skin::alpha(tokens.line, 0.0)
+            },
             base_fg,
-            tokens.ink,
+            if selected {
+                tokens.selection_ink
+            } else {
+                tokens.ink
+            },
         )
     }
 

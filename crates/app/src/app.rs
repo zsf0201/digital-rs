@@ -495,6 +495,7 @@ enum BtnKind {
     Ghost,
     Tool,
     ToolActive,
+    Selected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -557,29 +558,13 @@ fn button_style(theme: &Theme, kind: BtnKind) -> ButtonStyle {
             hover_fg: tk.ink,
             hover_border: skin::alpha(tk.line, 0.0),
         },
-        BtnKind::ToolActive => ButtonStyle {
-            bg: if glass {
-                skin::mix(tk.glass_tint, tk.glass, 0.45)
-            } else {
-                tk.accent_soft
-            },
-            fg: tk.accent,
-            border: if glass {
-                skin::alpha(tk.accent, 0.55)
-            } else {
-                skin::alpha(tk.accent, 0.0)
-            },
-            hover_bg: if glass {
-                skin::mix(tk.glass_tint, tk.glass, 0.30)
-            } else {
-                tk.accent_soft
-            },
-            hover_fg: tk.accent,
-            hover_border: if glass {
-                tk.accent
-            } else {
-                skin::alpha(tk.accent, 0.0)
-            },
+        BtnKind::ToolActive | BtnKind::Selected => ButtonStyle {
+            bg: tk.selection,
+            fg: tk.selection_ink,
+            border: tk.selection_border,
+            hover_bg: skin::mix(tk.selection, tk.glass_rim, 0.35),
+            hover_fg: tk.selection_ink,
+            hover_border: tk.selection_border,
         },
     }
 }
@@ -609,8 +594,14 @@ fn styled_button_ex(
         .text_size(px(theme.sizes.sm))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .active(move |st| st.bg(active_bg).opacity(0.86));
-    if matches!(kind, BtnKind::Primary | BtnKind::Secondary) {
+        .active(move |st| {
+            st.bg(active_bg)
+                .opacity(0.92)
+                .shadow(skin::press_shadow(theme))
+        });
+    if matches!(kind, BtnKind::ToolActive | BtnKind::Selected) {
+        el = el.shadow(skin::selection_shadows(theme));
+    } else if matches!(kind, BtnKind::Primary | BtnKind::Secondary) {
         el = el.shadow(skin::shadow_sm(theme));
     }
     if full {
@@ -5052,7 +5043,15 @@ impl Shell {
                 if hovered { tk.ink } else { tk.ink2 },
             ));
         skin::spring_hover(
-            el, key, hovered, base_bg, hover_bg, base_bg, hover_bg, tk.ink2, tk.ink,
+            skin::press_feedback(el, &theme),
+            key,
+            hovered,
+            base_bg,
+            hover_bg,
+            base_bg,
+            hover_bg,
+            tk.ink2,
+            tk.ink,
         )
     }
 
@@ -5097,7 +5096,15 @@ impl Shell {
             .child(icon(icon_name, 16.0, s.fg))
             .child(div().text_size(px(theme.sizes.xs)).child(label));
         skin::spring_hover(
-            el, key, hovered, s.bg, s.hover_bg, s.bg, s.hover_bg, s.fg, s.hover_fg,
+            skin::press_feedback(el, &theme),
+            key,
+            hovered,
+            s.bg,
+            s.hover_bg,
+            s.border,
+            s.hover_border,
+            s.fg,
+            s.hover_fg,
         )
     }
 
@@ -5167,7 +5174,15 @@ impl Shell {
                     .child(label),
             );
         skin::spring_hover(
-            el, key, hovered, s.bg, s.hover_bg, s.bg, s.hover_bg, s.fg, s.hover_fg,
+            skin::press_feedback(el, &theme),
+            key,
+            hovered,
+            s.bg,
+            s.hover_bg,
+            s.border,
+            s.hover_border,
+            s.fg,
+            s.hover_fg,
         )
     }
 
@@ -5210,7 +5225,15 @@ impl Shell {
                 if hovered { tk.ink } else { tk.ink2 },
             ));
         skin::spring_hover(
-            el, key, hovered, base_bg, hover_bg, base_bg, hover_bg, tk.ink2, tk.ink,
+            skin::press_feedback(el, &theme),
+            key,
+            hovered,
+            base_bg,
+            hover_bg,
+            base_bg,
+            hover_bg,
+            tk.ink2,
+            tk.ink,
         )
     }
 
@@ -5229,24 +5252,24 @@ impl Shell {
         let active = self.view_mode == mode;
         let glass = skin::is_modern(&theme);
         let base_bg = if active {
-            if glass { tk.glass_strong } else { tk.raised }
+            tk.selection
         } else {
             skin::alpha(tk.raised, 0.0)
         };
-        let base_fg = if active { tk.ink } else { tk.ink2 };
+        let base_fg = if active { tk.selection_ink } else { tk.ink2 };
         let base_border = if active {
-            if glass { tk.glass_border } else { tk.line }
+            tk.selection_border
         } else {
             skin::alpha(tk.line, 0.0)
         };
         let hover_bg = if active {
-            if glass { tk.glass_strong } else { tk.raised }
+            skin::mix(tk.selection, tk.glass_rim, 0.35)
         } else if glass {
-            skin::mix(tk.glass, tk.glass_rim, 0.30)
+            skin::hover_fill(&theme)
         } else {
             skin::alpha(tk.ink, 0.06)
         };
-        let hover_fg = tk.ink;
+        let hover_fg = if active { tk.selection_ink } else { tk.ink };
         let hover_border = base_border;
         let el = div()
             .id(id)
@@ -5281,16 +5304,12 @@ impl Shell {
             .child(icon(icon_name, 13.0, base_fg))
             .child(label);
         let el = if active {
-            el.shadow(if glass {
-                skin::glass_shadows(&theme)
-            } else {
-                skin::shadow_sm(&theme)
-            })
+            el.shadow(skin::selection_shadows(&theme))
         } else {
             el
         };
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
@@ -5339,12 +5358,16 @@ impl Shell {
             let key = hover_key(&format!("menu-top-{idx}"));
             let hovered = self.hovered == Some(key);
             let base_bg = if active {
-                tk.accent_soft
+                tk.selection
             } else {
                 skin::alpha(tk.raised, 0.0)
             };
-            let base_fg = if active { tk.accent } else { tk.ink2 };
-            let base_border = skin::alpha(tk.line, 0.0);
+            let base_fg = if active { tk.selection_ink } else { tk.ink2 };
+            let base_border = if active {
+                tk.selection_border
+            } else {
+                skin::alpha(tk.line, 0.0)
+            };
             let item = div()
                 .id(("menu-top", idx))
                 .px(px(8.))
@@ -5376,11 +5399,15 @@ impl Shell {
                 )
                 .child(label);
             menus = menus.child(skin::spring_hover(
-                item,
+                skin::press_feedback(item, &theme),
                 key,
                 hovered,
                 base_bg,
-                tk.hover,
+                if active {
+                    skin::mix(tk.selection, tk.glass_rim, 0.35)
+                } else {
+                    skin::hover_fill(&theme)
+                },
                 base_border,
                 base_border,
                 base_fg,
@@ -5392,12 +5419,16 @@ impl Shell {
             let key = hover_key("menu-toolchain");
             let hovered = self.hovered == Some(key);
             let base_bg = if active {
-                tk.accent_soft
+                tk.selection
             } else {
                 skin::alpha(tk.raised, 0.0)
             };
-            let base_fg = if active { tk.accent } else { tk.ink2 };
-            let base_border = skin::alpha(tk.line, 0.0);
+            let base_fg = if active { tk.selection_ink } else { tk.ink2 };
+            let base_border = if active {
+                tk.selection_border
+            } else {
+                skin::alpha(tk.line, 0.0)
+            };
             let item = div()
                 .id("menu-toolchain")
                 .px(px(8.))
@@ -5421,11 +5452,15 @@ impl Shell {
                 )
                 .child(tc.title.clone());
             menus = menus.child(skin::spring_hover(
-                item,
+                skin::press_feedback(item, &theme),
                 key,
                 hovered,
                 base_bg,
-                tk.hover,
+                if active {
+                    skin::mix(tk.selection, tk.glass_rim, 0.35)
+                } else {
+                    skin::hover_fill(&theme)
+                },
                 base_border,
                 base_border,
                 base_fg,
@@ -5550,19 +5585,19 @@ impl Shell {
                         .child(
                             div()
                                 .text_size(px(theme.sizes.xs))
-                                .text_color(if hovered { tk.accent_ink } else { tk.ink3 })
+                                .text_color(if hovered { tk.ink2 } else { tk.ink3 })
                                 .child(hint),
                         );
                     col = col.child(skin::spring_hover(
-                        el,
+                        skin::press_feedback(el, &theme),
                         key,
                         hovered,
                         base_bg,
-                        tk.accent,
+                        tk.selection,
                         base_bg,
-                        tk.accent,
+                        tk.selection_border,
                         tk.ink,
-                        tk.accent_ink,
+                        tk.selection_ink,
                     ));
                 }
                 MenuEntry::Separator => {
@@ -5646,15 +5681,15 @@ impl Shell {
                         );
                     let _ = new_key;
                     col = col.child(skin::spring_hover(
-                        el,
+                        skin::press_feedback(el, &theme),
                         key,
                         hovered,
                         base_bg,
-                        tk.accent,
+                        tk.selection,
                         base_bg,
-                        tk.accent,
+                        tk.selection_border,
                         tk.ink,
-                        tk.accent_ink,
+                        tk.selection_ink,
                     ));
                 }
             }
@@ -5725,15 +5760,15 @@ impl Shell {
                         .child(item.requires_hdl.clone().unwrap_or_default()),
                 );
             col = col.child(skin::spring_hover(
-                el,
+                skin::press_feedback(el, &theme),
                 key,
                 hovered,
                 base_bg,
-                tk.accent,
+                tk.selection,
                 base_bg,
-                tk.accent,
+                tk.selection_border,
                 tk.ink,
-                tk.accent_ink,
+                tk.selection_ink,
             ));
         }
         if !menu.tools.is_empty() {
@@ -5811,11 +5846,11 @@ impl Shell {
             )
             .child(icon("xmark", 10.0, if hovered { tk.ink } else { tk.ink3 }));
         let close = skin::spring_hover(
-            close,
+            skin::press_feedback(close, &theme),
             key,
             hovered,
             skin::alpha(tk.ink, 0.0),
-            skin::alpha(tk.ink, 0.08),
+            skin::hover_fill(&theme),
             skin::alpha(tk.line, 0.0),
             skin::alpha(tk.line, 0.0),
             tk.ink3,
@@ -6187,11 +6222,11 @@ impl Shell {
                     .child(count.to_string()),
             );
         skin::spring_hover(
-            el,
+            skin::press_feedback(el, &theme),
             key,
             hovered,
             base_bg,
-            skin::alpha(tk.ink, 0.05),
+            skin::hover_fill(&theme),
             skin::alpha(tk.line, 0.0),
             skin::alpha(tk.line, 0.0),
             tk.ink3,
@@ -6665,7 +6700,7 @@ impl Shell {
                     let key = hover_key("toggle-insp-in");
                     let hovered = self.hovered == Some(key);
                     let kind = if cur & 1 == 1 {
-                        BtnKind::Primary
+                        BtnKind::Selected
                     } else {
                         BtnKind::Secondary
                     };
@@ -6800,7 +6835,7 @@ impl Shell {
                 let key = hover_key(&format!("sim-in-{full}"));
                 let hovered = self.hovered == Some(key);
                 let kind = if value != 0 {
-                    BtnKind::Primary
+                    BtnKind::Selected
                 } else {
                     BtnKind::Secondary
                 };
@@ -7071,13 +7106,17 @@ fn library_row(
     let drag_name = element_name.clone();
     let dbl_name = element_name.clone();
     let base_bg = if selected {
-        tk.accent_soft
+        tk.selection
     } else {
         skin::alpha(tk.raised, 0.0)
     };
-    let base_fg = if selected { tk.accent } else { tk.ink };
-    let base_border = skin::alpha(tk.line, 0.0);
-    let el = div()
+    let base_fg = if selected { tk.selection_ink } else { tk.ink };
+    let base_border = if selected {
+        tk.selection_border
+    } else {
+        skin::alpha(tk.line, 0.0)
+    };
+    let mut el = div()
         .id(SharedString::from(format!("lib-{element_name}")))
         .flex()
         .items_center()
@@ -7085,6 +7124,8 @@ fn library_row(
         .pl(px(24.))
         .pr(px(8.))
         .rounded(px(theme.radii.sm))
+        .border_1()
+        .border_color(base_border)
         .bg(base_bg)
         .cursor_pointer()
         .on_hover(cx.listener(move |this: &mut Shell, hovered: &bool, _, cx| {
@@ -7126,7 +7167,7 @@ fn library_row(
                 .child(icon(
                     icon_name,
                     16.0,
-                    if selected { tk.accent } else { tk.ink2 },
+                    if selected { tk.selection_ink } else { tk.ink2 },
                 ))
                 .child(
                     div()
@@ -7146,16 +7187,23 @@ fn library_row(
                         .child(short),
                 ),
         );
+    if selected {
+        el = el.shadow(skin::selection_shadows(theme));
+    }
     skin::spring_hover(
-        el,
+        skin::press_feedback(el, theme),
         key,
         hovered,
         base_bg,
-        tk.hover,
+        if selected {
+            skin::mix(tk.selection, tk.glass_rim, 0.35)
+        } else {
+            skin::hover_fill(theme)
+        },
         base_border,
         base_border,
         base_fg,
-        if selected { tk.accent } else { tk.ink },
+        if selected { tk.selection_ink } else { tk.ink },
     )
 }
 impl Focusable for Shell {

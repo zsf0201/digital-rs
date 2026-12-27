@@ -73,6 +73,8 @@ pub struct Palette {
     pub input_high: u32,
     /// Marker colour for dangling (unconnected) wire endpoints.
     pub dangling: u32,
+    /// Soft elevation shadow under dragged elements (`dragShadow`).
+    pub drag_shadow: u32,
 }
 
 impl Default for Palette {
@@ -109,6 +111,7 @@ impl Default for Palette {
             led_glyph_on: 0xFFFFFFFF,
             input_high: 0x63C98E38,
             dangling: 0xE56F63FF,
+            drag_shadow: 0x0F172A47,
         }
     }
 }

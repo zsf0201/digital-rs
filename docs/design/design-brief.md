@@ -49,7 +49,8 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **命名**：JSON 用 camelCase（`lineStrong`），CSS 用 kebab-case（`--line-strong`）；Rust 侧字段用 snake_case（`line_strong`）。
 - **GPUI 落地**：
   - `crates/digital-ui`：`tokens.rs`（`include_str!` 内嵌 `tokens.json`）、`theme.rs`（`Theme` GPUI `Global` + `ThemeTokens::lerp` 供 260ms 过渡）、`icons.rs`（SF Symbols 风格 SVG 表 + `icon()`）、`i18n.rs`（中英表）、`config.rs`（`%APPDATA%\Digital-RS\config.json` 原子写 + 损坏恢复）；`scripts/check_i18n.py` 门禁。
-  - `crates/app/src/skin.rs`：唯一允许做透明度混合、阴影、弹簧与材质的模块——`ambient_backdrop`、`glass_panel`、`canvas_frame`、`glass_overlay`、`pill_group`、`shadow_sm/md/lg`、`hairline`、`focus_ring`、`traffic_red/yellow/green`、`SPRING_SNAPPY/SOFT`、`fade_slide_in/fade_in/spring_colors/spring_hover/spring_width/spring_left/pulse_dot/swatch`。
+  - `crates/app/src/skin.rs`：唯一允许做透明度混合、阴影、弹簧与材质的模块——`ambient_backdrop`、`glass_panel`、`canvas_frame`、`glass_overlay`、`pill_group`、`shadow_sm/md/lg`、`hairline`、`focus_ring`、`traffic_red/yellow/green`、`SPRING_SNAPPY/SOFT`、`fade_slide_in/fade_in/spring_colors/spring_hover/spring_width/spring_left/pulse_dot/swatch`，以及 Liquid Glass 交互层 `selection_fill/selection_shadows/hover_fill/press_shadow/drag_shadow/glass_overlay_shadows/press_feedback`。
+  - **Liquid Glass 交互令牌（2026-12-27）**：每套主题新增 `selection`（珍珠白/银白玻璃选中底）、`selectionStrong`（选中高光/手柄底）、`selectionBorder`（柔和银灰轮廓）、`selectionInk`（选中态文字）、`hoverGlass`（悬停玻璃提亮）、`focusRing`（柔和银色焦点环）、`pressedShade`（按压内阴影）、`dragShadow`（拖动/浮层阴影）；`focus` 令牌改为银色系（不再用蓝色焦点环）。
   - 颜色统一封装为 `Rgba`/`Hsla`；**禁止**在视图代码中出现裸十六进制颜色（`skin.rs` 的交通灯三色除外）。
   - 图标：`digital_ui::icon(name, size, color)` 渲染 24×24 线性 SVG，单色 `currentColor` 语义，1.5px 描边、圆头。
 
@@ -94,24 +95,24 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **表面层级**：`bg`（窗口底）→ `surface`（面板、卡片）→ `raised`（输入框、按钮、行内凸起）→ `overlay`（菜单、命令面板、Toast、弹窗）。深色主题同样遵循由深到浅的四级。
 - **线条**：`line` 用于面板分隔、行分隔、控件边框；`lineStrong` 用于分组边界与悬停边框；`lineControl` 保留给经典主题的高对比控件边框。
 - **文字**：`ink` 正文与标题；`ink2` 次要信息（标签、表头、单位）；`ink3` 辅助说明、占位符、禁用文字以外的最弱层级。占位符用 `ink3`，禁用控件用 `ink3` + 40% 透明度且不响应指针。
-- **强调色**：`accent` 用于主按钮、当前视图段、激活状态、选中行、焦点环、波形光标、选中框；`accentSoft` 用于选中行/当前态的浅底；`accentInk` 是强调色上的文字色。**不能**把强调色用在普通正文、普通图标或状态成功的语义上（成功用 `ok`）。
+- **强调色**：`accent` 只用于主按钮（运行/确定/关闭等主动作）、波形光标、连线预览与吸附环等瞬时工具提示；`accentInk` 是强调色上的文字色。**选中态不再使用蓝色底**：工具、视图段、元件库行、菜单项、设置页标签/主题卡片/字号胶囊、命令面板行、检查器状态开关统一使用 `selection` 珍珠玻璃底 + `selectionBorder` 银灰轮廓 + `selectionInk` 文字 + `selection_shadows` 轻浮阴影；悬停用 `hoverGlass` 轻微提亮；焦点用 `focusRing` 银色柔光；按压用 `pressedShade` 内阴影 + 轻微透明度。**不能**把强调色用在普通正文、普通图标或状态成功的语义上（成功用 `ok`）。
 - **状态色**：`ok / warn / err / info` 只用于状态，不用于装饰；必须与图标或文字成对出现。测试列表里失败行同时有红色 × 图标与"失败"文案。
-- **画布**：原理图线条 1.6px，总线 3.2px，连接点半径 2.7px；选中框为 1.5px 强调色描边 + 四角 7×7 手柄（`raised` 底 + 强调色边框），不改变元件填充；悬停只加 `accentSoft` 的 1px 外发光轮廓（无模糊）。LED/七段笔段点亮使用 `wireHi` 或 `wireX/wireZ` 对应颜色，不加辉光。
+- **画布**：原理图线条 1.6px，总线 3.2px，连接点半径 2.7px；选中元件为柔和银灰外晕（`selectionBorder` 16% 填充 + 35% 描边，外扩 4px）+ 2px 银灰轮廓 + 四角 7×7 珍珠手柄（`selectionStrong` 底 + `selectionBorder` 边），不改变元件填充；选中导线为 6px 银灰光晕 + 2.2px 银灰芯线；悬停为 5px 半透明光晕 + 2px 芯线；框选为 14% 银灰填充 + 银灰描边；拖动元件下方绘制 `dragShadow` 柔和投影；拖放预览/吸管高亮使用银灰轮廓。LED/七段笔段点亮使用 `wireHi` 或 `wireX/wireZ` 对应颜色，不加辉光。
 
 ## 7. 组件状态（Apple 控件）
 
 | 组件 | 默认 | 悬停 | 按下 | 焦点 | 选中 / 激活 | 禁用 | 错误 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 主按钮 | `accent` 底 + `accentInk` 字，高 28，圆角 6，MEDIUM，`shadow_sm` | 叠加 14% 提亮 | 透明度 0.82 | 3px `focus` 环（35% alpha） | — | 40% 透明，无指针 | — |
-| 次要按钮 | `raised` 底 + `line` 1px 边 + `ink` 字，圆角 6，`shadow_sm` | `hover` 底 + `lineStrong` 边 | 透明度 0.82 | 同上 | — | 同上 | — |
-| 幽灵/图标按钮 | 无底无边，`ink2` 图标/文字，圆角 6 | `hover` 底 | `active` 底 | 同上 | — | 同上 | — |
-| 文本框 | `raised` 底 + `line` 边，高 28，圆角 6，13px | 边框 `lineStrong` | — | 边框 `accent` + 3px `focus` 环 | 选区 `accent` 28% alpha，光标 2px `accent` | `surface` 底 + `ink3` | 边框 `err`，下方 12px 错误文案 |
-| 分段控件 | 轨道 `ink` 6% alpha，圆角 6，内边距 2 | 段 `hover` | — | 整组焦点环 | 选中段 `surface` 底 + `line` 边 + `shadow_sm` + SEMIBOLD + 图标 | 40% | — |
-| 开关 | 轨道 38×22，`ink` 16% alpha，白圆点 18px | 轨道 `ink` 24% | — | 焦点环 | 开：轨道 `accent`，圆点 `accentInk`，弹簧位移 | 40% | — |
-| 复选框 | 14×14，`raised` 底 + `line` 边 | 边框 `lineStrong` | — | 焦点环 | 勾选 `accent` 底 + `accentInk` 勾 | 40% | — |
-| 列表行 | 高 28，`ink`，圆角 6 | `hover` 底 | 80ms 后选中 | 行内焦点环 | `accentSoft` 底 + `accent` 字 | `ink3` + 40% | — |
-| 标签页 | 高 32，`ink2`，圆角 6 | `hover` 底 | — | 焦点环 | `surface` 底 + `line` 边 + `shadow_sm` + `ink` 字；未保存为 `accent` 圆点 | — | — |
-| 菜单项 | 高 24，圆角 5，`ink`，快捷键右对齐 `ink3` | `accent` 底 + `accentInk` 字 | — | — | — | `ink3` + 40% | — |
+| 主按钮 | `accent` 底 + `accentInk` 字，高 28，圆角 6，MEDIUM，`shadow_sm` | 叠加 14% 提亮 | 内阴影 `pressedShade` + 透明度 0.90 | 银色 `focusRing` 环 + 柔光 | — | 40% 透明，无指针 | — |
+| 次要按钮 | 玻璃底 + `glassBorder` 边 + `ink` 字，圆角 6，`shadow_sm` | `hoverGlass` 提亮 + 边缘高光 | 内阴影 + 透明度 0.90 | 同上 | 选中：`selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 字 + `selection_shadows` | 同上 | — |
+| 幽灵/图标按钮 | 无底无边，`ink2` 图标/文字，圆角 6 | `hoverGlass` 底 | 内阴影 + 透明度 0.90 | 同上 | 选中：珍珠玻璃底 + 银灰轮廓 + `selectionInk` | 同上 | — |
+| 文本框 | 玻璃底 + `glassBorder` 边，高 28，圆角 6，13px | 边框 `glassRim` | — | 边框 `focusRing` + 银色柔光（无蓝色外发光） | 选区 `accent` 22% alpha，光标 2px `accent` | `surface` 底 + `ink3` | 边框 `err`，下方 12px 错误文案 |
+| 分段控件 | 玻璃轨道，圆角 22，内边距 2 | 段 `hoverGlass` | 内阴影 | 整组银色焦点环 | 选中段 `selection` 底 + `selectionBorder` 边 + `selection_shadows` + SEMIBOLD + 图标 | 40% | — |
+| 开关 | 轨道 38×22，玻璃/`ink` 16% alpha，白圆点 18px + 轻投影 | 轨道提亮 | 轨道内阴影 | 银色焦点环 | 开：轨道 `accent`，圆点 `accentInk`，弹簧位移 | 40% | — |
+| 复选框 | 14×14，玻璃底 + `glassBorder` 边 | 边框 `lineStrong` | — | 银色焦点环 | 勾选 `accent` 底 + `accentInk` 勾 | 40% | — |
+| 列表行 | 高 28，`ink`，圆角 6 | `hoverGlass` 底 | 内阴影 | 行内银色焦点环 | `selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 字 + `selection_shadows` | `ink3` + 40% | — |
+| 标签页 | 高 32，`ink2`，圆角 6 | `hoverGlass` 底 | 内阴影 | 银色焦点环 | `selection` 底 + `selectionInk` 字 + 顶部细指示线；未保存为 `accent` 圆点 | — | — |
+| 菜单项 | 高 24，圆角 5，`ink`，快捷键右对齐 `ink3` | `selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 字（不再整行蓝底） | 内阴影 | — | — | `ink3` + 40% | — |
 
 - 快捷键帽（kbd）：高 18，圆角 4，`ink` 6% 底 + `ink` 10% 边，等宽 11px，`ink2`；只出现在命令面板、提示与菜单右侧，不进入工具栏正文。
 - 数据表（状态机输出表）：表头 12px `ink2`，行高 26，数字列等宽居中；`1` 用 `accent` + 600，`0` 用 `ink3`。

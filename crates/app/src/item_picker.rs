@@ -169,16 +169,20 @@ impl ItemPickerDialog {
         let hovered = self.hovered == Some(index);
         let key = skin::hover_key(&format!("item-picker-{index}"));
         let base_bg = if selected {
-            skin::alpha(tokens.accent, 0.16)
+            tokens.selection
         } else {
             skin::alpha(tokens.ink, 0.0)
         };
         let hover_bg = if selected {
-            skin::alpha(tokens.accent, 0.22)
+            skin::mix(tokens.selection, tokens.glass_rim, 0.35)
         } else {
-            tokens.hover
+            skin::hover_fill(theme)
         };
-        let fg = if selected { tokens.accent } else { tokens.ink };
+        let fg = if selected {
+            tokens.selection_ink
+        } else {
+            tokens.ink
+        };
         let el = div()
             .id(("item-picker-row", index))
             .flex()
@@ -213,13 +217,31 @@ impl ItemPickerDialog {
                 }
             }))
             .child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(if selected {
-                tokens.accent
+                tokens.selection_border
             } else {
                 skin::alpha(tokens.ink, 0.0)
             }))
             .child(div().flex_1().child(label));
+        let el = if selected {
+            el.shadow(skin::selection_shadows(theme))
+        } else {
+            el
+        };
+        let border = if selected {
+            tokens.selection_border
+        } else {
+            base_bg
+        };
         skin::spring_hover(
-            el, key, hovered, base_bg, hover_bg, base_bg, base_bg, fg, fg,
+            skin::press_feedback(el, theme),
+            key,
+            hovered,
+            base_bg,
+            hover_bg,
+            border,
+            border,
+            fg,
+            fg,
         )
     }
 }

@@ -2205,8 +2205,8 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
         let y = (this.hover_screen.y + 18.0).min((cam.viewport_h - h - 4.0).max(4.0));
         dl.push(DrawCommand::Rect {
             rect: Rect::new(x, y, w, h),
-            fill: Some(palette.canvas_bg),
-            stroke: Some(palette.body_stroke),
+            fill: Some(palette.raised),
+            stroke: Some(palette.hover),
             width: 1.0,
         });
         dl.push(DrawCommand::Text {
@@ -2238,10 +2238,18 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
     };
     if let Some((start, end, mode, first_horizontal, snap_pin)) = preview {
         for (a, b) in wire_segments(start, end, mode, first_horizontal) {
+            let from = cam.world_to_screen(a);
+            let to = cam.world_to_screen(b);
             dl.push(DrawCommand::Line {
-                from: cam.world_to_screen(a),
-                to: cam.world_to_screen(b),
-                color: palette.accent,
+                from,
+                to,
+                color: pack_alpha(palette.body_stroke_selected, 0.20),
+                width: WIRE_PREVIEW_WIDTH + 3.0,
+            });
+            dl.push(DrawCommand::Line {
+                from,
+                to,
+                color: palette.body_stroke_selected,
                 width: WIRE_PREVIEW_WIDTH,
             });
         }
@@ -2251,7 +2259,7 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
                 dl.push(DrawCommand::Circle {
                     center: cam.world_to_screen(bend),
                     radius: WIRE_BEND_DOT_RADIUS,
-                    fill: Some(palette.accent),
+                    fill: Some(palette.body_stroke_selected),
                     stroke: None,
                     width: 0.0,
                 });
@@ -2269,14 +2277,14 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
         dl.push(DrawCommand::Circle {
             center,
             radius: SNAP_PIN_RADIUS + 3.0,
-            fill: Some(palette.accent_soft),
-            stroke: Some(palette.accent),
+            fill: Some(palette.rubber_fill),
+            stroke: Some(palette.body_stroke_selected),
             width: SNAP_PIN_STROKE,
         });
         dl.push(DrawCommand::Circle {
             center,
             radius: 2.6,
-            fill: Some(palette.accent),
+            fill: Some(palette.body_stroke_selected),
             stroke: None,
             width: 0.0,
         });
@@ -2288,7 +2296,7 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
                     center: cam.world_to_screen(p),
                     radius: WIRE_HANDLE_RADIUS,
                     fill: Some(palette.handle_fill),
-                    stroke: Some(palette.accent),
+                    stroke: Some(palette.body_stroke_selected),
                     width: WIRE_HANDLE_STROKE,
                 });
             }
@@ -2296,7 +2304,7 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
             dl.push(DrawCommand::Circle {
                 center: cam.world_to_screen(mid),
                 radius: WIRE_MIDPOINT_HANDLE_RADIUS,
-                fill: Some(palette.accent),
+                fill: Some(palette.body_stroke_selected),
                 stroke: None,
                 width: 0.0,
             });
@@ -2312,8 +2320,8 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
         .expand(PIPETTE_HIGHLIGHT_PAD);
         dl.push(DrawCommand::Rect {
             rect,
-            fill: Some(palette.accent_soft),
-            stroke: Some(palette.accent),
+            fill: Some(palette.rubber_fill),
+            stroke: Some(palette.body_stroke_selected),
             width: PIPETTE_HIGHLIGHT_STROKE,
         });
     }
@@ -2327,8 +2335,8 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
         );
         dl.push(DrawCommand::Rect {
             rect,
-            fill: Some(palette.accent_soft),
-            stroke: Some(palette.accent),
+            fill: Some(palette.rubber_fill),
+            stroke: Some(palette.body_stroke_selected),
             width: DROP_PREVIEW_STROKE,
         });
         dl.push(DrawCommand::Text {
@@ -2339,6 +2347,10 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
             align: TextAlign::Center,
         });
     }
+}
+
+fn pack_alpha(c: u32, alpha: f32) -> u32 {
+    (c & 0xFFFF_FF00) | ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32)
 }
 
 fn to_bounds(rect: Rect, origin: Point<Pixels>) -> Bounds<Pixels> {
@@ -2948,12 +2960,12 @@ fn paint_highlights(
         let stroke = if highlight.current {
             tokens.warn
         } else {
-            tokens.accent
+            tokens.selection_border
         };
         let fill = if highlight.current {
-            skin::alpha(tokens.accent_soft, 0.45)
+            skin::alpha(tokens.warn, 0.10)
         } else {
-            tokens.accent_soft
+            skin::alpha(tokens.selection_border, 0.14)
         };
         window.paint_quad(quad(
             bounds,

@@ -893,12 +893,18 @@ impl GenericDialog {
                 .px(px(space::S2))
                 .rounded(px(theme.radii.sm))
                 .bg(if selected {
-                    tokens.accent_soft
+                    tokens.selection
                 } else {
                     skin::alpha(tokens.raised, 0.0)
                 })
                 .cursor_pointer()
-                .hover(|style| style.bg(tokens.hover))
+                .hover(|style| {
+                    style.bg(if selected {
+                        skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+                    } else {
+                        tokens.hover
+                    })
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_row(Some(index), cx);
                     window.focus(&this.focus_handle, cx);

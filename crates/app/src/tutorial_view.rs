@@ -402,12 +402,18 @@ impl TutorialView {
                 .px(px(space::S2))
                 .rounded(px(theme.radii.sm))
                 .bg(if selected {
-                    tokens.accent_soft
+                    tokens.selection
                 } else {
                     skin::alpha(tokens.raised, 0.0)
                 })
                 .cursor_pointer()
-                .hover(|style| style.bg(tokens.hover))
+                .hover(|style| {
+                    style.bg(if selected {
+                        skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+                    } else {
+                        tokens.hover
+                    })
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.go_to(index, cx);
                     window.focus(&this.focus_handle, cx);
@@ -422,16 +428,22 @@ impl TutorialView {
                         .flex_shrink_0()
                         .rounded(px(theme.radii.xl))
                         .bg(if selected {
-                            tokens.accent
+                            tokens.selection
                         } else if visited {
                             tokens.accent_soft
                         } else {
                             tokens.raised
                         })
+                        .border_1()
+                        .border_color(if selected {
+                            tokens.selection_border
+                        } else {
+                            skin::alpha(tokens.line, 0.0)
+                        })
                         .text_size(px(theme.sizes.xs))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if selected {
-                            tokens.accent_ink
+                            tokens.selection_ink
                         } else if visited {
                             tokens.accent
                         } else {

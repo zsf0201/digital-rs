@@ -576,18 +576,15 @@ fn wire_level_colours_selection_and_overlays_map_to_palette() {
         ..DrawOptions::default()
     };
     let dl2 = build_draw_list(&scene, &cam, &palette, &un_sim);
-    let first_wire_color = dl2
-        .iter()
-        .find_map(|c| match c {
+    let selected_wire_core = dl2.iter().any(|c| {
+        matches!(
+            c,
             DrawCommand::Line { from, color, .. }
-                if *from == cam.world_to_screen(scene.wires[0].0) =>
-            {
-                Some(*color)
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(first_wire_color, palette.accent);
+                if *from == cam.world_to_screen(scene.wires[0].0)
+                    && *color == palette.body_stroke_selected
+        )
+    });
+    assert!(selected_wire_core);
 
     // Element selection, hovered pin, marquee and wire preview.
     let pin_hit = crate::Hit::Pin {
@@ -628,7 +625,7 @@ fn wire_level_colours_selection_and_overlays_map_to_palette() {
     )));
     assert!(sel_dl.iter().any(|c| matches!(
         c,
-        DrawCommand::Line { color, .. } if *color == palette.accent
+        DrawCommand::Line { color, .. } if *color == palette.body_stroke_selected
     )));
 }
 

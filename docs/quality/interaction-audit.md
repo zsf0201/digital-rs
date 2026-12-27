@@ -79,6 +79,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ui_audit.ps1 `
 11. **高刷**：轴对齐线改 quad 绘制、字体对象复用、空查询跳过库搜索；`DIGITAL_RS_FPS_LOG=1` 时审计日志每秒输出 `fps N`（144Hz 实测 143–145）。
 12. **元件库展开/收起**：分类标题点击后 190ms 行高裁剪 + 淡入淡出（`ease_standard`）。
 13. **交互动画覆盖**：主界面按钮 `spring_hover` + `.active()` 按压；画布右键菜单项弹簧 hover + 入场滑入；`item_picker` 行 hover 弹簧；弹层统一 `fade_slide_in`/`fade_in`。
+14. **Liquid Glass 交互高亮**：选中态统一珍珠玻璃（`selection` 底 + `selectionBorder` 银灰轮廓 + `selectionInk` 字 + `selection_shadows` 轻浮阴影），不再使用蓝色选中底；悬停 `hoverGlass` 提亮；按压 `pressedShade` 内阴影 + 0.90 透明度；焦点银色 `focusRing` 柔光；画布选中元件银灰外晕 + 珍珠手柄、选中导线光晕 + 芯线、拖动元件 `dragShadow` 投影。
 
 ## 后续可扩展
 

@@ -113,6 +113,8 @@
 
 | 持续交互体验大修（2026-12-27，用户真机反馈） | ① 电流流动动画（高电平导线移动脉冲 + BFS 源→汇定向，`flow_phase` 每帧驱动）；② 启动仿真 420ms 过渡（扫光 + 「启动仿真…」胶囊 + 顶部运行指示线）；③ 运行中锁定编辑/主题（`command_disabled`、按钮置灰、`toast.sim_locked`、设置页主题卡片置灰、画布 `set_running`/`edit_allowed`）；④ 高刷优化（轴对齐线改 quad、字体复用、空查询跳过库搜索、`DIGITAL_RS_FPS_LOG` 144Hz 实测 143–145 FPS）；⑤ 元件库分类展开/收起裁剪动画；⑥ 画布右键菜单/选择器行/主界面按钮交互动画补齐 | `crates/app/src/{app,canvas,dialogs,item_picker,library}.rs`、`crates/digital-scene/src/{draw,integration_tests}.rs`、`crates/digital-ui/src/i18n.rs` | 本轮；`cargo test --workspace` 通过；fmt/clippy/check_i18n（1011 新 UI 键）/check_lang/check_docs/gen_tokens 全过；截图 `E:/digital-rs-target/round9_shots/` |
 
+| Liquid Glass 视觉与交互高亮系统升级（2026-12-27，用户反馈） | ① 8 个交互令牌（selection/selectionStrong/selectionBorder/selectionInk/hoverGlass/focusRing/pressedShade/dragShadow）+ 银色 focus；② 选中态去蓝底改珍珠玻璃（工具栏/视图段/元件库/菜单/设置/命令面板/检查器/二级视图）；③ 悬停 hoverGlass 提亮、按压内阴影 + 0.90 透明度；④ 银色焦点环柔光；⑤ 画布银灰选中光晕/珍珠手柄/选中导线光晕/拖动投影/网格与 wireLo 对比度提升；⑥ 浮层阴影加深、glassStrong 提亮、输入框玻璃材质、开关内阴影与圆点投影 | `docs/design/{tokens.json,tokens.css,design-brief.md}`、`crates/digital-ui/src/{tokens,widgets}.rs`、`crates/app/src/{skin,app,dialogs,text_input,library,canvas,theme_map,item_picker,test_editor_view,tutorial_view,test_runner_view,shape_view,generic_dialog,fsm_view,data_table_view}.rs`、`crates/digital-scene/src/{palette,draw,integration_tests}.rs` | 本轮；`cargo test --workspace` 通过；fmt/clippy/check_i18n（1011 新 UI 键）/check_lang/check_docs/gen_tokens 全过；截图 `E:/digital-rs-target/round10_shots/` |
+
 ## 5. 当前完成度快照（2026-12-26 · 第六轮核对）
 
 | 资产 | 状态 | 位置 |

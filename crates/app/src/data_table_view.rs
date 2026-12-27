@@ -613,7 +613,7 @@ impl DataTableView {
         for row in start_row..total_rows {
             let selected = self.selected_row == Some(row);
             let bg = if selected {
-                tokens.accent_soft
+                tokens.selection
             } else {
                 tokens.bg
             };

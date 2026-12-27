@@ -1740,11 +1740,17 @@ impl Render for TestRunnerView {
                     .py(px(space::S1))
                     .cursor_pointer()
                     .bg(if selected {
-                        tokens.accent_soft
+                        tokens.selection
                     } else {
                         tokens.bg
                     })
-                    .hover(|style| style.bg(tokens.hover))
+                    .hover(|style| {
+                        style.bg(if selected {
+                            skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+                        } else {
+                            tokens.hover
+                        })
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.on_row_click(index, window, cx);
                     }))

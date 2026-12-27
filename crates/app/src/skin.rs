@@ -10,7 +10,7 @@ use digital_ui::{Theme, ThemeStyle};
 use gpui::{
     Animation, AnimationElement, AnimationExt, Background, BoxShadow, Div, ElementId, Hsla,
     IntoElement, ParentElement, Rgba, SpringAnimation, SpringAnimationElement, SpringConfig,
-    Styled, Window, div, linear_color_stop, linear_gradient, px,
+    StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, px,
 };
 
 /// Clamps an overlay's preferred size to the window viewport so headers and
@@ -92,13 +92,76 @@ pub fn traffic_green() -> Rgba {
     gpui::rgba(0x28C840FF)
 }
 
-/// 3 px focus ring in the system accent colour (macOS keyboard focus ring).
+/// Soft silver focus ring with a gentle outer glow (no blue halo).
 pub fn focus_ring(theme: &Theme) -> Vec<BoxShadow> {
     let t = &theme.tokens;
     vec![
-        BoxShadow::new(px(0.), px(0.), hsla(alpha(t.focus, 0.35)))
+        BoxShadow::new(px(0.), px(0.), hsla(t.focus_ring))
             .blur_radius(px(0.))
-            .spread_radius(px(3.)),
+            .spread_radius(px(2.)),
+        BoxShadow::new(px(0.), px(0.), hsla(alpha(t.focus_ring, 0.32)))
+            .blur_radius(px(7.))
+            .spread_radius(px(1.)),
+    ]
+}
+
+/// Pearl-glass selection fill: a top specular sheen fading into a translucent
+/// silver body. Replaces flat accent selection blocks across the UI.
+pub fn selection_fill(theme: &Theme, strong: bool) -> Background {
+    let t = &theme.tokens;
+    let body = if strong {
+        t.selection_strong
+    } else {
+        t.selection
+    };
+    let top = mix(body, t.glass_rim, 0.32);
+    linear_gradient(
+        180.0,
+        linear_color_stop(top, 0.0),
+        linear_color_stop(body, 0.72),
+    )
+}
+
+/// Selected glass surface: pearl fill + soft silver outline + floating shadow
+/// with a fine inner top highlight and bottom refraction edge.
+pub fn selection_shadows(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
+    let s = t.glass_shadow;
+    vec![
+        BoxShadow::new(px(0.), px(2.), hsla(alpha(s, s.a * 0.42)))
+            .blur_radius(px(7.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(1.), hsla(alpha(t.glass_rim, 0.85)))
+            .blur_radius(px(1.))
+            .inset(),
+        BoxShadow::new(px(0.), px(-1.), hsla(alpha(t.glass_edge, 0.55)))
+            .blur_radius(px(2.))
+            .inset(),
+    ]
+}
+
+/// Subtle glass hover fill (slight brighten, no coloured block).
+pub fn hover_fill(theme: &Theme) -> Rgba {
+    theme.tokens.hover_glass
+}
+
+/// Inner press shadow for pressed controls.
+pub fn press_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
+    vec![
+        BoxShadow::new(px(0.), px(1.), hsla(t.pressed_shade))
+            .blur_radius(px(2.))
+            .inset(),
+    ]
+}
+
+/// Soft elevation shadow for dragged elements and drop previews.
+pub fn drag_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
+    vec![
+        BoxShadow::new(px(0.), px(6.), hsla(t.drag_shadow))
+            .blur_radius(px(16.))
+            .spread_radius(px(-4.)),
     ]
 }
 
@@ -129,6 +192,38 @@ pub fn glass_shadows(theme: &Theme) -> Vec<BoxShadow> {
             .spread_radius(px(1.))
             .inset(),
     ]
+}
+
+/// Floating overlay elevation: deeper, softer shadow than panels plus the
+/// same specular rim so menus and sheets read as clearly above the content.
+pub fn glass_overlay_shadows(theme: &Theme) -> Vec<BoxShadow> {
+    if !is_modern(theme) {
+        return Vec::new();
+    }
+    let t = &theme.tokens;
+    let s = t.glass_shadow;
+    vec![
+        BoxShadow::new(px(0.), px(18.), hsla(alpha(s, s.a * 0.62)))
+            .blur_radius(px(48.))
+            .spread_radius(px(-12.)),
+        BoxShadow::new(px(0.), px(4.), hsla(alpha(s, s.a * 0.42)))
+            .blur_radius(px(12.))
+            .spread_radius(px(-2.)),
+        BoxShadow::new(px(0.), px(1.), hsla(alpha(t.glass_rim, 0.90)))
+            .blur_radius(px(1.))
+            .inset(),
+        BoxShadow::new(px(0.), px(-1.), hsla(alpha(t.glass_edge, 0.70)))
+            .blur_radius(px(2.))
+            .inset(),
+    ]
+}
+
+/// Press feedback for clickable glass controls: slight dim plus an inner
+/// press shadow (GPUI has no scale transform, so the press reads through
+/// depth and opacity).
+pub fn press_feedback(el: gpui::Stateful<Div>, theme: &Theme) -> gpui::Stateful<Div> {
+    let shadow = press_shadow(theme);
+    el.active(move |st| st.opacity(0.90).shadow(shadow))
 }
 
 /// Liquid Glass surface fill: a top specular sheen fading into the glass
@@ -310,7 +405,7 @@ pub fn glass_overlay(theme: &Theme) -> Div {
             .border_1()
             .border_color(t.glass_border)
             .rounded(px(theme.radii.lg))
-            .shadow(glass_shadows(theme)),
+            .shadow(glass_overlay_shadows(theme)),
     }
 }
 

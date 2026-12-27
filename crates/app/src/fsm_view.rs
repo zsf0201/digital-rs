@@ -1824,15 +1824,23 @@ impl FsmView {
                     .py(px(space::S1))
                     .rounded(px(theme.radii.sm))
                     .border_1()
-                    .border_color(if selected { tokens.accent } else { tokens.line })
+                    .border_color(if selected {
+                        tokens.selection_border
+                    } else {
+                        tokens.line
+                    })
                     .bg(if selected {
-                        tokens.accent_soft
+                        tokens.selection
                     } else {
                         tokens.raised
                     })
                     .font_family(theme.fonts.mono.clone())
                     .text_size(px(theme.sizes.xs))
-                    .text_color(if selected { tokens.accent } else { tokens.ink2 })
+                    .text_color(if selected {
+                        tokens.selection_ink
+                    } else {
+                        tokens.ink2
+                    })
                     .truncate()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {

@@ -288,16 +288,52 @@ pub fn panel_shadow(theme: &Theme) -> Vec<BoxShadow> {
     ]
 }
 
-/// 2 px focus ring drawn outside the element using the `focus` token.
+/// Soft silver focus ring with a gentle outer glow (no blue halo).
 pub fn focus_ring_shadow(theme: &Theme) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(0.), theme.tokens.focus.into()).spread_radius(px(space::S0))]
+    let t = &theme.tokens;
+    vec![
+        BoxShadow::new(px(0.), px(0.), t.focus_ring.into()).spread_radius(px(space::S0)),
+        BoxShadow::new(px(0.), px(0.), with_alpha(t.focus_ring, 0.30).into())
+            .blur_radius(px(space::S3))
+            .spread_radius(px(space::S0)),
+    ]
 }
 
-/// 2 px soft ring using `accentSoft` (text inputs, design brief §7).
+/// Soft silver ring for text inputs and parameter editors.
 pub fn soft_focus_ring(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
     vec![
-        BoxShadow::new(px(0.), px(0.), theme.tokens.accent_soft.into())
+        BoxShadow::new(px(0.), px(0.), t.focus_ring.into()).spread_radius(px(space::S0)),
+        BoxShadow::new(px(0.), px(0.), with_alpha(t.focus_ring, 0.26).into())
+            .blur_radius(px(space::S3))
             .spread_radius(px(space::S0)),
+    ]
+}
+
+/// Pearl-glass selection elevation: soft floating shadow + inner top
+/// highlight + bottom refraction edge.
+pub fn selection_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    let t = &theme.tokens;
+    let s = t.glass_shadow;
+    vec![
+        BoxShadow::new(px(0.), px(2.), with_alpha(s, s.a * 0.42).into())
+            .blur_radius(px(7.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(1.), with_alpha(t.glass_rim, 0.85).into())
+            .blur_radius(px(1.))
+            .inset(),
+        BoxShadow::new(px(0.), px(-1.), with_alpha(t.glass_edge, 0.55).into())
+            .blur_radius(px(2.))
+            .inset(),
+    ]
+}
+
+/// Inner press shadow for pressed controls.
+pub fn press_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(1.), theme.tokens.pressed_shade.into())
+            .blur_radius(px(2.))
+            .inset(),
     ]
 }
 
@@ -383,7 +419,7 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
     } else {
         1.0
     };
-    let focus_ring = tokens.focus;
+    let focus_ring = tokens.focus_ring;
     match variant {
         ButtonVariant::Primary => {
             let hover = mix(tokens.accent, tokens.accent_ink, HOVER_LIFT);
@@ -403,17 +439,17 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
         }
         ButtonVariant::Secondary => {
             if state.selected {
-                let hover = mix(tokens.accent_soft, tokens.accent, HOVER_LIFT);
-                let active = mix(tokens.accent_soft, tokens.accent, ACTIVE_LIFT);
+                let hover = mix(tokens.selection, tokens.glass_rim, 0.35);
+                let active = mix(tokens.selection, tokens.pressed_shade, 0.35);
                 ButtonColors {
-                    bg: tokens.accent_soft,
-                    fg: tokens.accent,
-                    border: tokens.accent,
+                    bg: tokens.selection,
+                    fg: tokens.selection_ink,
+                    border: tokens.selection_border,
                     hover_bg: hover,
-                    hover_fg: tokens.accent,
-                    hover_border: tokens.accent,
+                    hover_fg: tokens.selection_ink,
+                    hover_border: tokens.selection_border,
                     active_bg: active,
-                    active_fg: tokens.accent,
+                    active_fg: tokens.selection_ink,
                     focus_ring,
                     opacity,
                 }
@@ -425,7 +461,7 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     hover_bg: mix(tokens.glass, tokens.glass_rim, 0.35),
                     hover_fg: tokens.ink,
                     hover_border: tokens.glass_rim,
-                    active_bg: mix(tokens.glass, tokens.glass_edge, 0.30),
+                    active_bg: mix(tokens.glass, tokens.pressed_shade, 0.35),
                     active_fg: tokens.ink,
                     focus_ring,
                     opacity,
@@ -448,22 +484,22 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
         ButtonVariant::Ghost => {
             let clear = transparent(tokens.surface);
             let hover_bg = if is_liquid_glass(theme) {
-                mix(tokens.glass, tokens.glass_rim, 0.25)
+                tokens.hover_glass
             } else {
                 tokens.hover
             };
             if state.selected {
-                let hover = mix(tokens.accent_soft, tokens.accent, HOVER_LIFT);
-                let active = mix(tokens.accent_soft, tokens.accent, ACTIVE_LIFT);
+                let hover = mix(tokens.selection, tokens.glass_rim, 0.35);
+                let active = mix(tokens.selection, tokens.pressed_shade, 0.35);
                 ButtonColors {
-                    bg: tokens.accent_soft,
-                    fg: tokens.accent,
-                    border: clear,
+                    bg: tokens.selection,
+                    fg: tokens.selection_ink,
+                    border: tokens.selection_border,
                     hover_bg: hover,
-                    hover_fg: tokens.accent,
-                    hover_border: clear,
+                    hover_fg: tokens.selection_ink,
+                    hover_border: tokens.selection_border,
                     active_bg: active,
-                    active_fg: tokens.accent,
+                    active_fg: tokens.selection_ink,
                     focus_ring,
                     opacity,
                 }
@@ -475,7 +511,11 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     hover_bg,
                     hover_fg: tokens.ink,
                     hover_border: clear,
-                    active_bg: tokens.active,
+                    active_bg: if is_liquid_glass(theme) {
+                        mix(tokens.hover_glass, tokens.pressed_shade, 0.40)
+                    } else {
+                        tokens.active
+                    },
                     active_fg: tokens.ink,
                     focus_ring,
                     opacity,
@@ -484,17 +524,17 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
         }
         ButtonVariant::Pill => {
             if state.selected {
-                let hover = mix(tokens.accent_soft, tokens.accent, HOVER_LIFT);
-                let active = mix(tokens.accent_soft, tokens.accent, ACTIVE_LIFT);
+                let hover = mix(tokens.selection, tokens.glass_rim, 0.35);
+                let active = mix(tokens.selection, tokens.pressed_shade, 0.35);
                 ButtonColors {
-                    bg: tokens.accent_soft,
-                    fg: tokens.accent,
-                    border: tokens.accent,
+                    bg: tokens.selection,
+                    fg: tokens.selection_ink,
+                    border: tokens.selection_border,
                     hover_bg: hover,
-                    hover_fg: tokens.accent,
-                    hover_border: tokens.accent,
+                    hover_fg: tokens.selection_ink,
+                    hover_border: tokens.selection_border,
                     active_bg: active,
-                    active_fg: tokens.accent,
+                    active_fg: tokens.selection_ink,
                     focus_ring,
                     opacity,
                 }
@@ -506,7 +546,7 @@ pub fn button_colors(theme: &Theme, variant: ButtonVariant, state: ControlState)
                     hover_bg: mix(tokens.glass, tokens.glass_rim, 0.35),
                     hover_fg: tokens.ink,
                     hover_border: tokens.glass_rim,
-                    active_bg: mix(tokens.glass, tokens.glass_edge, 0.30),
+                    active_bg: mix(tokens.glass, tokens.pressed_shade, 0.35),
                     active_fg: tokens.ink,
                     focus_ring,
                     opacity,
@@ -609,7 +649,13 @@ fn apply_button_interaction(
                 .text_color(colors.hover_fg)
                 .border_color(colors.hover_border)
         })
-        .active(|style| style.bg(colors.active_bg).text_color(colors.active_fg));
+        .active(|style| {
+            style
+                .bg(colors.active_bg)
+                .text_color(colors.active_fg)
+                .border_color(colors.hover_border)
+                .shadow(press_shadow(theme))
+        });
     if let Some(handle) = focus {
         el = el.track_focus(handle).focus(|style| {
             style
@@ -734,22 +780,14 @@ pub fn segment(
     let tokens = &theme.tokens;
     let clear = transparent(tokens.surface);
     let glass = is_liquid_glass(theme);
-    let bg = if selected {
-        if glass {
-            tokens.glass_strong
-        } else {
-            tokens.raised
-        }
+    let bg = if selected { tokens.selection } else { clear };
+    let fg = if selected {
+        tokens.selection_ink
     } else {
-        clear
+        tokens.ink2
     };
-    let fg = if selected { tokens.ink } else { tokens.ink2 };
     let border = if selected {
-        if glass {
-            tokens.glass_border
-        } else {
-            tokens.line_strong
-        }
+        tokens.selection_border
     } else {
         clear
     };
@@ -774,8 +812,8 @@ pub fn segment(
         .font_weight(weight)
         .text_color(fg)
         .whitespace_nowrap()
-        .shadow(if selected && glass {
-            glass_shadow(theme)
+        .shadow(if selected {
+            selection_shadow(theme)
         } else {
             Vec::new()
         })
@@ -786,17 +824,17 @@ pub fn segment(
         el = el.cursor_pointer().hover(|style| {
             style
                 .bg(if selected {
-                    if glass {
-                        tokens.glass_strong
-                    } else {
-                        tokens.raised
-                    }
+                    mix(tokens.selection, tokens.glass_rim, 0.35)
                 } else if glass {
-                    mix(tokens.glass, tokens.glass_rim, 0.25)
+                    tokens.hover_glass
                 } else {
                     tokens.hover
                 })
-                .text_color(tokens.ink)
+                .text_color(if selected {
+                    tokens.selection_ink
+                } else {
+                    tokens.ink
+                })
         });
         if let Some(handle) = focus {
             el = el.track_focus(handle).focus(|style| {
@@ -936,8 +974,10 @@ pub fn switch(
     };
     let track_hover = if checked {
         mix(tokens.accent, tokens.accent_ink, HOVER_LIFT)
+    } else if is_liquid_glass(theme) {
+        mix(tokens.glass, tokens.glass_rim, 0.35)
     } else {
-        tokens.ink3
+        tokens.line_strong
     };
     let knob_bg = if checked {
         tokens.accent_ink
@@ -955,6 +995,14 @@ pub fn switch(
         .size(px(metrics.knob))
         .rounded(px(metrics.knob / 2.0))
         .bg(knob_bg)
+        .shadow(vec![
+            BoxShadow::new(
+                px(0.),
+                px(1.),
+                with_alpha(tokens.shadow, tokens.shadow.a * 0.55).into(),
+            )
+            .blur_radius(px(2.)),
+        ])
         .with_animation(
             ElementId::NamedChild(Arc::new(base.clone()), "knob".into()),
             Animation::new(duration).with_easing(ease_standard),
@@ -974,6 +1022,15 @@ pub fn switch(
         .h(px(metrics.height))
         .rounded(px(metrics.height / 2.0))
         .bg(track_bg)
+        .shadow(vec![
+            BoxShadow::new(
+                px(0.),
+                px(1.),
+                with_alpha(tokens.pressed_shade, 0.55).into(),
+            )
+            .blur_radius(px(2.))
+            .inset(),
+        ])
         .child(knob)
         .aria_toggled(if checked {
             Toggled::True
@@ -1199,8 +1256,11 @@ pub fn input_container(
     focus: Option<&FocusHandle>,
 ) -> Stateful<Div> {
     let tokens = &theme.tokens;
+    let glass = is_liquid_glass(theme);
     let border = if state.error {
         tokens.err
+    } else if glass {
+        tokens.glass_border
     } else {
         tokens.line_control
     };
@@ -1217,6 +1277,8 @@ pub fn input_container(
         .border_color(border)
         .bg(if state.disabled {
             tokens.surface
+        } else if glass {
+            tokens.glass
         } else {
             tokens.raised
         })
@@ -1230,15 +1292,22 @@ pub fn input_container(
     if state.disabled {
         el = el.opacity(DISABLED_OPACITY).cursor_not_allowed();
     } else {
-        el = el
-            .hover(|style| style.border_color(if state.error { tokens.err } else { tokens.ink3 }));
+        el = el.hover(|style| {
+            style.border_color(if state.error {
+                tokens.err
+            } else if glass {
+                tokens.glass_rim
+            } else {
+                tokens.ink3
+            })
+        });
         if let Some(handle) = focus {
             el = el.track_focus(handle).focus(|style| {
                 style
                     .border_color(if state.error {
                         tokens.err
                     } else {
-                        tokens.focus
+                        tokens.focus_ring
                     })
                     .shadow(soft_focus_ring(theme))
             });
@@ -1640,8 +1709,12 @@ pub fn tab(
 ) -> Stateful<Div> {
     let tokens = &theme.tokens;
     let clear = transparent(tokens.surface);
-    let bg = if active { tokens.surface } else { clear };
-    let fg = if active { tokens.ink } else { tokens.ink2 };
+    let bg = if active { tokens.selection } else { clear };
+    let fg = if active {
+        tokens.selection_ink
+    } else {
+        tokens.ink2
+    };
     let top = if active { tokens.accent } else { clear };
     let mut el = div()
         .id(id)
@@ -1676,8 +1749,22 @@ pub fn tab(
     } else {
         el = el
             .cursor_pointer()
-            .hover(|style| style.bg(tokens.hover).text_color(tokens.ink))
-            .active(|style| style.bg(tokens.active));
+            .hover(|style| {
+                style
+                    .bg(if active {
+                        mix(tokens.selection, tokens.glass_rim, 0.35)
+                    } else if is_liquid_glass(theme) {
+                        tokens.hover_glass
+                    } else {
+                        tokens.hover
+                    })
+                    .text_color(if active {
+                        tokens.selection_ink
+                    } else {
+                        tokens.ink
+                    })
+            })
+            .active(|style| style.bg(mix(tokens.selection, tokens.pressed_shade, 0.35)));
         if let Some(handle) = focus {
             el = el.track_focus(handle).focus(|style| {
                 style
@@ -1757,15 +1844,21 @@ pub fn list_row(
         .h(px(theme.layout.row))
         .px(px(space::S3))
         .bg(if state.selected {
-            tokens.accent_soft
+            tokens.selection
         } else {
             clear
         })
         .border_l_2()
-        .border_color(if state.selected { tokens.accent } else { clear })
+        .border_color(if state.selected {
+            tokens.selection_border
+        } else {
+            clear
+        })
         .text_size(px(theme.sizes.sm))
         .text_color(if state.disabled {
             tokens.ink3
+        } else if state.selected {
+            tokens.selection_ink
         } else {
             tokens.ink
         });
@@ -1774,8 +1867,16 @@ pub fn list_row(
     } else {
         el = el
             .cursor_pointer()
-            .hover(|style| style.bg(tokens.hover))
-            .active(|style| style.bg(tokens.active));
+            .hover(|style| {
+                style.bg(if state.selected {
+                    mix(tokens.selection, tokens.glass_rim, 0.35)
+                } else if is_liquid_glass(theme) {
+                    tokens.hover_glass
+                } else {
+                    tokens.hover
+                })
+            })
+            .active(|style| style.bg(mix(tokens.selection, tokens.pressed_shade, 0.35)));
         if let Some(handle) = focus {
             el = el.track_focus(handle).focus(|style| {
                 style
@@ -2000,9 +2101,9 @@ mod tests {
         assert_eq!(ghost.hover_bg, t.tokens.hover);
 
         let pill = button_colors(&t, ButtonVariant::Pill, ControlState::selected());
-        assert_eq!(pill.bg, t.tokens.accent_soft);
-        assert_eq!(pill.fg, t.tokens.accent);
-        assert_eq!(pill.border, t.tokens.accent);
+        assert_eq!(pill.bg, t.tokens.selection);
+        assert_eq!(pill.fg, t.tokens.selection_ink);
+        assert_eq!(pill.border, t.tokens.selection_border);
 
         let disabled = button_colors(&t, ButtonVariant::Primary, ControlState::disabled());
         assert_eq!(disabled.opacity, DISABLED_OPACITY);
@@ -2119,11 +2220,11 @@ mod tests {
     fn focus_ring_uses_focus_token() {
         let t = theme(ThemeId::Phosphor);
         let ring = focus_ring_shadow(&t);
-        assert_eq!(ring.len(), 1);
-        assert_eq!(ring[0].color, Hsla::from(t.tokens.focus));
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring[0].color, Hsla::from(t.tokens.focus_ring));
         assert_eq!(ring[0].spread_radius, px(space::S0));
         let soft = soft_focus_ring(&t);
-        assert_eq!(soft[0].color, Hsla::from(t.tokens.accent_soft));
+        assert_eq!(soft[0].color, Hsla::from(t.tokens.focus_ring));
     }
 
     #[test]

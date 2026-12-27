@@ -686,7 +686,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    skin::alpha(tokens.accent, 0.28),
+                    skin::alpha(tokens.accent, 0.22),
                 )),
                 None,
             )
@@ -749,7 +749,14 @@ impl Render for TextInput {
         let layout = theme.layout;
         let fonts = theme.fonts.clone();
         let focused = self.focus_handle.is_focused(window);
-        let border = if focused { tokens.accent } else { tokens.line };
+        let glass = skin::is_modern(theme);
+        let border = if focused {
+            tokens.focus_ring
+        } else if glass {
+            tokens.glass_border
+        } else {
+            tokens.line
+        };
         let frameless = self.frameless;
         let mut root = div()
             .flex()
@@ -792,7 +799,7 @@ impl Render for TextInput {
                 .rounded(px(theme.radii.sm))
                 .border_1()
                 .border_color(border)
-                .bg(tokens.raised);
+                .bg(if glass { tokens.glass } else { tokens.raised });
             if focused {
                 root = root.shadow(skin::focus_ring(theme));
             }

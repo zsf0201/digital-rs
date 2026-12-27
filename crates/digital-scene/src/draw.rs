@@ -219,23 +219,42 @@ pub fn build_draw_list(
             .and_then(|levels| levels.get(i))
             .copied()
             .flatten();
-        let color = if selected || hovered {
-            palette.accent
+        let from = camera.world_to_screen(a);
+        let to = camera.world_to_screen(b);
+        if selected {
+            out.push(DrawCommand::Line {
+                from,
+                to,
+                color: with_alpha(palette.body_stroke_selected, 0.20),
+                width: 6.0,
+            });
+            out.push(DrawCommand::Line {
+                from,
+                to,
+                color: palette.body_stroke_selected,
+                width: 2.2,
+            });
+        } else if hovered {
+            out.push(DrawCommand::Line {
+                from,
+                to,
+                color: with_alpha(palette.hover, 0.30),
+                width: 5.0,
+            });
+            out.push(DrawCommand::Line {
+                from,
+                to,
+                color: palette.hover,
+                width: 2.0,
+            });
         } else {
-            wire_level_color(palette, level)
-        };
-        out.push(DrawCommand::Line {
-            from: camera.world_to_screen(a),
-            to: camera.world_to_screen(b),
-            color,
-            width: if selected {
-                2.4
-            } else if options.thin_lines {
-                1.0
-            } else {
-                1.8
-            },
-        });
+            out.push(DrawCommand::Line {
+                from,
+                to,
+                color: wire_level_color(palette, level),
+                width: if options.thin_lines { 1.0 } else { 1.8 },
+            });
+        }
     }
 
     if let Some(phase) = options.flow_phase {
@@ -283,6 +302,22 @@ pub fn build_draw_list(
             && !el.body.intersects(v)
         {
             continue;
+        }
+        if options.drag_elements.contains(&el.index) && options.drag_delta != Vec2::ZERO {
+            let shadow = screen_rect(camera, el.body.translate(options.drag_delta));
+            let shadow = Rect::new(
+                shadow.x + 3.0,
+                shadow.y + 6.0,
+                shadow.w + 2.0,
+                shadow.h + 2.0,
+            );
+            out.push(DrawCommand::Path {
+                points: rounded_rect_points(shadow, 8.0),
+                closed: true,
+                fill: Some(palette.drag_shadow),
+                stroke: None,
+                width: 0.0,
+            });
         }
         draw_element(&mut out, el, camera, palette, options, zoom);
     }
@@ -624,6 +659,16 @@ fn draw_element(
     } else {
         1.6
     };
+    if selected {
+        let halo = body_screen.expand(4.0);
+        out.push(DrawCommand::Path {
+            points: rounded_rect_points(halo, 9.0),
+            closed: true,
+            fill: Some(with_alpha(palette.body_stroke_selected, 0.16)),
+            stroke: Some(with_alpha(palette.body_stroke_selected, 0.35)),
+            width: 1.0,
+        });
+    }
     let label = el.label();
     let level = options
         .element_levels

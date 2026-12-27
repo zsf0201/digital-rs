@@ -3693,12 +3693,18 @@ fn list_row(theme: &Theme, selected: bool, label: String, summary: String) -> Di
         .px(px(space::S2))
         .rounded(px(theme.radii.sm))
         .bg(if selected {
-            tokens.accent_soft
+            tokens.selection
         } else {
             skin::alpha(tokens.raised, 0.0)
         })
         .cursor_pointer()
-        .hover(|style| style.bg(tokens.hover))
+        .hover(|style| {
+            style.bg(if selected {
+                skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+            } else {
+                tokens.hover
+            })
+        })
         .child(
             div()
                 .text_size(px(theme.sizes.xs))

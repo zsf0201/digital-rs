@@ -2637,11 +2637,17 @@ impl Render for TestEditorView {
                     .py(px(space::S1))
                     .cursor_pointer()
                     .bg(if selected {
-                        tokens.accent_soft
+                        tokens.selection
                     } else {
                         tokens.bg
                     })
-                    .hover(|style| style.bg(tokens.hover))
+                    .hover(|style| {
+                        style.bg(if selected {
+                            skin::mix(tokens.selection, tokens.glass_rim, 0.35)
+                        } else {
+                            tokens.hover
+                        })
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.select_case(index, cx);
                     }))
