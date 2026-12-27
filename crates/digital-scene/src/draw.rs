@@ -113,6 +113,9 @@ pub struct DrawOptions<'a> {
     pub element_levels: Option<&'a [Option<u8>]>,
     /// Wire connection diagnostics: junction dots and dangling endpoints.
     pub connection_marks: Option<&'a ConnectionMarks>,
+    /// Current-flow animation phase in `0.0..1.0`; `Some` while simulating
+    /// draws moving pulses along logic-high wires.
+    pub flow_phase: Option<f32>,
 }
 
 impl Default for DrawOptions<'_> {
@@ -134,6 +137,7 @@ impl Default for DrawOptions<'_> {
             drag_delta: Vec2::ZERO,
             element_levels: None,
             connection_marks: None,
+            flow_phase: None,
         }
     }
 }
@@ -234,6 +238,10 @@ pub fn build_draw_list(
         });
     }
 
+    if let Some(phase) = options.flow_phase {
+        draw_wire_flow(&mut out, schematic, camera, palette, options, phase, cull);
+    }
+
     if let Some(marks) = options.connection_marks {
         for &j in &marks.junctions {
             out.push(DrawCommand::Circle {
@@ -297,6 +305,171 @@ pub fn build_draw_list(
     }
 
     out
+}
+
+/// Mixes two `0xRRGGBBAA` colours (alpha of `a` is kept).
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |shift: u32| -> u32 {
+        let av = ((a >> shift) & 0xFF) as f32;
+        let bv = ((b >> shift) & 0xFF) as f32;
+        ((av + (bv - av) * t).round() as u32) & 0xFF
+    };
+    (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | (a & 0xFF)
+}
+
+fn with_alpha(c: u32, alpha: f32) -> u32 {
+    (c & 0xFFFF_FF00) | ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32)
+}
+
+/// Orients every wire along the current flow: away from output pins
+/// (sources) through junctions towards input pins (sinks). Wires on nets
+/// without a reachable source keep their stored `a -> b` direction.
+pub(crate) fn wire_flow_dirs(schematic: &Schematic) -> Vec<(Vec2, Vec2)> {
+    use crate::PinDir;
+    use std::collections::{HashMap, VecDeque};
+    let key = |p: Vec2| (p.x.round() as i64, p.y.round() as i64);
+    let mut nodes: HashMap<(i64, i64), usize> = HashMap::new();
+    let mut node_pos: Vec<Vec2> = Vec::new();
+    let mut node_of = |p: Vec2| -> usize {
+        let k = key(p);
+        if let Some(&n) = nodes.get(&k) {
+            return n;
+        }
+        let n = node_pos.len();
+        node_pos.push(p);
+        nodes.insert(k, n);
+        n
+    };
+    let mut edges: Vec<(usize, usize)> = Vec::with_capacity(schematic.wires.len());
+    for &(a, b) in &schematic.wires {
+        let na = node_of(a);
+        let nb = node_of(b);
+        edges.push((na, nb));
+    }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); node_pos.len()];
+    for &(na, nb) in &edges {
+        if na != nb {
+            adj[na].push(nb);
+            adj[nb].push(na);
+        }
+    }
+    let mut depth: Vec<Option<u32>> = vec![None; node_pos.len()];
+    let mut queue = VecDeque::new();
+    for el in &schematic.elements {
+        for pin in &el.pins {
+            if pin.dir == PinDir::Output {
+                let p = Vec2::new(pin.pos.0 as f32, pin.pos.1 as f32);
+                if let Some(&n) = nodes.get(&key(p))
+                    && depth[n].is_none()
+                {
+                    depth[n] = Some(0);
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    while let Some(n) = queue.pop_front() {
+        let d = depth[n].unwrap_or(0);
+        for &m in &adj[n] {
+            if depth[m].is_none() {
+                depth[m] = Some(d + 1);
+                queue.push_back(m);
+            }
+        }
+    }
+    schematic
+        .wires
+        .iter()
+        .enumerate()
+        .map(|(i, &(a, b))| {
+            let (na, nb) = edges[i];
+            match (depth[na], depth[nb]) {
+                (Some(da), Some(db)) if da < db => (a, b),
+                (Some(da), Some(db)) if db < da => (b, a),
+                _ => (a, b),
+            }
+        })
+        .collect()
+}
+
+/// Draws animated current-flow pulses along logic-high wires.
+fn draw_wire_flow(
+    out: &mut DrawList,
+    schematic: &Schematic,
+    camera: &Camera,
+    palette: &Palette,
+    options: &DrawOptions<'_>,
+    phase: f32,
+    cull: Option<Rect>,
+) {
+    let phase = phase.rem_euclid(1.0);
+    let bright = mix_rgb(palette.wire_high, 0xFFFF_FFFF, 0.55);
+    let glow = with_alpha(bright, 0.20);
+    let dirs = wire_flow_dirs(schematic);
+    for (i, &(a, b)) in schematic.wires.iter().enumerate() {
+        let level = options
+            .wire_levels
+            .and_then(|levels| levels.get(i))
+            .copied()
+            .flatten();
+        if level != Some(1) {
+            continue;
+        }
+        let (a, b) = if options.drag_wires.contains(&i) {
+            (a + options.drag_delta, b + options.drag_delta)
+        } else {
+            (a, b)
+        };
+        if let Some(v) = cull
+            && !Rect::from_two(a, b).intersects(v)
+        {
+            continue;
+        }
+        let (start, end) = dirs.get(i).copied().unwrap_or((a, b));
+        let sa = camera.world_to_screen(start);
+        let sb = camera.world_to_screen(end);
+        let dx = sb.x - sa.x;
+        let dy = sb.y - sa.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 14.0 {
+            continue;
+        }
+        let spacing = 30.0_f32;
+        let count = ((len / spacing).floor() as usize).max(1);
+        let offset = (i as f32 * 0.173) % 1.0;
+        for k in 0..count {
+            let t = (phase + offset + k as f32 / count as f32) % 1.0;
+            for (dt, alpha, rad) in [(0.035_f32, 0.42_f32, 1.5_f32), (0.07, 0.22, 1.2)] {
+                let tt = t - dt;
+                if tt < 0.0 {
+                    continue;
+                }
+                out.push(DrawCommand::Circle {
+                    center: Vec2::new(sa.x + dx * tt, sa.y + dy * tt),
+                    radius: rad,
+                    fill: Some(with_alpha(bright, alpha)),
+                    stroke: None,
+                    width: 0.0,
+                });
+            }
+            let head = Vec2::new(sa.x + dx * t, sa.y + dy * t);
+            out.push(DrawCommand::Circle {
+                center: head,
+                radius: 4.2,
+                fill: Some(glow),
+                stroke: None,
+                width: 0.0,
+            });
+            out.push(DrawCommand::Circle {
+                center: head,
+                radius: 1.9,
+                fill: Some(bright),
+                stroke: None,
+                width: 0.0,
+            });
+        }
+    }
 }
 
 fn shift_element(el: &SchematicElement, delta: Vec2) -> SchematicElement {

@@ -578,6 +578,7 @@ pub struct SettingsDialog {
     port_input: gpui::Entity<TextInput>,
     _port_sub: Subscription,
     hovered: Option<u64>,
+    locked: bool,
 }
 
 impl EventEmitter<SettingsDialogEvent> for SettingsDialog {}
@@ -647,10 +648,19 @@ impl SettingsDialog {
             port_input,
             _port_sub: port_sub,
             hovered: None,
+            locked: false,
         }
     }
 
     hover_listener_fn!();
+
+    /// Greys out theme cards while a simulation is running.
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if self.locked != locked {
+            self.locked = locked;
+            cx.notify();
+        }
+    }
 
     pub fn update_state(
         &mut self,
@@ -745,7 +755,8 @@ impl SettingsDialog {
         let spec = theme_spec(id);
         let pt = &spec.tokens;
         let key = skin::hover_key(&format!("theme-card-{id:?}"));
-        let hovered = self.hovered == Some(key);
+        let locked = self.locked;
+        let hovered = !locked && self.hovered == Some(key);
         let base_bg = if selected {
             tokens.accent_soft
         } else {
@@ -818,11 +829,15 @@ impl SettingsDialog {
             .border_1()
             .bg(base_bg)
             .border_color(base_border)
-            .cursor_pointer()
-            .on_hover(self.hover_listener(cx, key))
+            .when(locked, |d| d.opacity(0.45))
+            .when(!locked, |d| d.cursor_pointer())
+            .when(!locked, |d| d.on_hover(self.hover_listener(cx, key)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _window, cx| {
+                    if this.locked {
+                        return;
+                    }
                     this.choice = card_choice;
                     cx.emit(SettingsDialogEvent::SelectThemeChoice(card_choice));
                     cx.notify();

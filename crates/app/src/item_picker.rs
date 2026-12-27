@@ -82,6 +82,7 @@ pub enum ItemPickerEvent {
 pub struct ItemPickerDialog {
     lang: Language,
     state: ItemPickerState,
+    hovered: Option<usize>,
 }
 
 impl EventEmitter<ItemPickerEvent> for ItemPickerDialog {}
@@ -103,6 +104,7 @@ impl ItemPickerDialog {
         Self {
             lang,
             state: ItemPickerState::new(title, items),
+            hovered: None,
         }
     }
 
@@ -161,10 +163,23 @@ impl ItemPickerDialog {
         index: usize,
         label: String,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> gpui::SpringAnimationElement<gpui::Stateful<Div>> {
         let tokens = &theme.tokens;
         let selected = self.state.selected == index;
-        div()
+        let hovered = self.hovered == Some(index);
+        let key = skin::hover_key(&format!("item-picker-{index}"));
+        let base_bg = if selected {
+            skin::alpha(tokens.accent, 0.16)
+        } else {
+            skin::alpha(tokens.ink, 0.0)
+        };
+        let hover_bg = if selected {
+            skin::alpha(tokens.accent, 0.22)
+        } else {
+            tokens.hover
+        };
+        let fg = if selected { tokens.accent } else { tokens.ink };
+        let el = div()
             .id(("item-picker-row", index))
             .flex()
             .items_center()
@@ -172,14 +187,23 @@ impl ItemPickerDialog {
             .h(px(28.))
             .px(px(space::S2))
             .rounded(px(theme.radii.sm))
-            .bg(if selected {
-                skin::alpha(tokens.accent, 0.16)
-            } else {
-                skin::alpha(tokens.ink, 0.0)
-            })
-            .text_color(if selected { tokens.accent } else { tokens.ink })
+            .bg(base_bg)
+            .text_color(fg)
             .text_size(px(theme.sizes.sm))
             .cursor_pointer()
+            .on_hover(cx.listener(move |this: &mut Self, hovered: &bool, _, cx| {
+                let next = if *hovered {
+                    Some(index)
+                } else if this.hovered == Some(index) {
+                    None
+                } else {
+                    this.hovered
+                };
+                if next != this.hovered {
+                    this.hovered = next;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
                 this.state.select_index(index);
                 if ev.click_count() >= 2 {
@@ -193,7 +217,10 @@ impl ItemPickerDialog {
             } else {
                 skin::alpha(tokens.ink, 0.0)
             }))
-            .child(div().flex_1().child(label))
+            .child(div().flex_1().child(label));
+        skin::spring_hover(
+            el, key, hovered, base_bg, hover_bg, base_bg, base_bg, fg, fg,
+        )
     }
 }
 

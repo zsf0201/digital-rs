@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use digital_scene::{
     BoxSelectMode, Camera, ConnectionMarks, DrawCommand, DrawList, DrawOptions, GridStyle, Hit,
@@ -266,6 +267,7 @@ pub struct SchematicCanvas {
     selected_elements: Vec<usize>,
     selected_wires: Vec<usize>,
     wire_levels: Vec<Option<u8>>,
+    flow_phase: Option<f32>,
     element_levels: Vec<Option<u8>>,
     connection_marks: ConnectionMarks,
     hover: Option<Hit>,
@@ -283,6 +285,7 @@ pub struct SchematicCanvas {
     wire_press: Option<(Vec2, Vec2)>,
     wire_press_moved: bool,
     context_menu: Option<ContextMenuState>,
+    ctx_hover: Option<usize>,
     pending_click: Option<(Vec2, Vec2, bool, usize)>,
     last_placed: Option<String>,
     pipette_source: Option<usize>,
@@ -292,6 +295,7 @@ pub struct SchematicCanvas {
     pending_fit: bool,
     pending_reset: bool,
     locked: bool,
+    running: bool,
     lang: Language,
     highlighted_elements: Vec<usize>,
     highlight_current: Option<usize>,
@@ -307,6 +311,9 @@ pub struct SchematicCanvas {
     input_blocked: bool,
     wheel_zoom: bool,
     show_pin_names: bool,
+    fps_log: bool,
+    fps_frames: u32,
+    fps_start: Instant,
 }
 
 impl EventEmitter<CanvasEvent> for SchematicCanvas {}
@@ -339,6 +346,8 @@ impl SchematicCanvas {
             selected_elements: Vec::new(),
             selected_wires: Vec::new(),
             wire_levels: Vec::new(),
+            flow_phase: None,
+            running: false,
             element_levels: Vec::new(),
             connection_marks: ConnectionMarks::default(),
             hover: None,
@@ -356,6 +365,7 @@ impl SchematicCanvas {
             wire_press: None,
             wire_press_moved: false,
             context_menu: None,
+            ctx_hover: None,
             pending_click: None,
             last_placed: None,
             pipette_source: None,
@@ -380,6 +390,9 @@ impl SchematicCanvas {
             input_blocked: false,
             wheel_zoom: true,
             show_pin_names: true,
+            fps_log: std::env::var_os("DIGITAL_RS_FPS_LOG").is_some(),
+            fps_frames: 0,
+            fps_start: Instant::now(),
         }
     }
 
@@ -485,7 +498,7 @@ impl SchematicCanvas {
     /// Emits [`CanvasEvent::MergeWires`] when two selected wires are collinear
     /// and adjacent. Returns `true` when an event was emitted.
     pub fn merge_selected_wires(&mut self, cx: &mut Context<Self>) -> bool {
-        if !edit_allowed(self.locked) {
+        if !edit_allowed(self.locked, self.running) {
             return false;
         }
         let Some((a, b)) = mergeable_wire_pair(&self.scene.wires, &self.selected_wires) else {
@@ -529,9 +542,33 @@ impl SchematicCanvas {
         cx.notify();
     }
 
+    /// Sets the current-flow animation phase (`None` stops the animation).
+    pub fn set_flow_phase(&mut self, phase: Option<f32>, cx: &mut Context<Self>) {
+        if self.flow_phase != phase {
+            self.flow_phase = phase;
+            cx.notify();
+        }
+    }
+
     pub fn set_wire_levels(&mut self, levels: Vec<Option<u8>>, cx: &mut Context<Self>) {
         self.wire_levels = levels;
         cx.notify();
+    }
+
+    /// Locks structural edits while the simulation is running; selection,
+    /// panning, zooming and input toggles stay available.
+    pub fn set_running(&mut self, running: bool, cx: &mut Context<Self>) {
+        if self.running != running {
+            self.running = running;
+            if running {
+                self.drag = None;
+                self.wire_start = None;
+                self.marquee = None;
+                self.marquee_start = None;
+                self.drag_preview = None;
+            }
+            cx.notify();
+        }
     }
 
     /// Per-wire bit widths used by the `show_wire_width` overlay.
@@ -899,6 +936,7 @@ impl SchematicCanvas {
         self.mouse_world = world;
 
         if self.context_menu.take().is_some() {
+            self.ctx_hover = None;
             cx.notify();
         }
         if ev.button == MouseButton::Right || ev.button == MouseButton::Middle {
@@ -925,7 +963,7 @@ impl SchematicCanvas {
 
         match self.tool.clone() {
             CanvasTool::Place(name) => {
-                if !edit_allowed(self.locked) {
+                if !edit_allowed(self.locked, self.running) {
                     return;
                 }
                 self.last_placed = Some(name);
@@ -945,7 +983,7 @@ impl SchematicCanvas {
                 self.wire_click_at(local, world, cx);
             }
             CanvasTool::Pipette(mode) => {
-                if !edit_allowed(self.locked) {
+                if !edit_allowed(self.locked, self.running) {
                     return;
                 }
                 let hit = match self.scene.hit_test_screen(local, &self.camera) {
@@ -972,7 +1010,7 @@ impl SchematicCanvas {
                     return;
                 }
                 if !modifier
-                    && edit_allowed(self.locked)
+                    && edit_allowed(self.locked, self.running)
                     && let Some(Hit::Pin { element, pin_index }) =
                         self.scene.hit_test_screen(local, &self.camera)
                     && let Some(pos) = self
@@ -995,7 +1033,7 @@ impl SchematicCanvas {
     }
 
     fn wire_click_at(&mut self, local: Vec2, world: Vec2, cx: &mut Context<Self>) {
-        if !edit_allowed(self.locked) {
+        if !edit_allowed(self.locked, self.running) {
             return;
         }
         let (target, snap_pin) = wire_target(&self.scene, world, self.camera.zoom);
@@ -1145,7 +1183,7 @@ impl SchematicCanvas {
                 });
             }
             Some(Hit::Wire(wi)) => {
-                if edit_allowed(self.locked) {
+                if edit_allowed(self.locked, self.running) {
                     if click_count >= 2
                         && self.selected_wires.contains(&wi)
                         && let Some((a, b)) =
@@ -1356,7 +1394,7 @@ impl SchematicCanvas {
                 moved,
             }) => {
                 if moved {
-                    if edit_allowed(self.locked) {
+                    if edit_allowed(self.locked, self.running) {
                         let raw_dx = (current_world.x - start_world.x).round() as i64;
                         let raw_dy = (current_world.y - start_world.y).round() as i64;
                         let (dx, dy) = if self.snap_to_grid {
@@ -1391,7 +1429,7 @@ impl SchematicCanvas {
                 self.wire_snap_pin = None;
                 if moved {
                     self.pending_click = None;
-                    if edit_allowed(self.locked) {
+                    if edit_allowed(self.locked, self.running) {
                         let new_pos = (current.x.round() as i64, current.y.round() as i64);
                         if let Some(ev) = endpoint_drag_event(wire, original, which, new_pos) {
                             cx.emit(ev);
@@ -1501,7 +1539,7 @@ impl SchematicCanvas {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !edit_allowed(self.locked) {
+        if !edit_allowed(self.locked, self.running) {
             self.drag_preview = None;
             cx.notify();
             return;
@@ -1530,7 +1568,7 @@ impl SchematicCanvas {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !edit_allowed(self.locked) {
+        if !edit_allowed(self.locked, self.running) {
             self.drag_preview = None;
             cx.notify();
             return;
@@ -1575,8 +1613,8 @@ fn snap_delta(dx: i64, dy: i64) -> (i64, i64) {
     )
 }
 
-fn edit_allowed(locked: bool) -> bool {
-    !locked
+fn edit_allowed(locked: bool, running: bool) -> bool {
+    !locked && !running
 }
 
 fn canvas_cursor(
@@ -2351,6 +2389,16 @@ fn paint_scrollbars(
 
 impl Render for SchematicCanvas {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.fps_log {
+            self.fps_frames += 1;
+            let elapsed = self.fps_start.elapsed();
+            if elapsed.as_millis() >= 1000 {
+                let fps = self.fps_frames as f32 * 1000.0 / elapsed.as_millis() as f32;
+                crate::audit::log(&format!("fps {fps:.1}"));
+                self.fps_frames = 0;
+                self.fps_start = Instant::now();
+            }
+        }
         let entity = cx.entity();
         let metrics = self.metrics.clone();
 
@@ -2409,7 +2457,7 @@ impl Render for SchematicCanvas {
                             start_world,
                             current_world,
                             moved: true,
-                        }) => {
+                        }) if edit_allowed(this.locked, this.running) => {
                             let raw_dx = (current_world.x - start_world.x).round() as i64;
                             let raw_dy = (current_world.y - start_world.y).round() as i64;
                             let (dx, dy) = if this.snap_to_grid {
@@ -2452,6 +2500,7 @@ impl Render for SchematicCanvas {
                             Some(this.element_levels.as_slice())
                         },
                         connection_marks: Some(&this.connection_marks),
+                        flow_phase: this.flow_phase,
                     };
                     let mut dl = build_draw_list(&this.scene, &cam, &this.palette, &opts);
                     scale_draw_text(&mut dl, this.font_scale);
@@ -2577,7 +2626,10 @@ impl Render for SchematicCanvas {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-            for (action, key) in items {
+            for (i, (action, key)) in items.into_iter().enumerate() {
+                let hkey = skin::hover_key(&format!("ctx-{i}"));
+                let hovered = self.ctx_hover == Some(i);
+                let base_bg = skin::alpha(tk.raised, 0.0);
                 let el = div()
                     .id(("ctx-item", action as usize))
                     .h(px(28.))
@@ -2585,26 +2637,52 @@ impl Render for SchematicCanvas {
                     .flex()
                     .items_center()
                     .rounded(px(theme.radii.sm))
+                    .bg(base_bg)
                     .text_size(px(theme.sizes.sm))
                     .text_color(tk.ink)
                     .cursor_pointer()
-                    .hover(|s| s.bg(tk.hover))
+                    .on_hover(cx.listener(move |this: &mut Self, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(i)
+                        } else if this.ctx_hover == Some(i) {
+                            None
+                        } else {
+                            this.ctx_hover
+                        };
+                        if next != this.ctx_hover {
+                            this.ctx_hover = next;
+                            cx.notify();
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.context_menu = None;
+                            this.ctx_hover = None;
                             cx.emit(CanvasEvent::ContextAction(action));
                             cx.notify();
                         }),
                     )
                     .child(t(lang, key));
-                col = col.child(el);
+                col = col.child(skin::spring_hover(
+                    el, hkey, hovered, base_bg, tk.hover, base_bg, base_bg, tk.ink, tk.ink,
+                ));
             }
             let m = *self.metrics.borrow();
             let x = menu.screen.x.min((m.width - 180.0).max(4.0)).max(4.0);
             let y = menu.screen.y.min((m.height - 220.0).max(4.0)).max(4.0);
-            root = root.child(div().absolute().left(px(x)).top(px(y)).child(col));
+            let anim_id = skin::hover_key(&format!(
+                "ctx-anim-{}-{}",
+                menu.screen.x as i32, menu.screen.y as i32
+            ));
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .child(skin::fade_slide_in(col, anim_id, 120, 6.0)),
+            );
         }
         if self.locked {
             let theme = Theme::of(cx).clone();
@@ -2651,6 +2729,15 @@ fn paint_commands(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let font = gpui::Font {
+        family: font_ui.to_string().into(),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
+            "Noto Sans SC".to_string(),
+            "Microsoft YaHei UI".to_string(),
+            "Segoe UI".to_string(),
+        ])),
+        ..Default::default()
+    };
     for cmd in commands {
         match cmd {
             DrawCommand::Line {
@@ -2659,12 +2746,42 @@ fn paint_commands(
                 color,
                 width,
             } => {
-                let mut pb = PathBuilder::stroke(px(width.max(0.5)))
-                    .with_style(PathStyle::Stroke(stroke_style(*width)));
-                pb.move_to(to_point(*from, origin));
-                pb.line_to(to_point(*to, origin));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, rgba(*color));
+                let w = width.max(0.5);
+                let a = to_point(*from, origin);
+                let b = to_point(*to, origin);
+                let (ax, ay) = (a.x.as_f32(), a.y.as_f32());
+                let (bx, by) = (b.x.as_f32(), b.y.as_f32());
+                if (ax - bx).abs() < 0.01 || (ay - by).abs() < 0.01 {
+                    let half = w * 0.5;
+                    let bounds = if (ax - bx).abs() < 0.01 {
+                        let (y0, y1) = if ay <= by { (ay, by) } else { (by, ay) };
+                        Bounds::new(
+                            point(px(ax - half), px(y0)),
+                            size(px(w), px((y1 - y0).max(w))),
+                        )
+                    } else {
+                        let (x0, x1) = if ax <= bx { (ax, bx) } else { (bx, ax) };
+                        Bounds::new(
+                            point(px(x0), px(ay - half)),
+                            size(px((x1 - x0).max(w)), px(w)),
+                        )
+                    };
+                    window.paint_quad(quad(
+                        bounds,
+                        px(0.),
+                        rgba(*color),
+                        px(0.),
+                        rgba(0),
+                        BorderStyle::Solid,
+                    ));
+                } else {
+                    let mut pb = PathBuilder::stroke(px(w))
+                        .with_style(PathStyle::Stroke(stroke_style(*width)));
+                    pb.move_to(a);
+                    pb.line_to(b);
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, rgba(*color));
+                    }
                 }
             }
             DrawCommand::Path {
@@ -2761,15 +2878,7 @@ fn paint_commands(
                 }
                 let run = TextRun {
                     len: text.len(),
-                    font: gpui::Font {
-                        family: font_ui.to_string().into(),
-                        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
-                            "Noto Sans SC".to_string(),
-                            "Microsoft YaHei UI".to_string(),
-                            "Segoe UI".to_string(),
-                        ])),
-                        ..Default::default()
-                    },
+                    font: font.clone(),
                     color: rgba(*color).into(),
                     background_color: None,
                     underline: None,
@@ -2949,8 +3058,9 @@ mod tests {
 
     #[test]
     fn lock_blocks_edits_and_changes_cursor() {
-        assert!(edit_allowed(false));
-        assert!(!edit_allowed(true));
+        assert!(edit_allowed(false, false));
+        assert!(!edit_allowed(true, false));
+        assert!(!edit_allowed(false, true));
         assert_eq!(
             canvas_cursor(&CanvasTool::Select, false, false, None, false),
             CursorStyle::Arrow

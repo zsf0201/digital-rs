@@ -90,7 +90,7 @@ use gpui::{
     FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     Pixels, Render, Rgba, SharedString, Stateful, Subscription, TitlebarOptions, Window,
     WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions,
-    div, point, prelude::*, px, size,
+    div, point, prelude::*, px, relative, size,
 };
 
 const SIM_TICK_MS: u64 = 40;
@@ -108,6 +108,15 @@ enum PendingClose {
     Window,
     Quit,
 }
+
+/// Accordion animation for one library category (expand/collapse).
+struct LibToggle {
+    index: usize,
+    started: Instant,
+    opening: bool,
+}
+
+const LIB_TOGGLE_MS: f32 = 190.0;
 
 /// Maps a partial-simulation model back to full-circuit indices.
 #[derive(Clone, Debug)]
@@ -800,6 +809,8 @@ pub struct Shell {
     audit_overlay_open: bool,
     audit_menu_open: bool,
     last_sim_tick: Instant,
+    sim_clock: Instant,
+    run_transition: Option<Instant>,
     canvas: Entity<SchematicCanvas>,
     tool: CanvasTool,
     selected_elements: Vec<usize>,
@@ -812,6 +823,7 @@ pub struct Shell {
     library_query: String,
     library_circuits: Vec<LibraryCircuit>,
     collapsed_cats: [bool; 10],
+    lib_toggle: Option<LibToggle>,
     extra_lib_dirs: Vec<PathBuf>,
     view_mode: ViewMode,
     left_visible: bool,
@@ -1007,6 +1019,8 @@ impl Shell {
             audit_overlay_open: false,
             audit_menu_open: false,
             last_sim_tick: Instant::now(),
+            sim_clock: Instant::now(),
+            run_transition: None,
             canvas,
             tool: CanvasTool::Select,
             selected_elements: Vec::new(),
@@ -1019,6 +1033,7 @@ impl Shell {
             library_query: String::new(),
             library_circuits,
             collapsed_cats: [true; 10],
+            lib_toggle: None,
             extra_lib_dirs,
             view_mode: ViewMode::Schematic,
             left_visible,
@@ -1298,6 +1313,69 @@ impl Shell {
         self.doc.circuit().elements.is_empty()
     }
 
+    fn sim_running(&self) -> bool {
+        self.sim
+            .as_ref()
+            .map(|s| s.is_running() || s.is_real_time_running())
+            .unwrap_or(false)
+    }
+
+    /// Editing commands and theme switches are locked while the simulation
+    /// runs; the user stops the simulation first.
+    fn command_disabled(&self, cmd: CommandId) -> bool {
+        if !self.sim_running() {
+            return false;
+        }
+        use CommandId as C;
+        matches!(
+            cmd,
+            C::New
+                | C::Open
+                | C::Close
+                | C::ImportSvg
+                | C::Undo
+                | C::Redo
+                | C::Cut
+                | C::Paste
+                | C::Duplicate
+                | C::Delete
+                | C::ToolWire
+                | C::ToolLabel
+                | C::WireModeRect
+                | C::WireModeDiag
+                | C::Rotate
+                | C::FlipWire
+                | C::SplitWire
+                | C::PlaceTunnel
+                | C::PipetteCopy
+                | C::PipetteReplace
+                | C::ProgramElement
+                | C::DataEditor
+                | C::Attributes
+                | C::RestoreFuses
+                | C::InsertAsNew
+                | C::CircuitProps
+                | C::AtfExport
+                | C::TestEditor
+                | C::CustomShape
+                | C::GenericArgs
+                | C::NumberingWizard
+                | C::LabelPins
+                | C::AddPrefix
+                | C::RemovePrefix
+                | C::RemovePinNumbers
+                | C::ThemeSystem
+                | C::ThemeClearLight
+                | C::ThemeClearDark
+                | C::ThemeFrostLight
+                | C::ThemeFrostDark
+                | C::ThemeInkline
+                | C::ThemeGraphite
+                | C::ThemeBlueprint
+                | C::ThemePhosphor
+        )
+    }
+
     /// Maps a simulation element index back to the full-circuit index.
     fn sim_element_to_full(&self, sim_idx: usize) -> usize {
         self.sim_scope
@@ -1347,6 +1425,7 @@ impl Shell {
         }
         let realtime = self.config.realtime_clock;
         let mut toast: Option<(String, ToastTone)> = None;
+        let mut started = false;
         if let Some(sim) = &mut self.sim {
             if sim.is_running() || sim.is_real_time_running() {
                 sim.stop();
@@ -1354,6 +1433,7 @@ impl Shell {
             if realtime && sim.has_real_time_clock() {
                 match sim.start_real_time() {
                     Ok(()) => {
+                        started = true;
                         toast = Some((
                             t(self.lang, "toast.realtime_started").to_owned(),
                             ToastTone::Ok,
@@ -1363,6 +1443,7 @@ impl Shell {
                 }
             } else {
                 sim.run();
+                started = true;
                 let count = self.sim_scope.as_ref().map(|s| s.elements.len());
                 match count {
                     Some(n) => audit::log(&format!("sim_start partial {n}")),
@@ -1381,6 +1462,11 @@ impl Shell {
             self.show_toast(msg, tone, cx);
         }
         self.last_sim_tick = Instant::now();
+        if started {
+            self.sim_clock = Instant::now();
+            self.run_transition = Some(Instant::now());
+        }
+        self.sync_settings_lock(cx);
         cx.notify();
     }
 
@@ -1397,12 +1483,14 @@ impl Shell {
         if let Some(s) = &mut self.sim {
             s.stop();
         }
+        self.run_transition = None;
         audit::log("sim_stop");
         self.clear_fsm_running(cx);
         if let Some(v) = &self.periph_view {
             v.update(cx, |v, cx| v.on_simulation_stopped(cx));
         }
         self.show_toast(t(self.lang, "toast.sim_stopped"), ToastTone::Info, cx);
+        self.sync_settings_lock(cx);
         cx.notify();
     }
 
@@ -2069,7 +2157,15 @@ impl Shell {
         );
         self._subscriptions.push(sub);
         self.settings_dialog = Some(dlg);
+        self.sync_settings_lock(cx);
         cx.notify();
+    }
+
+    fn sync_settings_lock(&mut self, cx: &mut Context<Self>) {
+        let locked = self.sim_running();
+        if let Some(d) = &self.settings_dialog {
+            d.update(cx, |d, cx| d.set_locked(locked, cx));
+        }
     }
 
     fn refresh_settings_state(&mut self, cx: &mut Context<Self>) {
@@ -3011,6 +3107,10 @@ impl Shell {
     }
 
     fn set_theme_choice(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
+        if self.sim_running() {
+            self.show_toast(t(self.lang, "toast.sim_locked"), ToastTone::Info, cx);
+            return;
+        }
         let target = choice.resolve(self.system_dark);
         audit::log(&format!("theme {choice:?}"));
         self.theme_choice = choice;
@@ -3161,6 +3261,10 @@ impl Shell {
     }
 
     fn start_place(&mut self, element_name: String, cx: &mut Context<Self>) {
+        if self.sim_running() {
+            self.show_toast(t(self.lang, "toast.sim_locked"), ToastTone::Info, cx);
+            return;
+        }
         self.tool = CanvasTool::Place(element_name.clone());
         self.canvas
             .update(cx, |c, cx| c.set_tool(CanvasTool::Place(element_name), cx));
@@ -3174,6 +3278,29 @@ impl Shell {
     }
 
     fn on_canvas_event(&mut self, ev: &CanvasEvent, cx: &mut Context<Self>) {
+        let editing_event = matches!(
+            ev,
+            CanvasEvent::MoveElements { .. }
+                | CanvasEvent::AddWire { .. }
+                | CanvasEvent::PlaceAt { .. }
+                | CanvasEvent::SplitWire { .. }
+                | CanvasEvent::MoveWireEndpoint { .. }
+                | CanvasEvent::MergeWires { .. }
+                | CanvasEvent::PipetteApply { .. }
+                | CanvasEvent::PlaceElement { .. }
+                | CanvasEvent::ContextAction(
+                    ContextAction::Delete
+                        | ContextAction::Rotate
+                        | ContextAction::Duplicate
+                        | ContextAction::Cut
+                        | ContextAction::Paste
+                        | ContextAction::Attributes
+                )
+        );
+        if editing_event && self.sim_running() {
+            self.show_toast(t(self.lang, "toast.sim_locked"), ToastTone::Info, cx);
+            return;
+        }
         match ev {
             CanvasEvent::SelectionChanged { elements, wires } => {
                 self.selected_elements = elements.clone();
@@ -3279,6 +3406,10 @@ impl Shell {
     }
 
     fn place_element_at(&mut self, name: &str, pos: (i64, i64), cx: &mut Context<Self>) {
+        if self.sim_running() {
+            self.show_toast(t(self.lang, "toast.sim_locked"), ToastTone::Info, cx);
+            return;
+        }
         let labels_owned: Vec<String> = self
             .doc
             .circuit()
@@ -3583,6 +3714,10 @@ impl Shell {
     fn execute_command(&mut self, cmd: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         audit::log(&format!("cmd {cmd:?}"));
         self.open_menu = None;
+        if self.command_disabled(cmd) {
+            self.show_toast(t(self.lang, "toast.sim_locked"), ToastTone::Info, cx);
+            return;
+        }
         use CommandId as C;
         match cmd {
             C::New => {
@@ -4931,8 +5066,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> gpui::SpringAnimationElement<Stateful<Div>> {
         let theme = Theme::of(cx).clone();
+        let disabled = self.command_disabled(cmd);
         let key = hover_key(id);
-        let hovered = self.hovered == Some(key);
+        let hovered = !disabled && self.hovered == Some(key);
+        let kind = if disabled { BtnKind::Ghost } else { kind };
         let s = button_style(&theme, kind);
         let el = div()
             .id(id)
@@ -4949,8 +5086,9 @@ impl Shell {
             .border_color(s.border)
             .bg(s.bg)
             .text_color(s.fg)
-            .cursor_pointer()
-            .on_hover(self.hover_listener(cx, key))
+            .when(disabled, |d| d.opacity(0.32))
+            .when(!disabled, |d| d.cursor_pointer())
+            .when(!disabled, |d| d.on_hover(self.hover_listener(cx, key)))
             .on_click(
                 cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                     this.execute_command(cmd, window, cx);
@@ -4958,6 +5096,76 @@ impl Shell {
             )
             .child(icon(icon_name, 16.0, s.fg))
             .child(div().text_size(px(theme.sizes.xs)).child(label));
+        skin::spring_hover(
+            el, key, hovered, s.bg, s.hover_bg, s.bg, s.hover_bg, s.fg, s.hover_fg,
+        )
+    }
+
+    /// Toolbar Run button: shows a pulsing dot and "运行中" while simulating.
+    fn run_button(
+        &self,
+        running: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::SpringAnimationElement<Stateful<Div>> {
+        let theme = Theme::of(cx).clone();
+        let lang = self.lang;
+        let key = hover_key("tb-run");
+        let hovered = self.hovered == Some(key);
+        let kind = if running {
+            BtnKind::Primary
+        } else {
+            BtnKind::Ghost
+        };
+        let s = button_style(&theme, kind);
+        let label = if running {
+            t(lang, "toolbar.running")
+        } else {
+            t(lang, "toolbar.run")
+        };
+        let icon_el = if running {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("play.fill", 16.0, s.fg))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .right(px(-5.))
+                        .child(skin::pulse_dot("run-pulse", theme.tokens.ok, 5.0)),
+                )
+        } else {
+            div().child(icon("play.fill", 16.0, s.fg))
+        };
+        let el = div()
+            .id("tb-run")
+            .h(px(theme.layout.toolbar - 8.0))
+            .min_w(px(46.))
+            .px(px(6.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(1.))
+            .rounded(px(theme.radii.xl))
+            .border_1()
+            .border_color(s.border)
+            .bg(s.bg)
+            .text_color(s.fg)
+            .cursor_pointer()
+            .on_hover(self.hover_listener(cx, key))
+            .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+                this.execute_command(CommandId::Run, window, cx);
+            }))
+            .child(icon_el)
+            .child(
+                div()
+                    .text_size(px(theme.sizes.xs))
+                    .when(running, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(label),
+            );
         skin::spring_hover(
             el, key, hovered, s.bg, s.hover_bg, s.bg, s.hover_bg, s.fg, s.hover_fg,
         )
@@ -5656,7 +5864,11 @@ impl Shell {
         let lang = self.lang;
         let tk = &theme.tokens;
 
-        let sim_running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
+        let sim_running = self
+            .sim
+            .as_ref()
+            .map(|s| s.is_running() || s.is_real_time_running())
+            .unwrap_or(false);
         let zoom_pct = format!("{}%", (self.canvas.read(cx).zoom() * 100.0).round() as i32);
         let tool_kind = |on: bool| {
             if on {
@@ -5781,18 +5993,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(self.tool_button(
-                "tb-run",
-                "play.fill",
-                t(lang, "toolbar.run"),
-                if sim_running {
-                    BtnKind::Primary
-                } else {
-                    BtnKind::Ghost
-                },
-                CommandId::Run,
-                cx,
-            ))
+            .child(self.run_button(sim_running, cx))
             .child(self.tool_button(
                 "tb-stop",
                 "stop.fill",
@@ -5952,7 +6153,13 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this: &mut Self, _, _, cx| {
-                    this.collapsed_cats[index] = !this.collapsed_cats[index];
+                    let opening = this.collapsed_cats[index];
+                    this.collapsed_cats[index] = !opening;
+                    this.lib_toggle = Some(LibToggle {
+                        index,
+                        started: Instant::now(),
+                        opening,
+                    });
                     cx.notify();
                 }),
             )
@@ -6011,6 +6218,15 @@ impl Shell {
             .min_h(px(0.))
             .overflow_y_scroll();
 
+        let anim_for = |index: usize| -> Option<(f32, bool)> {
+            if searching {
+                return None;
+            }
+            let a = self.lib_toggle.as_ref().filter(|a| a.index == index)?;
+            let p = (a.started.elapsed().as_secs_f32() * 1000.0 / LIB_TOGGLE_MS).clamp(0.0, 1.0);
+            if p >= 1.0 { None } else { Some((p, a.opening)) }
+        };
+        let row_pitch = theme.layout.row + 1.0;
         for cat in Category::ALL {
             let hits: Vec<&'static digital_rs::library::Builtin> = builtin_hits
                 .iter()
@@ -6029,14 +6245,17 @@ impl Shell {
                 index,
                 cx,
             ));
-            if collapsed {
+            let anim = anim_for(index);
+            if collapsed && anim.is_none() {
                 continue;
             }
+            let row_count = hits.len();
+            let mut body = div().flex().flex_col().gap(px(1.));
             for b in hits {
                 let name = b.element_name;
                 let selected = matches!(&self.tool, CanvasTool::Place(p) if p == name);
                 let hkey = hover_key(&format!("lib-{name}"));
-                list = list.child(library_row(
+                body = body.child(library_row(
                     localized_element_name(lang, name, b.label),
                     short_element_name(name),
                     element_icon(name),
@@ -6047,6 +6266,7 @@ impl Shell {
                     cx,
                 ));
             }
+            list = list.child(accordion_body(body, anim, row_count, row_pitch));
         }
 
         if !circuit_hits.is_empty() {
@@ -6058,7 +6278,10 @@ impl Shell {
                 9,
                 cx,
             ));
-            if !collapsed {
+            let anim = anim_for(9);
+            if !(collapsed && anim.is_none()) {
+                let shown = circuit_hits.len().min(24);
+                let mut body = div().flex().flex_col().gap(px(1.));
                 for (_, idx) in circuit_hits.iter().take(24) {
                     let Some(c) = self.library_circuits.get(*idx) else {
                         continue;
@@ -6066,7 +6289,7 @@ impl Shell {
                     let name = c.element_name.clone();
                     let selected = matches!(&self.tool, CanvasTool::Place(p) if *p == name);
                     let hkey = hover_key(&format!("lib-{name}"));
-                    list = list.child(library_row(
+                    body = body.child(library_row(
                         c.display_name.clone(),
                         String::new(),
                         "doc.text",
@@ -6077,6 +6300,7 @@ impl Shell {
                         cx,
                     ));
                 }
+                list = list.child(accordion_body(body, anim, shown, row_pitch));
             }
         }
 
@@ -6177,6 +6401,117 @@ impl Shell {
                                 (self.canvas.read(cx).zoom() * 100.0).round() as i32
                             )),
                     );
+                let sim_running = self
+                    .sim
+                    .as_ref()
+                    .map(|s| s.is_running() || s.is_real_time_running())
+                    .unwrap_or(false);
+                if sim_running {
+                    let steps = self.sim.as_ref().map(|s| s.steps()).unwrap_or(0);
+                    let partial = self.sim_scope.as_ref().map(|s| s.elements.len());
+                    let label = match partial {
+                        Some(n) => format!(
+                            "{} ({}) \u{00b7} {} {}",
+                            t(lang, "status.running_partial"),
+                            n,
+                            t(lang, "status.steps"),
+                            steps
+                        ),
+                        None => format!(
+                            "{} \u{00b7} {} {}",
+                            t(lang, "status.running"),
+                            t(lang, "status.steps"),
+                            steps
+                        ),
+                    };
+                    wrap = wrap.child(
+                        div()
+                            .absolute()
+                            .top(px(theme.radii.md))
+                            .right(px(theme.radii.md))
+                            .px(px(theme.sizes.sm))
+                            .h(px(theme.radii.xl))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(theme.radii.xl))
+                            .bg(skin::glass_fill(&theme, true))
+                            .border_1()
+                            .border_color(tk.glass_border)
+                            .shadow(skin::glass_shadows(&theme))
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tk.ink2)
+                            .child(skin::pulse_dot("canvas-run-pulse", tk.ok, 6.0))
+                            .child(label),
+                    );
+                    wrap = wrap.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .bg(skin::alpha(tk.ok, 0.55)),
+                    );
+                    if let Some(t0) = self.run_transition {
+                        let prog = (t0.elapsed().as_secs_f32() * 1000.0 / 420.0).clamp(0.0, 1.0);
+                        if prog < 1.0 {
+                            let fade = 1.0 - prog;
+                            let sweep = (prog * 1.3 - 0.3).clamp(0.0, 1.0);
+                            wrap = wrap
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full()
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left(relative(sweep))
+                                                .w(relative(0.3))
+                                                .h_full()
+                                                .bg(skin::alpha(tk.ok, 0.12 * fade)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .px(px(theme.sizes.lg))
+                                                .h(px(theme.layout.toolbar - 8.0))
+                                                .rounded(px(theme.radii.xl))
+                                                .bg(skin::glass_fill(&theme, true))
+                                                .border_1()
+                                                .border_color(tk.glass_border)
+                                                .shadow(skin::glass_shadows(&theme))
+                                                .opacity(fade)
+                                                .text_size(px(theme.sizes.sm))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(tk.ink)
+                                                .child(skin::pulse_dot(
+                                                    "run-start-pulse",
+                                                    tk.ok,
+                                                    8.0,
+                                                ))
+                                                .child(t(lang, "canvas.starting_sim")),
+                                        ),
+                                );
+                        }
+                    }
+                }
             }
             ViewMode::Waveform => {
                 wrap = wrap.child(
@@ -6370,36 +6705,82 @@ impl Shell {
                 }
             }
         } else {
-            if self.selected_elements.len() > 1 {
-                body = body.child(kv_row(
-                    t(lang, "inspector.multi_selection").to_string(),
-                    self.selected_elements.len().to_string(),
-                    &theme,
-                    false,
-                ));
-            } else {
+            let sim_running = self
+                .sim
+                .as_ref()
+                .map(|s| s.is_running() || s.is_real_time_running())
+                .unwrap_or(false);
+            let partial = self.sim_scope.as_ref().map(|s| s.elements.len());
+            if sim_running {
+                let steps = self.sim.as_ref().map(|s| s.steps()).unwrap_or(0);
+                let status = match partial {
+                    Some(n) => format!("{} ({})", t(lang, "status.running_partial"), n),
+                    None => t(lang, "status.running").to_owned(),
+                };
                 body = body.child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
                         .px(px(theme.sizes.sm))
                         .py(px(theme.radii.sm))
-                        .text_size(px(theme.sizes.sm))
-                        .text_color(tk.ink3)
-                        .child(t(lang, "panel.inspector_empty")),
+                        .child(skin::pulse_dot("insp-pulse", tk.ok, 7.0))
+                        .child(
+                            div()
+                                .text_size(px(theme.sizes.sm))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.ink)
+                                .child(status),
+                        ),
                 );
+                body = body
+                    .child(kv_row(
+                        t(lang, "status.steps").to_string(),
+                        steps.to_string(),
+                        &theme,
+                        true,
+                    ))
+                    .child(kv_row(
+                        t(lang, "panel.sim_scope").to_string(),
+                        match partial {
+                            Some(n) => format!("{} ({})", t(lang, "status.scope_partial"), n),
+                            None => t(lang, "status.scope_full").to_owned(),
+                        },
+                        &theme,
+                        false,
+                    ));
+            } else {
+                if self.selected_elements.len() > 1 {
+                    body = body.child(kv_row(
+                        t(lang, "inspector.multi_selection").to_string(),
+                        self.selected_elements.len().to_string(),
+                        &theme,
+                        false,
+                    ));
+                } else {
+                    body = body.child(
+                        div()
+                            .px(px(theme.sizes.sm))
+                            .py(px(theme.radii.sm))
+                            .text_size(px(theme.sizes.sm))
+                            .text_color(tk.ink3)
+                            .child(t(lang, "panel.inspector_empty")),
+                    );
+                }
+                body = body
+                    .child(kv_row(
+                        t(lang, "status.elements").to_string(),
+                        self.doc.circuit().elements.len().to_string(),
+                        &theme,
+                        false,
+                    ))
+                    .child(kv_row(
+                        t(lang, "status.wires").to_string(),
+                        self.doc.circuit().wires.len().to_string(),
+                        &theme,
+                        false,
+                    ));
             }
-            body = body
-                .child(kv_row(
-                    t(lang, "status.elements").to_string(),
-                    self.doc.circuit().elements.len().to_string(),
-                    &theme,
-                    false,
-                ))
-                .child(kv_row(
-                    t(lang, "status.wires").to_string(),
-                    self.doc.circuit().wires.len().to_string(),
-                    &theme,
-                    false,
-                ));
 
             body = body.child(
                 div()
@@ -6450,6 +6831,48 @@ impl Shell {
                         .child(styled_button(btn, key, &theme, kind, hovered)),
                 );
             }
+            if sim_running {
+                let outputs: Vec<(String, String)> = self
+                    .sim
+                    .as_ref()
+                    .map(|sim| {
+                        self.doc
+                            .circuit()
+                            .elements
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, el)| {
+                                matches!(el.element_name.as_str(), "Out" | "LED" | "Probe")
+                            })
+                            .filter_map(|(i, el)| {
+                                let sim_idx = self.full_element_to_sim(i)?;
+                                let pin = sim.element_pin_snapshot(sim_idx).into_iter().next()?;
+                                let label = el.attributes.label();
+                                let name = if label.trim().is_empty() {
+                                    el.element_name.clone()
+                                } else {
+                                    label
+                                };
+                                Some((name, format!("{} ({}b)", pin.value, pin.bits)))
+                            })
+                            .take(12)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !outputs.is_empty() {
+                    body = body.child(
+                        div()
+                            .text_size(px(theme.sizes.xs))
+                            .text_color(tk.ink3)
+                            .px(px(theme.sizes.sm))
+                            .pt(px(theme.radii.sm))
+                            .child(t(lang, "panel.sim_outputs")),
+                    );
+                    for (name, value) in outputs {
+                        body = body.child(kv_row(name, value, &theme, true));
+                    }
+                }
+            }
         }
 
         let panel = skin::glass_panel(&theme)
@@ -6498,11 +6921,15 @@ impl Shell {
             t(lang, "status.ready").to_owned()
         };
         let wiring = self.canvas.read(cx).is_wiring();
-        let hint = match &self.tool {
-            CanvasTool::Place(_) => Some(t(lang, "status.hint_place")),
-            CanvasTool::Wire => Some(t(lang, "status.hint_wire")),
-            CanvasTool::Select if wiring => Some(t(lang, "status.hint_wiring")),
-            _ => None,
+        let hint = if running {
+            None
+        } else {
+            match &self.tool {
+                CanvasTool::Place(_) => Some(t(lang, "status.hint_place")),
+                CanvasTool::Wire => Some(t(lang, "status.hint_wire")),
+                CanvasTool::Select if wiring => Some(t(lang, "status.hint_wiring")),
+                _ => None,
+            }
         };
         let status_msg = self
             .status_note
@@ -6542,24 +6969,31 @@ impl Shell {
         } else {
             bar = bar.border_t_1().border_color(tk.line);
         }
-        bar.child(
+        let mut left = div().flex().items_center().gap(px(8.)).child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .when(running, |d| {
-                            d.child(skin::pulse_dot("status-pulse", dot_color, 6.0))
-                        })
-                        .when(!running, |d| {
-                            d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color))
-                        })
-                        .child(status_msg),
-                )
+                .gap(px(5.))
+                .when(running, |d| {
+                    d.child(skin::pulse_dot("status-pulse", dot_color, 6.0))
+                })
+                .when(!running, |d| {
+                    d.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color))
+                })
+                .child(status_msg),
+        );
+        if running {
+            let steps = self.sim.as_ref().map(|s| s.steps()).unwrap_or(0);
+            left = left
+                .child(sep())
+                .child(format!("{} {}", t(lang, "status.steps"), steps))
+                .child(sep())
+                .child(match partial {
+                    Some(n) => format!("{} {}", t(lang, "status.scope_partial"), n),
+                    None => t(lang, "status.scope_full").to_owned(),
+                });
+        } else {
+            left = left
                 .child(sep())
                 .child(format!(
                     "{} {}",
@@ -6571,9 +7005,9 @@ impl Shell {
                     "{} {}",
                     t(lang, "status.wires"),
                     self.doc.circuit().wires.len()
-                )),
-        )
-        .child(
+                ));
+        }
+        bar.child(left).child(
             div()
                 .flex()
                 .items_center()
@@ -6606,6 +7040,18 @@ fn theme_key_for(id: ThemeId) -> &'static str {
     }
 }
 
+/// Clips and scales a library category body while its accordion animates.
+fn accordion_body(body: Div, anim: Option<(f32, bool)>, rows: usize, row_pitch: f32) -> Div {
+    let Some((p, opening)) = anim else {
+        return body;
+    };
+    let e = digital_rs::theme_fade::ease_standard(p);
+    let frac = if opening { e } else { 1.0 - e };
+    body.h(px(rows as f32 * row_pitch * frac))
+        .overflow_hidden()
+        .opacity(frac.max(0.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn library_row(
     title: impl Into<SharedString>,
@@ -6636,7 +7082,8 @@ fn library_row(
         .flex()
         .items_center()
         .h(px(theme.layout.row))
-        .px(px(8.))
+        .pl(px(24.))
+        .pr(px(8.))
         .rounded(px(theme.radii.sm))
         .bg(base_bg)
         .cursor_pointer()
@@ -6769,13 +7216,14 @@ impl Render for Shell {
         }
 
         // Continuous simulation tick while running.
-        let sim_running = self
-            .sim
-            .as_ref()
-            .map(|s| s.is_running() || s.is_real_time_running())
-            .unwrap_or(false);
+        let sim_running = self.sim_running();
+        self.canvas
+            .update(cx, |c, cx| c.set_running(sim_running, cx));
         if sim_running {
             let now = Instant::now();
+            let phase = (now.duration_since(self.sim_clock).as_secs_f32() / 1.1).rem_euclid(1.0);
+            self.canvas
+                .update(cx, |c, cx| c.set_flow_phase(Some(phase), cx));
             let realtime = self
                 .sim
                 .as_ref()
@@ -6810,6 +7258,23 @@ impl Render for Shell {
                 }
             }
             window.request_animation_frame();
+        } else {
+            self.run_transition = None;
+            self.canvas.update(cx, |c, cx| c.set_flow_phase(None, cx));
+        }
+        if let Some(t0) = self.run_transition {
+            if t0.elapsed() >= Duration::from_millis(420) {
+                self.run_transition = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+        if let Some(a) = &self.lib_toggle {
+            if a.started.elapsed() >= Duration::from_millis(LIB_TOGGLE_MS as u64) {
+                self.lib_toggle = None;
+            } else {
+                window.request_animation_frame();
+            }
         }
 
         if self.toasts.is_animating(Instant::now()) || self.toasts.current().is_some() {

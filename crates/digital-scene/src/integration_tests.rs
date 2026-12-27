@@ -714,3 +714,81 @@ fn hit_test_screen_and_pin_direction_types() {
     assert!(scene.element_by_index(0).is_some());
     assert!(scene.element_by_index(99).is_none());
 }
+
+#[test]
+fn wire_flow_dirs_follow_source_to_sink() {
+    let probe = Schematic::from_circuit(&circuit(
+        vec![
+            elem("In", Attrs::new(), (0, 0)),
+            elem("LED", Attrs::new(), (200, 0)),
+        ],
+        vec![],
+    ));
+    let src = probe.elements[0].pins[0].pos;
+    let sink = probe.elements[1].pins[0].pos;
+    let mid = ((src.0 + sink.0) / 2, src.1);
+    let scene = Schematic::from_circuit(&circuit(
+        vec![
+            elem("In", Attrs::new(), (0, 0)),
+            elem("LED", Attrs::new(), (200, 0)),
+        ],
+        vec![(mid, src), (sink, mid)],
+    ));
+    let dirs = crate::draw::wire_flow_dirs(&scene);
+    let src_v = Vec2::new(src.0 as f32, src.1 as f32);
+    let sink_v = Vec2::new(sink.0 as f32, sink.1 as f32);
+    let mid_v = Vec2::new(mid.0 as f32, mid.1 as f32);
+    assert_eq!(dirs[0], (src_v, mid_v));
+    assert_eq!(dirs[1], (mid_v, sink_v));
+}
+
+#[test]
+fn wire_flow_pulses_only_on_high_wires() {
+    let probe = Schematic::from_circuit(&circuit(
+        vec![
+            elem("In", Attrs::new(), (0, 0)),
+            elem("LED", Attrs::new(), (200, 0)),
+        ],
+        vec![],
+    ));
+    let src = probe.elements[0].pins[0].pos;
+    let sink = probe.elements[1].pins[0].pos;
+    let scene = Schematic::from_circuit(&circuit(
+        vec![
+            elem("In", Attrs::new(), (0, 0)),
+            elem("LED", Attrs::new(), (200, 0)),
+        ],
+        vec![(src, sink)],
+    ));
+    let cam = Camera {
+        center: Vec2::new((src.0 + sink.0) as f32 * 0.5, src.1 as f32),
+        zoom: 1.0,
+        viewport_w: 800.0,
+        viewport_h: 600.0,
+    };
+    let palette = Palette::default();
+    let count_circles = |level: Option<u8>| {
+        let levels = [level];
+        let list = build_draw_list(
+            &scene,
+            &cam,
+            &palette,
+            &DrawOptions {
+                show_grid: false,
+                wire_levels: Some(&levels),
+                flow_phase: Some(0.4),
+                ..DrawOptions::default()
+            },
+        );
+        list.iter()
+            .filter(|c| matches!(c, DrawCommand::Circle { .. }))
+            .count()
+    };
+    let high = count_circles(Some(1));
+    let low = count_circles(Some(0));
+    assert!(
+        high > low,
+        "expected flow pulses on high wire: {high} vs {low}"
+    );
+    assert_eq!(low, count_circles(None));
+}

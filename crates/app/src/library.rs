@@ -524,6 +524,9 @@ pub enum LibraryHit {
 /// Filters built-in elements by query; keeps catalogue order when the query
 /// is empty, otherwise sorts by fuzzy score descending.
 pub fn search_builtins(query: &str) -> Vec<(i32, &'static Builtin)> {
+    if query.trim().is_empty() {
+        return BUILTINS.iter().map(|b| (0, b)).collect();
+    }
     let mut hits: Vec<(i32, &'static Builtin)> = Vec::new();
     for b in BUILTINS {
         let mut best: Option<i32> = None;
@@ -558,6 +561,9 @@ pub fn search_builtins(query: &str) -> Vec<(i32, &'static Builtin)> {
 
 /// Filters `.dig` library circuits by fuzzy match on the file stem.
 pub fn search_circuits(query: &str, circuits: &[LibraryCircuit]) -> Vec<(i32, usize)> {
+    if query.trim().is_empty() {
+        return (0..circuits.len()).map(|i| (0, i)).collect();
+    }
     let mut hits = Vec::new();
     for (i, c) in circuits.iter().enumerate() {
         if let Some(score) = fuzzy_score(query, &c.display_name) {
