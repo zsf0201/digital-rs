@@ -1592,6 +1592,20 @@ impl Simulation {
         Some((s.value_high_z_zero(), s.high_z()))
     }
 
+    /// Per top-level element index logic level of its first pin (used for the
+    /// lit LED state and `In` value badges). `None` when the pin has no signal.
+    pub fn element_levels(&self) -> Vec<Option<u8>> {
+        (0..self.circuit.elements.len())
+            .map(|i| {
+                self.element_pin_snapshot(i)
+                    .into_iter()
+                    .next()
+                    .and_then(|p| p.logic)
+                    .map(level_u8)
+            })
+            .collect()
+    }
+
     /// Convenience readout for an `LED`/`Out` element (its input pin's logic
     /// level), or `None` for other/out-of-range elements.
     pub fn led_value(&self, element_index: usize) -> Option<WireLogic> {

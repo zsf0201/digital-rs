@@ -1083,6 +1083,23 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("canvas.wire_mode_rect", "直角连线", "Orthogonal wire"),
     ("canvas.wire_mode_diag", "对角连线", "Diagonal wire"),
     ("canvas.rotate", "旋转", "Rotate"),
+    ("ctx.delete", "删除", "Delete"),
+    (
+        "status.hint_place",
+        "点击画布放置元件 · 按住 Ctrl 连续放置 · Esc 取消",
+        "Click canvas to place · hold Ctrl to keep placing · Esc cancels",
+    ),
+    (
+        "status.hint_wire",
+        "点击引脚或画布连线 · D 切换折线/斜线 · Esc 取消",
+        "Click a pin or canvas to wire · D toggles rect/diag · Esc cancels",
+    ),
+    (
+        "status.hint_wiring",
+        "点击引脚或画布继续连线 · Esc 取消",
+        "Click a pin or canvas to continue wiring · Esc cancels",
+    ),
+    ("ctx.attributes", "属性…", "Attributes…"),
     ("canvas.flip_wire", "翻转导线拐角", "Flip wire corner"),
     ("canvas.split_wire", "拆分导线", "Split wire"),
     ("canvas.place_tunnel", "放置隧道", "Place tunnel"),

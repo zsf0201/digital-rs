@@ -15,7 +15,9 @@ use digital_formats::library::Library;
 use digital_rs::analysis_view::{AnalysisKind, AnalysisView, AnalysisViewEvent};
 use digital_rs::atf_dialog::{AtfDialog, AtfDialogEvent, AtfExportState};
 use digital_rs::attr_view::{AttrView, AttrViewEvent, apply_pairs, fields_for_element};
-use digital_rs::canvas::{CanvasEvent, CanvasTool, PipetteMode, SchematicCanvas, WireMode};
+use digital_rs::canvas::{
+    CanvasEvent, CanvasTool, ContextAction, PipetteMode, SchematicCanvas, WireMode,
+};
 use digital_rs::circuit_props::{CircuitPropsDialog, CircuitPropsEvent};
 use digital_rs::clipboard;
 use digital_rs::commands::{CommandId, FocusContext, MENUS, MenuEntry, shortcut_command};
@@ -69,7 +71,7 @@ use digital_rs::toast::{Toast, ToastAction, ToastTone, Toasts};
 use digital_rs::truth_view::{TruthView, TruthViewEvent};
 use digital_rs::tutorial_view::{TutorialView, TutorialViewEvent};
 use digital_rs::wave_view::{WaveView, WaveViewEvent};
-use digital_scene::Schematic;
+use digital_scene::{Hit, Schematic};
 use digital_ui::config::{self, AppConfig, ThemeChoice, WindowBoundsConfig};
 use digital_ui::remote::{RemoteBackend, RemoteConfig, RemoteServer};
 use digital_ui::update::{SystemTransport, UpdateChecker, UpdateError, UpdateStatus};
@@ -1046,12 +1048,21 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    fn element_levels(&self) -> Vec<Option<u8>> {
+        self.sim
+            .as_ref()
+            .map(|s| s.element_levels())
+            .unwrap_or_default()
+    }
+
     fn refresh_canvas_levels(&mut self, cx: &mut Context<Self>) {
         let levels = self.wire_levels();
         let widths = self.wire_widths();
+        let element_levels = self.element_levels();
         self.canvas.update(cx, |c, cx| {
             c.set_wire_levels(levels, cx);
             c.set_wire_widths(widths, cx);
+            c.set_element_levels(element_levels, cx);
         });
     }
 
@@ -1066,6 +1077,7 @@ impl Shell {
                         sim.apply_measurement_ordering(&self.measurement_ordering);
                 }
                 self.sim = Some(sim);
+                self.status_note = None;
             }
             Err(err) => {
                 self.status_note = Some(err);
@@ -2851,7 +2863,12 @@ impl Shell {
                 self.selected_wires = wires.clone();
                 self.sync_label_input(cx);
             }
-            CanvasEvent::MoveElements { indices, dx, dy } => {
+            CanvasEvent::MoveElements {
+                indices,
+                wires,
+                dx,
+                dy,
+            } => {
                 let swapped = if indices.len() == 1 {
                     self.doc
                         .swap_elements_on_overlap(indices[0], *dx, *dy)
@@ -2859,7 +2876,17 @@ impl Shell {
                 } else {
                     false
                 };
-                if swapped || self.doc.move_elements(indices, *dx, *dy).is_ok() {
+                if swapped
+                    || self
+                        .doc
+                        .move_elements_with_wires(indices, wires, *dx, *dy)
+                        .is_ok()
+                {
+                    if !swapped && self.config.auto_wire {
+                        for &idx in indices {
+                            let _ = self.doc.auto_wire_placed_element(idx);
+                        }
+                    }
                     self.after_doc_edit(cx);
                 }
             }
@@ -2870,6 +2897,9 @@ impl Shell {
             }
             CanvasEvent::ToggleInput(idx) => {
                 self.toggle_sim_input(*idx, cx);
+            }
+            CanvasEvent::ToggleSwitch(idx) => {
+                self.toggle_switch_element(*idx, cx);
             }
             CanvasEvent::PlaceAt { x, y } => {
                 if let CanvasTool::Place(name) = self.tool.clone() {
@@ -2918,6 +2948,15 @@ impl Shell {
                 self.place_element_at(element_name, (*x, *y), cx);
                 self.set_tool(CanvasTool::Select, cx);
             }
+            CanvasEvent::ContextAction(action) => match action {
+                ContextAction::Delete => self.delete_selection(cx),
+                ContextAction::Rotate => self.rotate_selection(cx),
+                ContextAction::Duplicate => self.duplicate_selection(cx),
+                ContextAction::Copy => self.copy_selection(false, cx),
+                ContextAction::Cut => self.copy_selection(true, cx),
+                ContextAction::Paste => self.paste_clipboard(cx),
+                ContextAction::Attributes => self.open_attributes(cx),
+            },
         }
         cx.notify();
     }
@@ -2962,7 +3001,96 @@ impl Shell {
         cx.notify();
     }
 
+    /// Toggles a `Switch` element's `Closed` attribute and rebuilds the model
+    /// while keeping the current input values and running state.
+    fn toggle_switch_element(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let was_running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
+        let inputs: Vec<(usize, u64)> = self
+            .sim
+            .as_ref()
+            .map(|s| {
+                s.input_signals()
+                    .into_iter()
+                    .map(|(i, _, v, _)| (i, v))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !matches!(self.doc.program_element(idx), Ok(Some(_))) {
+            return;
+        }
+        self.test_rows.clear();
+        self.test_summary = None;
+        self.test_selected = None;
+        self.wave_snapshot_version = 0;
+        self.wave_view.update(cx, |v, cx| v.clear(cx));
+        self.rebuild_sim(cx);
+        if let Some(sim) = &mut self.sim {
+            for (i, v) in inputs {
+                let _ = sim.set_input(i, v, 0);
+            }
+            if was_running {
+                sim.run();
+            }
+        }
+        let scene = build_scene(self.doc.circuit(), &self.sim_library);
+        self.canvas.update(cx, |c, cx| c.set_scene(scene, cx));
+        self.refresh_canvas_levels(cx);
+        self.sync_lock_from_doc(cx);
+        self.last_sim_tick = Instant::now();
+        cx.notify();
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let frag = clipboard::paste_fragment().or_else(|| self.clipboard.clone());
+        if let Some(frag) = frag {
+            let indices = if self.config.rename_tunnels {
+                self.doc.paste_renaming_labels(&frag, (20, 20))
+            } else {
+                self.doc.paste(&frag, (20, 20))
+            };
+            self.selected_elements = indices.clone();
+            self.selected_wires.clear();
+            self.canvas.update(cx, |c, cx| {
+                c.set_selection(indices, Vec::new(), cx);
+            });
+            self.after_doc_edit(cx);
+            self.show_toast(t(self.lang, "toast.pasted"), ToastTone::Ok, cx);
+        } else {
+            self.show_toast(t(self.lang, "toast.clipboard_empty"), ToastTone::Warn, cx);
+        }
+    }
+
+    fn duplicate_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_elements.is_empty() {
+            let indices = self.doc.duplicate(&self.selected_elements);
+            self.selected_elements = indices.clone();
+            self.canvas.update(cx, |c, cx| {
+                c.set_selection(indices, Vec::new(), cx);
+            });
+            self.after_doc_edit(cx);
+        }
+    }
+
     fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        if self.selected_wires.is_empty() && self.selected_elements.is_empty() {
+            if let Some(hit) = self.canvas.read(cx).hover_hit() {
+                match hit {
+                    Hit::Element(i) | Hit::Pin { element: i, .. } => {
+                        if self.doc.remove_elements(&[i]).is_ok() {
+                            self.after_doc_edit(cx);
+                            self.show_toast(t(self.lang, "toast.deleted"), ToastTone::Info, cx);
+                        }
+                    }
+                    Hit::Wire(w) => {
+                        if self.doc.remove_wires(&[w]).is_ok() {
+                            self.after_doc_edit(cx);
+                            self.show_toast(t(self.lang, "toast.deleted"), ToastTone::Info, cx);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if !self.selected_wires.is_empty() {
             let _ = self.doc.remove_wires(&self.selected_wires);
         }
@@ -3200,35 +3328,8 @@ impl Shell {
             }
             C::Cut => self.copy_selection(true, cx),
             C::Copy => self.copy_selection(false, cx),
-            C::Paste => {
-                let frag = clipboard::paste_fragment().or_else(|| self.clipboard.clone());
-                if let Some(frag) = frag {
-                    let indices = if self.config.rename_tunnels {
-                        self.doc.paste_renaming_labels(&frag, (20, 20))
-                    } else {
-                        self.doc.paste(&frag, (20, 20))
-                    };
-                    self.selected_elements = indices.clone();
-                    self.selected_wires.clear();
-                    self.canvas.update(cx, |c, cx| {
-                        c.set_selection(indices, Vec::new(), cx);
-                    });
-                    self.after_doc_edit(cx);
-                    self.show_toast(t(self.lang, "toast.pasted"), ToastTone::Ok, cx);
-                } else {
-                    self.show_toast(t(self.lang, "toast.clipboard_empty"), ToastTone::Warn, cx);
-                }
-            }
-            C::Duplicate => {
-                if !self.selected_elements.is_empty() {
-                    let indices = self.doc.duplicate(&self.selected_elements);
-                    self.selected_elements = indices.clone();
-                    self.canvas.update(cx, |c, cx| {
-                        c.set_selection(indices, Vec::new(), cx);
-                    });
-                    self.after_doc_edit(cx);
-                }
-            }
+            C::Paste => self.paste_clipboard(cx),
+            C::Duplicate => self.duplicate_selection(cx),
             C::Delete => self.delete_selection(cx),
             C::SelectAll => {
                 let elems: Vec<usize> = (0..self.doc.circuit().elements.len()).collect();
@@ -6287,11 +6388,18 @@ impl Shell {
         } else {
             t(lang, "status.ready")
         };
+        let wiring = self.canvas.read(cx).is_wiring();
+        let hint = match &self.tool {
+            CanvasTool::Place(_) => Some(t(lang, "status.hint_place")),
+            CanvasTool::Wire => Some(t(lang, "status.hint_wire")),
+            CanvasTool::Select if wiring => Some(t(lang, "status.hint_wiring")),
+            _ => None,
+        };
         let status_msg = self
             .status_note
             .as_deref()
             .map(|note| localize_status_note(lang, note))
-            .unwrap_or_else(|| status_text.to_string());
+            .unwrap_or_else(|| hint.unwrap_or(status_text).to_string());
         let dot_color = if running {
             tk.ok
         } else if locked {

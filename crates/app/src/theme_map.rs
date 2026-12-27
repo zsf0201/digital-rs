@@ -46,6 +46,11 @@ pub fn palette_from_tokens(t: &ThemeTokens) -> Palette {
         handle_fill: pack(t.overlay),
         raised: pack(t.raised),
         dot: pack(t.wire_lo),
+        led_on: pack(t.wire_x),
+        led_on_soft: with_alpha(t.wire_x, 0.28),
+        led_glyph_on: 0xFFFFFFFF,
+        input_high: with_alpha(t.wire_hi, 0.22),
+        dangling: pack(t.wire_x),
     }
 }
 

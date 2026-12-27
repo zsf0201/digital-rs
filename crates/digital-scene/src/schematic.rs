@@ -30,6 +30,7 @@ pub enum ElementShape {
     Input,
     Output,
     Led,
+    Switch,
     Clock,
     Const,
     Tunnel,
@@ -54,6 +55,7 @@ impl ElementShape {
             "In" => Self::Input,
             "Out" => Self::Output,
             "LED" => Self::Led,
+            "Switch" => Self::Switch,
             "Clock" => Self::Clock,
             "Const" => Self::Const,
             "Tunnel" => Self::Tunnel,
@@ -148,6 +150,15 @@ impl SchematicElement {
     pub fn label(&self) -> String {
         crate::text::eval_multilingual(&self.attributes.label())
     }
+}
+
+/// Wire connection diagnostics used to visualise junctions and broken wires.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConnectionMarks {
+    /// Per wire: `(p1_dangling, p2_dangling)`.
+    pub dangling: Vec<(bool, bool)>,
+    /// Points where more than two wire endpoints meet (drawn as dots).
+    pub junctions: Vec<Vec2>,
 }
 
 /// A schematic extracted from `CircuitData` for rendering and hit testing.
@@ -342,6 +353,103 @@ impl Schematic {
     /// Box-select query in world coordinates; see [`BoxSelectMode`].
     pub fn box_select(&self, rect: Rect, mode: BoxSelectMode) -> Selection {
         crate::hit_test::box_select(self, rect, mode)
+    }
+
+    /// Wire indices with at least one endpoint attached to one of the given
+    /// elements: the endpoint lies inside the element's body box (with a small
+    /// tolerance) or exactly on one of its pins. Used to keep wires connected
+    /// while elements are dragged.
+    pub fn wires_attached_to(&self, elements: &[usize]) -> Vec<usize> {
+        self.wire_attachments(elements)
+            .into_iter()
+            .map(|(wi, _, _)| wi)
+            .collect()
+    }
+
+    /// Computes dangling wire endpoints and junction dots.
+    ///
+    /// A wire endpoint is connected when it sits on a pin, coincides with
+    /// another wire endpoint, or lies on another wire segment.
+    pub fn connection_marks(&self) -> ConnectionMarks {
+        use std::collections::{HashMap, HashSet};
+        let key = |p: Vec2| (p.x.round() as i64, p.y.round() as i64);
+        let mut pins: HashSet<(i64, i64)> = HashSet::new();
+        for el in &self.elements {
+            for pin in &el.pins {
+                pins.insert((pin.pos.0, pin.pos.1));
+            }
+        }
+        let mut counts: HashMap<(i64, i64), u32> = HashMap::new();
+        for &(a, b) in &self.wires {
+            *counts.entry(key(a)).or_insert(0) += 1;
+            *counts.entry(key(b)).or_insert(0) += 1;
+        }
+        let mut junctions: Vec<Vec2> = counts
+            .iter()
+            .filter(|(_, c)| **c > 2)
+            .map(|(&(x, y), _)| Vec2::new(x as f32, y as f32))
+            .collect();
+        junctions.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        let on_other_wire = |p: Vec2, skip: usize| -> bool {
+            self.wires.iter().enumerate().any(|(wi, &(a, b))| {
+                wi != skip && crate::geom::point_segment_distance(p, a, b) < 0.5
+            })
+        };
+        let dangling: Vec<(bool, bool)> = self
+            .wires
+            .iter()
+            .enumerate()
+            .map(|(wi, &(a, b))| {
+                let check = |p: Vec2| -> bool {
+                    let k = key(p);
+                    if pins.contains(&k) {
+                        return false;
+                    }
+                    if counts.get(&k).copied().unwrap_or(0) >= 2 {
+                        return false;
+                    }
+                    !on_other_wire(p, wi)
+                };
+                (check(a), check(b))
+            })
+            .collect();
+        ConnectionMarks {
+            dangling,
+            junctions,
+        }
+    }
+
+    /// Per-wire attachment flags `(wire_index, p1_attached, p2_attached)` for
+    /// every wire with at least one endpoint attached to one of the given
+    /// elements (see [`Self::wires_attached_to`]).
+    pub fn wire_attachments(&self, elements: &[usize]) -> Vec<(usize, bool, bool)> {
+        let mut out = Vec::new();
+        if elements.is_empty() {
+            return out;
+        }
+        let targets: Vec<&SchematicElement> = elements
+            .iter()
+            .filter_map(|&idx| self.element_by_index(idx))
+            .collect();
+        if targets.is_empty() {
+            return out;
+        }
+        let attached = |p: Vec2| {
+            targets.iter().any(|el| {
+                el.body.expand(1.0).contains(p)
+                    || el.pins.iter().any(|pin| {
+                        (pin.pos.0 as f32 - p.x).abs() < 0.5 && (pin.pos.1 as f32 - p.y).abs() < 0.5
+                    })
+            })
+        };
+        for (wi, &(a, b)) in self.wires.iter().enumerate() {
+            let a1 = attached(a);
+            let a2 = attached(b);
+            if a1 || a2 {
+                out.push((wi, a1, a2));
+            }
+        }
+        out
     }
 }
 
@@ -691,6 +799,10 @@ fn compute_local_body(
     }
     match shape {
         ElementShape::Const => return const_local_body(attrs),
+        ElementShape::Switch => {
+            let poles = attrs.int_or("poles", 1).max(1) as f32;
+            return Rect::new(0.0, -32.0, 40.0, 44.0 + 40.0 * (poles - 1.0));
+        }
         ElementShape::Rectangle => {
             let w = (attrs.int_or("RectWidth", 4).max(1) as f32) * SIZE;
             let h = (attrs.int_or("RectHeight", 3).max(1) as f32) * SIZE;

@@ -4,7 +4,9 @@
 use crate::camera::Camera;
 use crate::geom::{Rect, Vec2};
 use crate::palette::Palette;
-use crate::schematic::{ElementShape, MinimizedShape, Schematic, SchematicElement};
+use crate::schematic::{
+    ConnectionMarks, ElementShape, MinimizedShape, Schematic, SchematicElement,
+};
 use crate::shapes::{
     MINIMIZED_DASH_GAP, MINIMIZED_DASH_LEN, MINIMIZED_FONT_SCALE, MINIMIZED_LABEL_SIZE,
     MINIMIZED_MIN_FONT, MINIMIZED_SCALE, MINIMIZED_STROKE_SCALE, const_value_text,
@@ -97,6 +99,20 @@ pub struct DrawOptions<'a> {
     pub ieee_shapes: bool,
     /// Draw pin names next to the pins (`SETTINGS_SHOW_PIN_NAMES`).
     pub show_pin_names: bool,
+    /// Elements being dragged (top-level indices); drawn shifted by
+    /// [`Self::drag_delta`] so the move previews live.
+    pub drag_elements: &'a [usize],
+    /// Wires attached to the dragged elements; drawn shifted by
+    /// [`Self::drag_delta`].
+    pub drag_wires: &'a [usize],
+    /// World-space offset applied to [`Self::drag_elements`] and
+    /// [`Self::drag_wires`].
+    pub drag_delta: Vec2,
+    /// Per top-level element index logic level for state display (lit LED,
+    /// `In` value badge).
+    pub element_levels: Option<&'a [Option<u8>]>,
+    /// Wire connection diagnostics: junction dots and dangling endpoints.
+    pub connection_marks: Option<&'a ConnectionMarks>,
 }
 
 impl Default for DrawOptions<'_> {
@@ -113,6 +129,11 @@ impl Default for DrawOptions<'_> {
             thin_lines: false,
             ieee_shapes: true,
             show_pin_names: true,
+            drag_elements: &[],
+            drag_wires: &[],
+            drag_delta: Vec2::ZERO,
+            element_levels: None,
+            connection_marks: None,
         }
     }
 }
@@ -177,6 +198,11 @@ pub fn build_draw_list(
     }
 
     for (i, &(a, b)) in schematic.wires.iter().enumerate() {
+        let (a, b) = if options.drag_wires.contains(&i) {
+            (a + options.drag_delta, b + options.drag_delta)
+        } else {
+            (a, b)
+        };
         if let Some(v) = cull
             && !Rect::from_two(a, b).intersects(v)
         {
@@ -208,7 +234,43 @@ pub fn build_draw_list(
         });
     }
 
+    if let Some(marks) = options.connection_marks {
+        for &j in &marks.junctions {
+            out.push(DrawCommand::Circle {
+                center: camera.world_to_screen(j),
+                radius: (2.4 * zoom).clamp(1.6, 4.5),
+                fill: Some(palette.dot),
+                stroke: None,
+                width: 0.0,
+            });
+        }
+        for (wi, &(a, b)) in schematic.wires.iter().enumerate() {
+            let Some(&(d1, d2)) = marks.dangling.get(wi) else {
+                continue;
+            };
+            for (p, dangling) in [(a, d1), (b, d2)] {
+                if !dangling {
+                    continue;
+                }
+                out.push(DrawCommand::Circle {
+                    center: camera.world_to_screen(p),
+                    radius: 4.0,
+                    fill: Some(palette.canvas_bg),
+                    stroke: Some(palette.dangling),
+                    width: 1.8,
+                });
+            }
+        }
+    }
+
     for el in &schematic.elements {
+        let shifted;
+        let el = if options.drag_elements.contains(&el.index) && options.drag_delta != Vec2::ZERO {
+            shifted = shift_element(el, options.drag_delta);
+            &shifted
+        } else {
+            el
+        };
         if let Some(v) = cull
             && !el.body.intersects(v)
         {
@@ -235,6 +297,19 @@ pub fn build_draw_list(
     }
 
     out
+}
+
+fn shift_element(el: &SchematicElement, delta: Vec2) -> SchematicElement {
+    let mut shifted = el.clone();
+    shifted.pos += delta;
+    shifted.body = shifted.body.translate(delta);
+    for pin in &mut shifted.pins {
+        pin.pos = (
+            pin.pos.0 + delta.x.round() as i64,
+            pin.pos.1 + delta.y.round() as i64,
+        );
+    }
+    shifted
 }
 
 fn draw_grid(
@@ -377,6 +452,11 @@ fn draw_element(
         1.6
     };
     let label = el.label();
+    let level = options
+        .element_levels
+        .and_then(|levels| levels.get(el.index))
+        .copied()
+        .flatten();
 
     if zoom < 0.4 {
         if let Some(m) = &el.minimized {
@@ -464,6 +544,8 @@ fn draw_element(
         } else {
             draw_gate_din(out, el, camera, palette, hovered_pin, stroke, stroke_width);
         }
+    } else if el.shape == ElementShape::Switch {
+        draw_switch(out, el, camera, palette, stroke, stroke_width, zoom);
     } else if el.shape == ElementShape::Text {
         let raw = el
             .attributes
@@ -483,15 +565,32 @@ fn draw_element(
             });
         }
     } else {
+        let lit_led = el.shape == ElementShape::Led && level == Some(1);
+        let body_fill = if lit_led {
+            palette.led_on
+        } else if el.shape == ElementShape::Input && level == Some(1) {
+            palette.input_high
+        } else {
+            palette.body_fill
+        };
         let body_radius = match el.shape {
             ElementShape::Tunnel => (el.local_body.h * 0.5 * zoom).clamp(2.0, 9.0),
             _ => (5.0 * zoom).clamp(2.0, 12.0),
         };
+        if lit_led {
+            out.push(DrawCommand::Circle {
+                center: body_screen.center(),
+                radius: body_screen.w.max(body_screen.h) * 0.95,
+                fill: Some(palette.led_on_soft),
+                stroke: None,
+                width: 0.0,
+            });
+        }
         out.push(DrawCommand::Path {
             points: rounded_rect_points(body_screen, body_radius),
             closed: true,
-            fill: Some(palette.body_fill),
-            stroke: Some(stroke),
+            fill: Some(body_fill),
+            stroke: Some(if lit_led { palette.led_on } else { stroke }),
             width: stroke_width,
         });
         draw_generic_pins(out, el, camera, palette, hovered_pin);
@@ -510,6 +609,22 @@ fn draw_element(
                 if !text.is_empty() {
                     push_centered_body_text(out, body_screen, text, 12.0, palette.label);
                 }
+                if el.shape == ElementShape::Input
+                    && let Some(lv) = level
+                {
+                    let (txt, col) = if lv == 1 {
+                        ("1", palette.wire_high)
+                    } else {
+                        ("0", palette.label_muted)
+                    };
+                    out.push(DrawCommand::Text {
+                        text: txt.to_string(),
+                        position: Vec2::new(body_screen.center().x, body_screen.bottom() + 13.0),
+                        size: 11.0,
+                        color: col,
+                        align: TextAlign::Center,
+                    });
+                }
             }
             ElementShape::Output | ElementShape::Rectangle => {
                 if !label.is_empty() {
@@ -517,7 +632,16 @@ fn draw_element(
                 }
             }
             ElementShape::Led => {
-                draw_led_glyph(out, body_screen, stroke, zoom);
+                draw_led_glyph(
+                    out,
+                    body_screen,
+                    if lit_led {
+                        palette.led_glyph_on
+                    } else {
+                        stroke
+                    },
+                    zoom,
+                );
                 if !label.is_empty() {
                     out.push(DrawCommand::Text {
                         text: label.clone(),
@@ -748,6 +872,62 @@ fn push_dashed_line(
         });
         t += period;
     }
+}
+
+/// Switch symbol: straight contact when closed, angled contact when open,
+/// plus the dashed actuator and label (`SwitchShape.java`).
+fn draw_switch(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    stroke: u32,
+    stroke_width: f32,
+    zoom: f32,
+) {
+    let closed = el.attributes.bool_or("Closed", false);
+    let poles = el.attributes.int_or("poles", 1).max(1);
+    let w = (1.6 * zoom).clamp(1.0, 2.4);
+    for p in 0..poles {
+        let y = 40.0 * p as f32;
+        let a = camera.world_to_screen(el.local_to_world(Vec2::new(0.0, y)));
+        let b_local = if closed {
+            Vec2::new(40.0, y)
+        } else {
+            Vec2::new(36.0, y - 10.0)
+        };
+        let b = camera.world_to_screen(el.local_to_world(b_local));
+        out.push(DrawCommand::Line {
+            from: a,
+            to: b,
+            color: stroke,
+            width: w,
+        });
+    }
+    let top = camera.world_to_screen(el.local_to_world(Vec2::new(20.0, -10.0)));
+    let top2 = camera.world_to_screen(el.local_to_world(Vec2::new(20.0, -30.0)));
+    push_dashed_line(out, top, top2, palette.label_muted, 1.0, 4.0, 4.0);
+    let bar_a = camera.world_to_screen(el.local_to_world(Vec2::new(10.0, -30.0)));
+    let bar_b = camera.world_to_screen(el.local_to_world(Vec2::new(30.0, -30.0)));
+    out.push(DrawCommand::Line {
+        from: bar_a,
+        to: bar_b,
+        color: palette.label_muted,
+        width: 1.0,
+    });
+    let label = el.label();
+    if !label.is_empty() {
+        let center = camera
+            .world_to_screen(el.local_to_world(Vec2::new(20.0, 40.0 * (poles - 1) as f32 + 18.0)));
+        out.push(DrawCommand::Text {
+            text: label,
+            position: center,
+            size: 12.0,
+            color: palette.label_muted,
+            align: TextAlign::Center,
+        });
+    }
+    let _ = stroke_width;
 }
 
 /// Diode glyph inside an LED body: triangle, cathode bar and two light rays.

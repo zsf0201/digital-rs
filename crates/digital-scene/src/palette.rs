@@ -63,6 +63,16 @@ pub struct Palette {
     pub raised: u32,
     /// Default pin/junction connection dot colour.
     pub dot: u32,
+    /// Lit LED body fill (`wireX` red).
+    pub led_on: u32,
+    /// Soft glow around a lit LED (`wireX` with low alpha).
+    pub led_on_soft: u32,
+    /// Glyph colour drawn on a lit LED body.
+    pub led_glyph_on: u32,
+    /// Body fill of an `In` element whose output is logic high.
+    pub input_high: u32,
+    /// Marker colour for dangling (unconnected) wire endpoints.
+    pub dangling: u32,
 }
 
 impl Default for Palette {
@@ -94,6 +104,11 @@ impl Default for Palette {
             handle_fill: 0x282C32FF,
             raised: 0x24282DFF,
             dot: 0x7C8794FF,
+            led_on: 0xFF5A50FF,
+            led_on_soft: 0xFF5A5040,
+            led_glyph_on: 0xFFFFFFFF,
+            input_high: 0x63C98E38,
+            dangling: 0xE56F63FF,
         }
     }
 }

@@ -391,10 +391,40 @@ impl SchematicDocument {
     }
 
     /// Moves the selected elements by `(dx, dy)` in schematic coordinates.
+    /// Wire endpoints attached to the moved elements follow them so wires stay
+    /// connected.
     pub fn move_elements(&mut self, indices: &[usize], dx: i64, dy: i64) -> Result<(), String> {
+        let scene = digital_scene::Schematic::from_circuit(&self.circuit);
+        let wires = scene.wire_attachments(indices);
+        self.move_elements_with_wires(indices, &wires, dx, dy)
+    }
+
+    /// Moves elements and the attached wire endpoints by `(dx, dy)` as one
+    /// undo step. `wires` holds `(wire_index, move_p1, move_p2)` flags, as
+    /// returned by [`digital_scene::Schematic::wire_attachments`].
+    pub fn move_elements_with_wires(
+        &mut self,
+        indices: &[usize],
+        wires: &[(usize, bool, bool)],
+        dx: i64,
+        dy: i64,
+    ) -> Result<(), String> {
         self.ensure_unlocked()?;
         let unique = self.checked_unique_element_indices(indices)?;
-        if unique.is_empty() || (dx == 0 && dy == 0) {
+        let wire_count = self.circuit.wires.len();
+        let mut unique_wires: Vec<(usize, bool, bool)> = Vec::new();
+        for &(w, p1, p2) in wires {
+            if w >= wire_count {
+                return Err(format!("wire index {w} out of bounds"));
+            }
+            if let Some(existing) = unique_wires.iter_mut().find(|(i, _, _)| *i == w) {
+                existing.1 |= p1;
+                existing.2 |= p2;
+            } else {
+                unique_wires.push((w, p1, p2));
+            }
+        }
+        if (unique.is_empty() && unique_wires.is_empty()) || (dx == 0 && dy == 0) {
             return Ok(());
         }
         self.begin_edit();
@@ -405,6 +435,32 @@ impl SchematicDocument {
             let y = pos.attr_i64("y").unwrap_or(0);
             set_attr(pos, "x", (x + dx).to_string());
             set_attr(pos, "y", (y + dy).to_string());
+        }
+        if !unique_wires.is_empty()
+            && let Some(wires_el) = self.wires_container_mut_opt()
+        {
+            let mut seen = 0usize;
+            for node in &mut wires_el.children {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    if let Some(&(_, move_p1, move_p2)) =
+                        unique_wires.iter().find(|(i, _, _)| *i == seen)
+                    {
+                        for (name, move_it) in [("p1", move_p1), ("p2", move_p2)] {
+                            if !move_it {
+                                continue;
+                            }
+                            let p = ensure_child(w, name);
+                            let x = p.attr_i64("x").unwrap_or(0);
+                            let y = p.attr_i64("y").unwrap_or(0);
+                            set_attr(p, "x", (x + dx).to_string());
+                            set_attr(p, "y", (y + dy).to_string());
+                        }
+                    }
+                    seen += 1;
+                }
+            }
         }
         self.finish_edit();
         Ok(())
