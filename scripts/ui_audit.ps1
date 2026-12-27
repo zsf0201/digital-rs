@@ -96,6 +96,14 @@ function Start-App([string]$arg, [string]$open = '') {
     if ($h -eq [IntPtr]::Zero) { throw 'no window' }
     $script:h = $h
     Start-Sleep -Milliseconds ($Wait * 1000)
+    if ($open -ne '') {
+        $deadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $deadline) {
+            $lines = Read-Log
+            if (($lines -contains 'overlay_open') -or ($lines -contains 'find_open')) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
     $wr = New-Object W32a+RECT
     [W32a]::GetWindowRect($h, [ref]$wr) | Out-Null
     $script:left = $wr.Left; $script:top = $wr.Top
@@ -316,8 +324,10 @@ if ($Only -eq '' -or $Only -eq 'empty') {
 if ($Only -eq '' -or $Only -eq 'sim') {
     try {
         Start-App $Circuit ''
+        Click-Rel 0.5 0.55
+        Start-Sleep -Milliseconds 200
         PostChord 'ctrl+a'
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 350
         PostKey (VkFor 'space')
         Start-Sleep -Milliseconds 600
         $lines = Read-Log
@@ -366,7 +376,12 @@ if ($Only -eq '' -or $Only -eq 'keys') {
     }
     try {
         Start-App $Circuit 'find'
-        $before = Read-Log
+        $deadline = (Get-Date).AddSeconds(8)
+        do {
+            $before = Read-Log
+            if ($before -contains 'find_open') { break }
+            Start-Sleep -Milliseconds 250
+        } while ((Get-Date) -lt $deadline)
         if ($before -contains 'find_open') {
             PostKey (VkFor 'r')
             PostKey (VkFor 'del')
