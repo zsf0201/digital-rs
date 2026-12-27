@@ -789,3 +789,81 @@ fn wire_flow_pulses_only_on_high_wires() {
     );
     assert_eq!(low, count_circles(None));
 }
+
+#[test]
+fn dedicated_symbols_map_and_draw() {
+    let names = [
+        "Relay",
+        "RelayDT",
+        "NFET",
+        "PFET",
+        "FGNFET",
+        "FGPFET",
+        "Diode",
+        "DiodeForward",
+        "DiodeBackward",
+        "Fuse",
+        "PullUp",
+        "PullDown",
+        "Probe",
+        "PinControl",
+        "Multiplexer",
+        "Demultiplexer",
+        "Decoder",
+        "Splitter",
+        "BusSplitter",
+        "Driver",
+        "DriverInvSel",
+        "Break",
+        "Delay",
+        "SwitchDT",
+        "TransGate",
+        "BitSelector",
+        "Button",
+        "ButtonLED",
+        "LightBulb",
+        "RGBLED",
+        "PolarityAwareLED",
+        "Reset",
+        "Ground",
+        "VDD",
+        "NotConnected",
+        "ScopeTrigger",
+        "AsyncSeq",
+        "DipSwitch",
+    ];
+    let cam = Camera {
+        center: Vec2::new(100.0, 100.0),
+        zoom: 1.0,
+        viewport_w: 800.0,
+        viewport_h: 600.0,
+    };
+    let palette = Palette::default();
+    for name in names {
+        let shape = ElementShape::from_name(name);
+        assert!(
+            shape.is_custom_symbol(),
+            "{name} should have a dedicated symbol"
+        );
+        let el = elem(name, Attrs::new(), (100, 100));
+        let scene = Schematic::from_circuit(&circuit(vec![el], vec![]));
+        assert_eq!(scene.elements.len(), 1, "{name}");
+        let el = &scene.elements[0];
+        assert!(el.body.w > 0.0 && el.body.h > 0.0, "{name} body");
+        let list = build_draw_list(
+            &scene,
+            &cam,
+            &palette,
+            &DrawOptions {
+                show_grid: false,
+                ..DrawOptions::default()
+            },
+        );
+        assert!(list.len() >= 2, "{name} should draw symbol primitives");
+    }
+    assert_eq!(ElementShape::from_name("RS_FF"), ElementShape::Generic);
+    assert_eq!(
+        ElementShape::from_name("RAMDualPort"),
+        ElementShape::Generic
+    );
+}

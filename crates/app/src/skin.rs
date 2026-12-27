@@ -294,34 +294,9 @@ pub fn shadow_lg(theme: &Theme) -> Vec<BoxShadow> {
     ]
 }
 
-/// Soft ambient light blob used in the content layer behind Liquid Glass.
-fn ambient_blob(color: Rgba, size: f32, x: f32, y: f32) -> Div {
-    let mut blob = div()
-        .absolute()
-        .left(px(x))
-        .top(px(y))
-        .w(px(size))
-        .h(px(size));
-    for (scale, a) in [(1.0, 0.30), (0.68, 0.42), (0.38, 0.55)] {
-        let s = size * scale;
-        let off = (size - s) * 0.5;
-        blob = blob.child(
-            div()
-                .absolute()
-                .left(px(off))
-                .top(px(off))
-                .w(px(s))
-                .h(px(s))
-                .rounded_full()
-                .bg(alpha(color, color.a * a)),
-        );
-    }
-    blob
-}
-
 /// Full-window background: flat for classic themes; for the Liquid Glass
-/// themes a luminous content layer with soft ambient light blobs and a top
-/// sheen that the glass surfaces float above.
+/// themes the window base colour with a single neutral top sheen (no coloured
+/// light blobs, so translucent panels never pick up yellow/blue/purple casts).
 pub fn ambient_backdrop(theme: &Theme) -> Div {
     let t = &theme.tokens;
     let base = div()
@@ -332,27 +307,18 @@ pub fn ambient_backdrop(theme: &Theme) -> Div {
         .overflow_hidden();
     match theme.meta.style {
         ThemeStyle::Classic => base.bg(t.bg),
-        ThemeStyle::Clear | ThemeStyle::Frost => base
-            .bg(t.bg)
-            .child(ambient_blob(t.ambient_a, 640.0, -180.0, -220.0))
-            .child(
-                ambient_blob(t.ambient_b, 560.0, 0.0, 0.0)
-                    .right(px(-160.0))
-                    .bottom(px(-180.0)),
-            )
-            .child(ambient_blob(t.ambient_c, 480.0, 620.0, 160.0))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(alpha(t.glass_sheen, 0.55), 0.0),
-                        linear_color_stop(alpha(t.glass_sheen, 0.0), 0.42),
-                    )),
-            ),
+        ThemeStyle::Clear | ThemeStyle::Frost => base.bg(t.bg).child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(alpha(t.glass_sheen, 0.32), 0.0),
+                    linear_color_stop(alpha(t.glass_sheen, 0.0), 0.36),
+                )),
+        ),
     }
 }
 

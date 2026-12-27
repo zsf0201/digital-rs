@@ -139,10 +139,16 @@ pub enum CanvasEvent {
         wire: usize,
         point: (i64, i64),
     },
-    MoveWireEndpoint {
+    /// Moves every wire endpoint at `from` to `to` (corner / junction drag).
+    MoveWirePoint {
+        from: (i64, i64),
+        to: (i64, i64),
+    },
+    /// Translates a wire (and coincident endpoints of connected wires).
+    MoveWire {
         wire: usize,
-        p1: (i64, i64),
-        p2: (i64, i64),
+        dx: i64,
+        dy: i64,
     },
     MergeWires {
         a: usize,
@@ -205,14 +211,18 @@ enum DragState {
         current_world: Vec2,
         moved: bool,
     },
-    WireEndpoint {
-        wire: usize,
-        which: Endpoint,
-        fixed: Vec2,
-        original: (Vec2, Vec2),
+    WirePoint {
+        from: Vec2,
         current: Vec2,
         moved: bool,
         snap_pin: Option<(usize, usize)>,
+        press_pin: Option<(usize, usize)>,
+    },
+    WireMove {
+        wire: usize,
+        start_world: Vec2,
+        current_world: Vec2,
+        moved: bool,
     },
     Scrollbar {
         axis: ScrollAxis,
@@ -1009,23 +1019,38 @@ impl SchematicCanvas {
                     self.wire_click_at(local, world, cx);
                     return;
                 }
-                if !modifier
-                    && edit_allowed(self.locked, self.running)
-                    && let Some(Hit::Pin { element, pin_index }) =
+                if !modifier && edit_allowed(self.locked, self.running) {
+                    if let Some((_, _, endpoint)) =
+                        nearest_wire_endpoint(&self.scene.wires, world, self.camera.zoom)
+                    {
+                        let press_pin = pin_at_point(&self.scene, endpoint);
+                        self.drag = Some(DragState::WirePoint {
+                            from: endpoint,
+                            current: endpoint,
+                            moved: false,
+                            snap_pin: None,
+                            press_pin,
+                        });
+                        self.pending_click = Some((local, world, modifier, ev.click_count));
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(Hit::Pin { element, pin_index }) =
                         self.scene.hit_test_screen(local, &self.camera)
-                    && let Some(pos) = self
-                        .scene
-                        .element_by_index(element)
-                        .and_then(|el| el.pin_world_pos(pin_index))
-                {
-                    self.wire_start = Some(pos);
-                    self.wire_snap_pin = Some((element, pin_index));
-                    self.wire_bend_manual = false;
-                    self.wire_bend_horizontal = true;
-                    self.wire_press = Some((local, world));
-                    self.wire_press_moved = false;
-                    cx.notify();
-                    return;
+                        && let Some(pos) = self
+                            .scene
+                            .element_by_index(element)
+                            .and_then(|el| el.pin_world_pos(pin_index))
+                    {
+                        self.wire_start = Some(pos);
+                        self.wire_snap_pin = Some((element, pin_index));
+                        self.wire_bend_manual = false;
+                        self.wire_bend_horizontal = true;
+                        self.wire_press = Some((local, world));
+                        self.wire_press_moved = false;
+                        cx.notify();
+                        return;
+                    }
                 }
                 self.select_mouse_down(local, world, modifier, ev.click_count, cx)
             }
@@ -1092,27 +1117,15 @@ impl SchematicCanvas {
     ) {
         self.press_on_in = None;
         self.press_on_switch = None;
-        if let Some((wire, which, endpoint)) =
-            nearest_wire_endpoint(&self.scene.wires, world, self.camera.zoom)
+        if !shift
+            && edit_allowed(self.locked, self.running)
+            && let Some(Hit::Wire(wi)) = self.scene.hit_test_screen(local, &self.camera)
         {
-            if !shift {
-                self.selected_elements.clear();
-                self.selected_wires = vec![wire];
-                self.emit_selection(cx);
-            }
-            let original = self.scene.wires[wire];
-            let fixed = match which {
-                Endpoint::P1 => original.1,
-                Endpoint::P2 => original.0,
-            };
-            self.drag = Some(DragState::WireEndpoint {
-                wire,
-                which,
-                fixed,
-                original,
-                current: endpoint,
+            self.drag = Some(DragState::WireMove {
+                wire: wi,
+                start_world: world,
+                current_world: world,
                 moved: false,
-                snap_pin: None,
             });
             self.pending_click = Some((local, world, shift, click_count));
             cx.notify();
@@ -1278,23 +1291,36 @@ impl SchematicCanvas {
                     self.press_on_in = None;
                 }
             }
-            Some(DragState::WireEndpoint {
-                fixed,
+            Some(DragState::WirePoint {
+                from,
                 current,
                 moved,
                 snap_pin,
                 ..
             }) => {
-                let fixed = *fixed;
+                let from = *from;
                 let (target, pin) = wire_target(&self.scene, world, self.camera.zoom);
                 *current = target;
                 *snap_pin = pin;
-                if (world.x - fixed.x).abs() > DRAG_THRESHOLD_PX
-                    || (world.y - fixed.y).abs() > DRAG_THRESHOLD_PX
+                if (world.x - from.x).abs() > DRAG_THRESHOLD_PX
+                    || (world.y - from.y).abs() > DRAG_THRESHOLD_PX
                 {
                     *moved = true;
                 }
                 self.wire_snap_pin = pin;
+            }
+            Some(DragState::WireMove {
+                start_world,
+                current_world,
+                moved,
+                ..
+            }) => {
+                *current_world = world;
+                if (world.x - start_world.x).abs() > DRAG_THRESHOLD_PX
+                    || (world.y - start_world.y).abs() > DRAG_THRESHOLD_PX
+                {
+                    *moved = true;
+                }
             }
             Some(DragState::Scrollbar { axis, grab_offset }) => {
                 let axis = *axis;
@@ -1418,22 +1444,39 @@ impl SchematicCanvas {
                     cx.emit(CanvasEvent::ToggleSwitch(idx));
                 }
             }
-            Some(DragState::WireEndpoint {
-                wire,
-                which,
-                original,
+            Some(DragState::WirePoint {
+                from,
                 current,
                 moved,
+                press_pin,
                 ..
             }) => {
                 self.wire_snap_pin = None;
                 if moved {
                     self.pending_click = None;
                     if edit_allowed(self.locked, self.running) {
-                        let new_pos = (current.x.round() as i64, current.y.round() as i64);
-                        if let Some(ev) = endpoint_drag_event(wire, original, which, new_pos) {
-                            cx.emit(ev);
+                        let from_i = (from.x.round() as i64, from.y.round() as i64);
+                        let to_i = (current.x.round() as i64, current.y.round() as i64);
+                        if from_i != to_i {
+                            cx.emit(CanvasEvent::MoveWirePoint {
+                                from: from_i,
+                                to: to_i,
+                            });
                         }
+                    }
+                } else if let Some((element, pin_index)) = press_pin {
+                    self.pending_click = None;
+                    if let Some(pos) = self
+                        .scene
+                        .element_by_index(element)
+                        .and_then(|el| el.pin_world_pos(pin_index))
+                    {
+                        self.wire_start = Some(pos);
+                        self.wire_snap_pin = Some((element, pin_index));
+                        self.wire_bend_manual = false;
+                        self.wire_bend_horizontal = true;
+                        self.wire_press = None;
+                        self.wire_press_moved = false;
                     }
                 } else if let Some((local, world, shift, click_count)) = self.pending_click.take() {
                     self.select_click_at(local, world, shift, click_count, cx);
@@ -1442,6 +1485,31 @@ impl SchematicCanvas {
                     {
                         cx.emit(CanvasEvent::ToggleInput(idx));
                     }
+                }
+            }
+            Some(DragState::WireMove {
+                wire,
+                start_world,
+                current_world,
+                moved,
+                ..
+            }) => {
+                if moved {
+                    self.pending_click = None;
+                    if edit_allowed(self.locked, self.running) {
+                        let raw_dx = (current_world.x - start_world.x).round() as i64;
+                        let raw_dy = (current_world.y - start_world.y).round() as i64;
+                        let (dx, dy) = if self.snap_to_grid {
+                            snap_delta(raw_dx, raw_dy)
+                        } else {
+                            (raw_dx, raw_dy)
+                        };
+                        if dx != 0 || dy != 0 {
+                            cx.emit(CanvasEvent::MoveWire { wire, dx, dy });
+                        }
+                    }
+                } else if let Some((local, world, shift, click_count)) = self.pending_click.take() {
+                    self.select_click_at(local, world, shift, click_count, cx);
                 }
             }
             Some(DragState::Scrollbar { .. }) => {
@@ -1530,6 +1598,22 @@ impl SchematicCanvas {
         }
         if key == "m" && matches!(self.tool, CanvasTool::Select) && self.merge_selected_wires(cx) {
             cx.stop_propagation();
+        }
+        if key == "s"
+            && matches!(self.tool, CanvasTool::Select)
+            && edit_allowed(self.locked, self.running)
+            && let Some(Hit::Wire(wi)) = self.scene.hit_test(self.mouse_world, self.camera.zoom)
+        {
+            let (p1, p2) = self.scene.wires[wi];
+            let point = split_point_for_wire(
+                (p1.x.round() as i64, p1.y.round() as i64),
+                (p2.x.round() as i64, p2.y.round() as i64),
+                self.mouse_world,
+                true,
+            );
+            cx.emit(CanvasEvent::SplitWire { wire: wi, point });
+            cx.stop_propagation();
+            cx.notify();
         }
     }
 
@@ -1850,26 +1934,45 @@ fn wire_split_trigger(
     }
 }
 
-fn endpoint_drag_event(
-    wire: usize,
-    original: (Vec2, Vec2),
-    which: Endpoint,
-    new_pos: (i64, i64),
-) -> Option<CanvasEvent> {
-    let p1 = (original.0.x.round() as i64, original.0.y.round() as i64);
-    let p2 = (original.1.x.round() as i64, original.1.y.round() as i64);
-    let (np1, np2) = match which {
-        Endpoint::P1 => (new_pos, p2),
-        Endpoint::P2 => (p1, new_pos),
-    };
-    if np1 == np2 || (np1 == p1 && np2 == p2) {
-        return None;
+fn pin_at_point(scene: &Schematic, point: Vec2) -> Option<(usize, usize)> {
+    let key = (point.x.round() as i64, point.y.round() as i64);
+    for el in &scene.elements {
+        for (pin_index, pin) in el.pins.iter().enumerate() {
+            if pin.pos == key {
+                return Some((el.index, pin_index));
+            }
+        }
     }
-    Some(CanvasEvent::MoveWireEndpoint {
-        wire,
-        p1: np1,
-        p2: np2,
-    })
+    None
+}
+
+fn wire_point_preview(wires: &[(Vec2, Vec2)], from: Vec2, to: Vec2) -> Vec<(Vec2, Vec2)> {
+    wires
+        .iter()
+        .filter_map(|&(a, b)| {
+            let na = if a == from { to } else { a };
+            let nb = if b == from { to } else { b };
+            (na != a || nb != b).then_some((na, nb))
+        })
+        .collect()
+}
+
+fn wire_move_preview(wires: &[(Vec2, Vec2)], wire: usize, dx: f32, dy: f32) -> Vec<(Vec2, Vec2)> {
+    let Some(&(a, b)) = wires.get(wire) else {
+        return Vec::new();
+    };
+    let delta = Vec2::new(dx, dy);
+    wires
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(p1, p2))| {
+            let s1 = i == wire || p1 == a || p1 == b;
+            let s2 = i == wire || p2 == a || p2 == b;
+            let np1 = if s1 { p1 + delta } else { p1 };
+            let np2 = if s2 { p2 + delta } else { p2 };
+            (np1 != p1 || np2 != p2).then_some((np1, np2))
+        })
+        .collect()
 }
 
 fn wires_mergeable(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
@@ -2217,55 +2320,68 @@ fn append_canvas_overlays(dl: &mut DrawList, this: &SchematicCanvas, cam: &Camer
             align: TextAlign::Left,
         });
     }
-    let preview = if let Some(DragState::WireEndpoint {
-        fixed,
-        current,
-        snap_pin,
-        ..
-    }) = &this.drag
-    {
-        Some((*fixed, *current, WireMode::Diag, true, *snap_pin))
-    } else if let Some(start) = this.wire_start {
-        let (target, pin) = wire_target(&this.scene, this.mouse_world, cam.zoom);
+    let mut previews: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut preview_bend: Option<(Vec2, Vec2, bool)> = None;
+    match &this.drag {
+        Some(DragState::WirePoint { from, current, .. }) => {
+            previews = wire_point_preview(&this.scene.wires, *from, *current);
+        }
+        Some(DragState::WireMove {
+            wire,
+            start_world,
+            current_world,
+            ..
+        }) => {
+            let raw_dx = (current_world.x - start_world.x).round() as i64;
+            let raw_dy = (current_world.y - start_world.y).round() as i64;
+            let (dx, dy) = if this.snap_to_grid {
+                snap_delta(raw_dx, raw_dy)
+            } else {
+                (raw_dx, raw_dy)
+            };
+            previews = wire_move_preview(&this.scene.wires, *wire, dx as f32, dy as f32);
+        }
+        _ => {}
+    }
+    if let Some(start) = this.wire_start {
+        let (target, _) = wire_target(&this.scene, this.mouse_world, cam.zoom);
         let first_horizontal = if this.wire_bend_manual {
             this.wire_bend_horizontal
         } else {
             auto_first_horizontal(start, target)
         };
-        Some((start, target, this.wire_mode, first_horizontal, pin))
-    } else {
-        None
-    };
-    if let Some((start, end, mode, first_horizontal, snap_pin)) = preview {
-        for (a, b) in wire_segments(start, end, mode, first_horizontal) {
-            let from = cam.world_to_screen(a);
-            let to = cam.world_to_screen(b);
-            dl.push(DrawCommand::Line {
-                from,
-                to,
-                color: pack_alpha(palette.body_stroke_selected, 0.20),
-                width: WIRE_PREVIEW_WIDTH + 3.0,
-            });
-            dl.push(DrawCommand::Line {
-                from,
-                to,
-                color: palette.body_stroke_selected,
-                width: WIRE_PREVIEW_WIDTH,
+        previews = wire_segments(start, target, this.wire_mode, first_horizontal);
+        if this.wire_mode == WireMode::Rect && start != target {
+            preview_bend = Some((start, target, first_horizontal));
+        }
+    }
+    for (a, b) in previews {
+        let from = cam.world_to_screen(a);
+        let to = cam.world_to_screen(b);
+        dl.push(DrawCommand::Line {
+            from,
+            to,
+            color: pack_alpha(palette.body_stroke_selected, 0.20),
+            width: WIRE_PREVIEW_WIDTH + 3.0,
+        });
+        dl.push(DrawCommand::Line {
+            from,
+            to,
+            color: palette.body_stroke_selected,
+            width: WIRE_PREVIEW_WIDTH,
+        });
+    }
+    if let Some((start, end, first_horizontal)) = preview_bend {
+        let bend = wire_bend_point(start, end, first_horizontal);
+        if bend != start && bend != end {
+            dl.push(DrawCommand::Circle {
+                center: cam.world_to_screen(bend),
+                radius: WIRE_BEND_DOT_RADIUS,
+                fill: Some(palette.body_stroke_selected),
+                stroke: None,
+                width: 0.0,
             });
         }
-        if mode == WireMode::Rect && start != end {
-            let bend = wire_bend_point(start, end, first_horizontal);
-            if bend != start && bend != end {
-                dl.push(DrawCommand::Circle {
-                    center: cam.world_to_screen(bend),
-                    radius: WIRE_BEND_DOT_RADIUS,
-                    fill: Some(palette.body_stroke_selected),
-                    stroke: None,
-                    width: 0.0,
-                });
-            }
-        }
-        let _ = snap_pin;
     }
     if let Some((element, pin_index)) = this.wire_snap_pin
         && let Some(pos) = this
@@ -3274,19 +3390,21 @@ mod tests {
             nearest_wire_endpoint(&wires, Vec2::new(100.0, 100.0), 1.0),
             None
         );
-        let original = (Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0));
+        let preview = wire_point_preview(&wires, Vec2::new(40.0, 0.0), Vec2::new(60.0, 10.0));
         assert_eq!(
-            endpoint_drag_event(0, original, Endpoint::P2, (60, 0)),
-            Some(CanvasEvent::MoveWireEndpoint {
-                wire: 0,
-                p1: (0, 0),
-                p2: (60, 0)
-            })
+            preview,
+            vec![
+                (Vec2::new(0.0, 0.0), Vec2::new(60.0, 10.0)),
+                (Vec2::new(60.0, 10.0), Vec2::new(40.0, 40.0)),
+            ]
         );
-        assert_eq!(endpoint_drag_event(0, original, Endpoint::P1, (0, 0)), None);
+        let moved = wire_move_preview(&wires, 0, 0.0, 10.0);
         assert_eq!(
-            endpoint_drag_event(0, original, Endpoint::P2, (40, 0)),
-            None
+            moved,
+            vec![
+                (Vec2::new(0.0, 10.0), Vec2::new(40.0, 10.0)),
+                (Vec2::new(40.0, 10.0), Vec2::new(40.0, 40.0)),
+            ]
         );
     }
 

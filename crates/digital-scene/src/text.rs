@@ -42,6 +42,7 @@ fn char_factor(ch: char, mono: bool) -> f32 {
 
 /// Truncates `text` with a trailing ellipsis so that its estimated width
 /// does not exceed `max_w`. Returns the original text when it already fits.
+#[allow(dead_code)]
 pub(crate) fn truncate_to_width(
     text: &str,
     max_w: f32,

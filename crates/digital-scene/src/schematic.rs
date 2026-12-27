@@ -36,6 +36,43 @@ pub enum ElementShape {
     Tunnel,
     Rectangle,
     Text,
+    Relay,
+    RelayDT,
+    FetN,
+    FetP,
+    FgFetN,
+    FgFetP,
+    Diode,
+    DiodeForward,
+    DiodeBackward,
+    Fuse,
+    PullUp,
+    PullDown,
+    Probe,
+    PinControl,
+    Muxer,
+    Demuxer,
+    Splitter,
+    BusSplitter,
+    Driver,
+    DriverInvSel,
+    Break,
+    Delay,
+    SwitchDT,
+    TransGate,
+    BitSel,
+    Button,
+    ButtonLED,
+    LightBulb,
+    RgbLed,
+    PolarityLed,
+    Reset,
+    Ground,
+    Vdd,
+    NotConnected,
+    Scope,
+    AsyncClock,
+    DipSwitch,
     Generic,
     Minimized,
 }
@@ -61,8 +98,90 @@ impl ElementShape {
             "Tunnel" => Self::Tunnel,
             "Rectangle" => Self::Rectangle,
             "Text" => Self::Text,
+            "Relay" => Self::Relay,
+            "RelayDT" => Self::RelayDT,
+            "NFET" => Self::FetN,
+            "PFET" => Self::FetP,
+            "FGNFET" => Self::FgFetN,
+            "FGPFET" => Self::FgFetP,
+            "Diode" => Self::Diode,
+            "DiodeForward" => Self::DiodeForward,
+            "DiodeBackward" => Self::DiodeBackward,
+            "Fuse" => Self::Fuse,
+            "PullUp" => Self::PullUp,
+            "PullDown" => Self::PullDown,
+            "Probe" => Self::Probe,
+            "PinControl" => Self::PinControl,
+            "Multiplexer" => Self::Muxer,
+            "Demultiplexer" | "Decoder" => Self::Demuxer,
+            "Splitter" => Self::Splitter,
+            "BusSplitter" => Self::BusSplitter,
+            "Driver" => Self::Driver,
+            "DriverInvSel" => Self::DriverInvSel,
+            "Break" => Self::Break,
+            "Delay" => Self::Delay,
+            "SwitchDT" => Self::SwitchDT,
+            "TransGate" => Self::TransGate,
+            "BitSelector" => Self::BitSel,
+            "Button" => Self::Button,
+            "ButtonLED" => Self::ButtonLED,
+            "LightBulb" => Self::LightBulb,
+            "RGBLED" => Self::RgbLed,
+            "PolarityAwareLED" => Self::PolarityLed,
+            "Reset" => Self::Reset,
+            "Ground" => Self::Ground,
+            "VDD" => Self::Vdd,
+            "NotConnected" => Self::NotConnected,
+            "ScopeTrigger" => Self::Scope,
+            "AsyncSeq" => Self::AsyncClock,
+            "DipSwitch" => Self::DipSwitch,
             _ => Self::Generic,
         }
+    }
+
+    /// True for elements drawn with a dedicated symbol instead of the generic
+    /// labelled rectangle.
+    pub fn is_custom_symbol(self) -> bool {
+        matches!(
+            self,
+            Self::Relay
+                | Self::RelayDT
+                | Self::FetN
+                | Self::FetP
+                | Self::FgFetN
+                | Self::FgFetP
+                | Self::Diode
+                | Self::DiodeForward
+                | Self::DiodeBackward
+                | Self::Fuse
+                | Self::PullUp
+                | Self::PullDown
+                | Self::Probe
+                | Self::PinControl
+                | Self::Muxer
+                | Self::Demuxer
+                | Self::Splitter
+                | Self::BusSplitter
+                | Self::Driver
+                | Self::DriverInvSel
+                | Self::Break
+                | Self::Delay
+                | Self::SwitchDT
+                | Self::TransGate
+                | Self::BitSel
+                | Self::Button
+                | Self::ButtonLED
+                | Self::LightBulb
+                | Self::RgbLed
+                | Self::PolarityLed
+                | Self::Reset
+                | Self::Ground
+                | Self::Vdd
+                | Self::NotConnected
+                | Self::Scope
+                | Self::AsyncClock
+                | Self::DipSwitch
+        )
     }
 }
 
@@ -727,20 +846,22 @@ fn compute_local_body(
     rotation: u8,
     mirror: bool,
 ) -> Rect {
+    let local_pts: Vec<Vec2> = pins
+        .iter()
+        .map(|p| {
+            inverse_transform_point(
+                Vec2::new(p.pos.0 as f32, p.pos.1 as f32),
+                origin,
+                rotation,
+                mirror,
+            )
+        })
+        .collect();
     if is_gate(shape) {
         let local: Vec<(PinDir, Vec2)> = pins
             .iter()
-            .map(|p| {
-                (
-                    p.dir,
-                    inverse_transform_point(
-                        Vec2::new(p.pos.0 as f32, p.pos.1 as f32),
-                        origin,
-                        rotation,
-                        mirror,
-                    ),
-                )
-            })
+            .zip(local_pts.iter())
+            .map(|(p, &pt)| (p.dir, pt))
             .collect();
         let in_xs: Vec<f32> = local
             .iter()
@@ -814,24 +935,56 @@ fn compute_local_body(
             let w = crate::text::estimate_width(&label, size, false, false).max(size);
             return Rect::new(0.0, -size, w, size * 1.2);
         }
+        ElementShape::Relay
+        | ElementShape::RelayDT
+        | ElementShape::Muxer
+        | ElementShape::Demuxer
+        | ElementShape::Splitter
+        | ElementShape::BusSplitter
+        | ElementShape::SwitchDT => {
+            let max_y = local_pts
+                .iter()
+                .map(|p| p.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let max_y = if max_y.is_finite() { max_y } else { 0.0 };
+            let (top, width, pad) = match shape {
+                ElementShape::Relay | ElementShape::RelayDT => (-40.0, 40.0, 10.0),
+                ElementShape::SwitchDT => (-30.0, 40.0, 10.0),
+                ElementShape::Splitter | ElementShape::BusSplitter => (-4.0, 20.0, 8.0),
+                _ => (-4.0, 40.0, 8.0),
+            };
+            let bottom = max_y + pad;
+            return Rect::new(0.0, top, width, bottom - top);
+        }
         _ => {}
     }
 
     if pins.is_empty() {
         return Rect::from_center(Vec2::ZERO, 2.0 * SIZE, 3.0 * SIZE);
     }
-    let local_pts: Vec<Vec2> = pins
-        .iter()
-        .map(|p| {
-            inverse_transform_point(
-                Vec2::new(p.pos.0 as f32, p.pos.1 as f32),
-                origin,
-                rotation,
-                mirror,
-            )
-        })
-        .collect();
     let bounds = Rect::from_points(&local_pts).unwrap_or_else(|| Rect::new(0.0, 0.0, SIZE, SIZE));
+    let min_x = bounds.x;
+    let max_x = bounds.right();
+    let left_right_only = max_x - min_x > 0.5
+        && local_pts
+            .iter()
+            .all(|p| (p.x - min_x).abs() < 0.5 || (p.x - max_x).abs() < 0.5);
+    if left_right_only {
+        let left = 1.0;
+        let right = if max_x > 0.5 {
+            max_x - 1.0
+        } else {
+            max_x + 3.0 * SIZE - 1.0
+        };
+        let top = bounds.y - HALF_SIZE;
+        let bottom = bounds.bottom() + HALF_SIZE;
+        return Rect::new(
+            left,
+            top,
+            (right - left).max(SIZE),
+            (bottom - top).max(SIZE),
+        );
+    }
     let w = bounds.w.max(2.0 * SIZE);
     let h = (bounds.h + 2.0 * IO_HALF).max(3.0 * SIZE);
     Rect::new(bounds.x, bounds.y - IO_HALF, w, h)

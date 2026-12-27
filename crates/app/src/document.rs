@@ -792,6 +792,120 @@ impl SchematicDocument {
         Ok(())
     }
 
+    /// Moves every wire endpoint at `from` to `to` in one undo step.
+    ///
+    /// Used when dragging a wire corner or junction: all wires meeting at the
+    /// dragged point stay connected. Wires that would become zero-length are
+    /// removed. Returns the number of affected wires.
+    pub fn move_wire_point(&mut self, from: (i64, i64), to: (i64, i64)) -> Result<usize, String> {
+        self.ensure_unlocked()?;
+        if from == to {
+            return Ok(0);
+        }
+        let mut updates: Vec<WireUpdate> = Vec::new();
+        let mut remove: Vec<usize> = Vec::new();
+        for (i, w) in self.circuit.wires.iter().enumerate() {
+            let np1 = if w.p1 == from { to } else { w.p1 };
+            let np2 = if w.p2 == from { to } else { w.p2 };
+            if np1 == w.p1 && np2 == w.p2 {
+                continue;
+            }
+            if np1 == np2 {
+                remove.push(i);
+            } else {
+                updates.push((i, np1, np2));
+            }
+        }
+        if updates.is_empty() && remove.is_empty() {
+            return Ok(0);
+        }
+        let affected = updates.len() + remove.len();
+        self.begin_edit();
+        self.apply_wire_updates(&updates, &remove);
+        self.finish_edit();
+        Ok(affected)
+    }
+
+    /// Translates wire `index` by `(dx, dy)` in one undo step.
+    ///
+    /// Other wire endpoints coinciding with the moved wire's endpoints move
+    /// along, so corners and junctions stay connected while dragging a wire.
+    pub fn move_wire(&mut self, index: usize, dx: i64, dy: i64) -> Result<(), String> {
+        self.ensure_unlocked()?;
+        if index >= self.circuit.wires.len() {
+            return Err(format!("wire index {index} out of bounds"));
+        }
+        if dx == 0 && dy == 0 {
+            return Ok(());
+        }
+        let moved = self.circuit.wires[index];
+        let mut updates: Vec<WireUpdate> = Vec::new();
+        let mut remove: Vec<usize> = Vec::new();
+        for (i, w) in self.circuit.wires.iter().enumerate() {
+            let shift1 = i == index || w.p1 == moved.p1 || w.p1 == moved.p2;
+            let shift2 = i == index || w.p2 == moved.p1 || w.p2 == moved.p2;
+            let np1 = if shift1 {
+                (w.p1.0 + dx, w.p1.1 + dy)
+            } else {
+                w.p1
+            };
+            let np2 = if shift2 {
+                (w.p2.0 + dx, w.p2.1 + dy)
+            } else {
+                w.p2
+            };
+            if np1 == w.p1 && np2 == w.p2 {
+                continue;
+            }
+            if np1 == np2 {
+                remove.push(i);
+            } else {
+                updates.push((i, np1, np2));
+            }
+        }
+        if updates.is_empty() && remove.is_empty() {
+            return Ok(());
+        }
+        self.begin_edit();
+        self.apply_wire_updates(&updates, &remove);
+        self.finish_edit();
+        Ok(())
+    }
+
+    fn apply_wire_updates(&mut self, updates: &[WireUpdate], remove: &[usize]) {
+        if let Some(wires) = self.wires_container_mut_opt() {
+            let mut seen = 0usize;
+            for node in &mut wires.children {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    if let Some((_, np1, np2)) = updates.iter().find(|(i, _, _)| *i == seen) {
+                        let p1_el = ensure_child(w, "p1");
+                        set_attr(p1_el, "x", np1.0.to_string());
+                        set_attr(p1_el, "y", np1.1.to_string());
+                        let p2_el = ensure_child(w, "p2");
+                        set_attr(p2_el, "x", np2.0.to_string());
+                        set_attr(p2_el, "y", np2.1.to_string());
+                    }
+                    seen += 1;
+                }
+            }
+            if !remove.is_empty() {
+                let mut seen = 0usize;
+                wires.children.retain(|node| {
+                    if let XmlNode::Element(w) = node
+                        && w.name == "wire"
+                    {
+                        let keep = !remove.contains(&seen);
+                        seen += 1;
+                        return keep;
+                    }
+                    true
+                });
+            }
+        }
+    }
+
     /// Splits wire `index` at `point` into two segments.
     ///
     /// The original wire keeps its XML node and becomes `(p1, point)`; a new
@@ -1467,6 +1581,8 @@ fn text_el(name: &str, text: &str) -> XmlElement {
     }
     e
 }
+
+type WireUpdate = (usize, (i64, i64), (i64, i64));
 
 fn set_attr(el: &mut XmlElement, name: &str, value: String) {
     if let Some(pair) = el.attrs.iter_mut().find(|(k, _)| k == name) {
@@ -2359,6 +2475,73 @@ mod tests {
         assert_eq!(doc.split_wire(9, (20, 0)), None);
         doc.set_locked(true).unwrap();
         assert_eq!(doc.split_wire(0, (20, 0)), None);
+    }
+
+    #[test]
+    fn move_wire_point_moves_all_coincident_endpoints() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (40, 0));
+        doc.add_wire((40, 0), (40, 40));
+        doc.add_wire((40, 0), (80, 0));
+        let xml0 = doc.to_xml();
+        assert_eq!(doc.move_wire_point((40, 0), (60, 20)).unwrap(), 3);
+        assert_eq!(
+            doc.circuit().wires,
+            vec![
+                DigWire {
+                    p1: (0, 0),
+                    p2: (60, 20)
+                },
+                DigWire {
+                    p1: (60, 20),
+                    p2: (40, 40)
+                },
+                DigWire {
+                    p1: (60, 20),
+                    p2: (80, 0)
+                },
+            ]
+        );
+        let reparsed = SchematicDocument::from_xml(&doc.to_xml()).unwrap();
+        assert_eq!(reparsed.circuit().wires, doc.circuit().wires);
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+        assert_eq!(doc.move_wire_point((99, 99), (0, 0)).unwrap(), 0);
+        // Moving an endpoint onto the other endpoint removes the zero-length wire.
+        assert_eq!(doc.move_wire_point((40, 0), (0, 0)).unwrap(), 3);
+        assert_eq!(doc.circuit().wires.len(), 2);
+    }
+
+    #[test]
+    fn move_wire_translates_wire_and_coincident_endpoints() {
+        let mut doc = SchematicDocument::new_empty();
+        doc.add_wire((0, 0), (40, 0));
+        doc.add_wire((40, 0), (40, 40));
+        doc.add_wire((0, 80), (80, 80));
+        let xml0 = doc.to_xml();
+        doc.move_wire(0, 0, 20).unwrap();
+        assert_eq!(
+            doc.circuit().wires,
+            vec![
+                DigWire {
+                    p1: (0, 20),
+                    p2: (40, 20)
+                },
+                DigWire {
+                    p1: (40, 20),
+                    p2: (40, 40)
+                },
+                DigWire {
+                    p1: (0, 80),
+                    p2: (80, 80)
+                },
+            ]
+        );
+        assert!(doc.undo());
+        assert_eq!(doc.to_xml(), xml0);
+        assert!(doc.move_wire(9, 0, 10).is_err());
+        doc.set_locked(true).unwrap();
+        assert!(doc.move_wire(0, 0, 10).is_err());
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod hit_test;
 pub mod palette;
 pub mod schematic;
 mod shapes;
+mod symbols;
 mod text;
 pub mod text_format;
 pub mod waveform;

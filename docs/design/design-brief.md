@@ -51,6 +51,7 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
   - `crates/digital-ui`：`tokens.rs`（`include_str!` 内嵌 `tokens.json`）、`theme.rs`（`Theme` GPUI `Global` + `ThemeTokens::lerp` 供 260ms 过渡）、`icons.rs`（SF Symbols 风格 SVG 表 + `icon()`）、`i18n.rs`（中英表）、`config.rs`（`%APPDATA%\Digital-RS\config.json` 原子写 + 损坏恢复）；`scripts/check_i18n.py` 门禁。
   - `crates/app/src/skin.rs`：唯一允许做透明度混合、阴影、弹簧与材质的模块——`ambient_backdrop`、`glass_panel`、`canvas_frame`、`glass_overlay`、`pill_group`、`shadow_sm/md/lg`、`hairline`、`focus_ring`、`traffic_red/yellow/green`、`SPRING_SNAPPY/SOFT`、`fade_slide_in/fade_in/spring_colors/spring_hover/spring_width/spring_left/pulse_dot/swatch`，以及 Liquid Glass 交互层 `selection_fill/selection_shadows/hover_fill/press_shadow/drag_shadow/glass_overlay_shadows/press_feedback`。
   - **Liquid Glass 交互令牌（2026-12-27）**：每套主题新增 `selection`（珍珠白/银白玻璃选中底）、`selectionStrong`（选中高光/手柄底）、`selectionBorder`（柔和银灰轮廓）、`selectionInk`（选中态文字）、`hoverGlass`（悬停玻璃提亮）、`focusRing`（柔和银色焦点环）、`pressedShade`（按压内阴影）、`dragShadow`（拖动/浮层阴影）；`focus` 令牌改为银色系（不再用蓝色焦点环）。
+  - **背景层（2026-12-27 修正）**：`ambient_backdrop` 不再绘制蓝/橙/紫彩色环境光斑（会透过半透明面板形成黄色/蓝色色块），只保留窗口底色 + 一层极淡的中性顶部高光；`ambientA/B/C` 令牌保留但不再使用。
   - 颜色统一封装为 `Rgba`/`Hsla`；**禁止**在视图代码中出现裸十六进制颜色（`skin.rs` 的交通灯三色除外）。
   - 图标：`digital_ui::icon(name, size, color)` 渲染 24×24 线性 SVG，单色 `currentColor` 语义，1.5px 描边、圆头。
 
@@ -62,7 +63,7 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 | --- | --- | --- |
 | 标题栏 | 高 38 | 左：交通灯 + 菜单（文件/编辑/视图/仿真/工具/帮助）；中：文档标题 13px SEMIBOLD；右：⌘ 命令面板、齿轮设置、主题 pop-up、语言 pop-up |
 | 文档标签栏 | 高 32 | 一个 `.dig` 一个标签；激活标签白底圆角 + `shadow_sm`；未保存显示 `accent` 圆点；`xmark` 图标关闭 |
-| 工具栏 | 高 44 | 左：打开/保存、撤销/重做、选择/连线/旋转；中：视图模式分段控件（原理图/波形/测试，带图标）；右：运行/停止/单步/复位 + 缩放 icon_button + 适应 |
+| 工具栏 | 高 44 | 左：新建/打开/保存、撤销/重做、选择/连线/旋转；中：视图模式分段控件（原理图/波形/测试，保留图标 + 文字）；右：运行/停止/单步/复位 + 缩放 icon_button + 适应 + 测试/数据表/真值表/数据图/演示/元件树。除视图段外全部为 36×36 纯图标按钮（无文字标签），悬停 350ms 显示玻璃 tooltip（`TooltipLabel`，`raised` 底 + `hover` 边 + `shadow_sm`）；运行中运行按钮保持 Primary 高亮 + 脉冲绿点，tooltip 显示「运行中」 |
 | 左侧面板 | 宽 240 | 元件库（原理图/波形/测试视图）或状态机列表；可折叠；搜索框 Apple 样式 |
 | 右侧检查器 | 宽 280 | 随选择变化：元件属性、信号属性、状态机属性、测试套件选项；可折叠 |
 | 中央画布 / 视图 | 自适应 | 原理图：点阵/网格 + 图纸标签（左上）+ 缩放角标（右下）；波形、测试、状态机为整幅中央视图 |
@@ -97,6 +98,7 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 - **文字**：`ink` 正文与标题；`ink2` 次要信息（标签、表头、单位）；`ink3` 辅助说明、占位符、禁用文字以外的最弱层级。占位符用 `ink3`，禁用控件用 `ink3` + 40% 透明度且不响应指针。
 - **强调色**：`accent` 只用于主按钮（运行/确定/关闭等主动作）、波形光标、连线预览与吸附环等瞬时工具提示；`accentInk` 是强调色上的文字色。**选中态不再使用蓝色底**：工具、视图段、元件库行、菜单项、设置页标签/主题卡片/字号胶囊、命令面板行、检查器状态开关统一使用 `selection` 珍珠玻璃底 + `selectionBorder` 银灰轮廓 + `selectionInk` 文字 + `selection_shadows` 轻浮阴影；悬停用 `hoverGlass` 轻微提亮；焦点用 `focusRing` 银色柔光；按压用 `pressedShade` 内阴影 + 轻微透明度。**不能**把强调色用在普通正文、普通图标或状态成功的语义上（成功用 `ok`）。
 - **状态色**：`ok / warn / err / info` 只用于状态，不用于装饰；必须与图标或文字成对出现。测试列表里失败行同时有红色 × 图标与"失败"文案。
+- **画布元件符号**：对照原版 `ShapeFactory` 补齐专用形状——Relay/RelayDT（线圈 + 触点）、NFET/PFET/FGNFET/FGPFET（栅极/沟道/箭头）、Diode/DiodeForward/DiodeBackward、Fuse、PullUp/PullDown、Probe（无框，仅标签 + 值）、PinControl、Multiplexer/Demultiplexer/Decoder（梯形）、Splitter/BusSplitter（竖条 + 端口名）、Driver/DriverInvSel（三角缓冲）、Break、Delay、SwitchDT、TransGate、BitSelector、Button/ButtonLED、LightBulb、RGBLED、PolarityAwareLED、Reset、Ground、VDD、NotConnected、ScopeTrigger、AsyncSeq、DipSwitch；通用元件（RS_FF/D_FF/JK_FF/Monoflop/Counter/Register/RAM/EEPROM/子电路等，原版同样为 `GenericShape`）改为原版版式：引脚名在框内（输入左对齐、输出右对齐、时钟三角、反相气泡）、短名在框下方（`RS`/`D`/`JK`/`Mono`/`Reg`/`RAM`/`Counter` 等）、Label 在框上方。
 - **画布**：原理图线条 1.6px，总线 3.2px，连接点半径 2.7px；选中元件为柔和银灰外晕（`selectionBorder` 16% 填充 + 35% 描边，外扩 4px）+ 2px 银灰轮廓 + 四角 7×7 珍珠手柄（`selectionStrong` 底 + `selectionBorder` 边），不改变元件填充；选中导线为 6px 银灰光晕 + 2.2px 银灰芯线；悬停为 5px 半透明光晕 + 2px 芯线；框选为 14% 银灰填充 + 银灰描边；拖动元件下方绘制 `dragShadow` 柔和投影；拖放预览/吸管高亮使用银灰轮廓。LED/七段笔段点亮使用 `wireHi` 或 `wireX/wireZ` 对应颜色，不加辉光。
 
 ## 7. 组件状态（Apple 控件）
@@ -113,6 +115,7 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 | 列表行 | 高 28，`ink`，圆角 6 | `hoverGlass` 底 | 内阴影 | 行内银色焦点环 | `selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 字 + `selection_shadows` | `ink3` + 40% | — |
 | 标签页 | 高 32，`ink2`，圆角 6 | `hoverGlass` 底 | 内阴影 | 银色焦点环 | `selection` 底 + `selectionInk` 字 + 顶部细指示线；未保存为 `accent` 圆点 | — | — |
 | 菜单项 | 高 24，圆角 5，`ink`，快捷键右对齐 `ink3` | `selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 字（不再整行蓝底） | 内阴影 | — | — | `ink3` + 40% | — |
+| 工具栏图标按钮 | 36×36 纯图标（16px），圆角 `radii.xl`，无文字 | `hoverGlass` 底 + 图标 `ink` | 内阴影 + 透明度 0.90 | 银色焦点环 | 当前工具/开关：`selection` 珍珠玻璃底 + `selectionBorder` 边 + `selectionInk` 图标 | 32% 透明，无指针 | — |
 
 - 快捷键帽（kbd）：高 18，圆角 4，`ink` 6% 底 + `ink` 10% 边，等宽 11px，`ink2`；只出现在命令面板、提示与菜单右侧，不进入工具栏正文。
 - 数据表（状态机输出表）：表头 12px `ink2`，行高 26，数字列等宽居中；`1` 用 `accent` + 600，`0` 用 `ink3`。

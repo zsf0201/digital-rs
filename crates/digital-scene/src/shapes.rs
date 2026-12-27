@@ -111,8 +111,10 @@ pub(crate) fn gate_has_inverted_output(shape: ElementShape) -> bool {
 }
 
 /// Local rectangle of the small fixed-size symbols (`In`, `Out`, `LED`,
-/// `Clock`, `Tunnel`). `Const` depends on the value text and is computed by
-/// [`const_local_body`].
+/// `Clock`, `Tunnel` and the dedicated component symbols). `Const` depends on
+/// the value text and is computed by [`const_local_body`]; shapes whose size
+/// depends on attributes (Relay poles, Muxer inputs, ...) are handled in
+/// `schematic::compute_local_body`.
 pub(crate) fn small_local_body(shape: ElementShape) -> Option<Rect> {
     match shape {
         ElementShape::Input => Some(Rect::new(-31.0, -15.0, 30.0, 30.0)),
@@ -120,6 +122,37 @@ pub(crate) fn small_local_body(shape: ElementShape) -> Option<Rect> {
         ElementShape::Led => Some(Rect::new(1.0, -10.0, 20.0, 20.0)),
         ElementShape::Clock => Some(Rect::new(-31.0, -15.0, 30.0, 30.0)),
         ElementShape::Tunnel => Some(Rect::new(0.0, -8.0, 14.0, 16.0)),
+        ElementShape::FetN | ElementShape::FetP | ElementShape::FgFetN | ElementShape::FgFetP => {
+            Some(Rect::new(0.0, 0.0, 20.0, 40.0))
+        }
+        ElementShape::Diode | ElementShape::DiodeBackward => {
+            Some(Rect::new(-10.0, -20.0, 20.0, 20.0))
+        }
+        ElementShape::DiodeForward => Some(Rect::new(-10.0, 0.0, 20.0, 20.0)),
+        ElementShape::Fuse => Some(Rect::new(0.0, -5.0, 20.0, 10.0)),
+        ElementShape::PullUp => Some(Rect::new(-10.0, -49.0, 20.0, 49.0)),
+        ElementShape::PullDown => Some(Rect::new(-10.0, 0.0, 20.0, 42.0)),
+        ElementShape::Probe => Some(Rect::new(0.0, -12.0, 30.0, 24.0)),
+        ElementShape::PinControl => Some(Rect::new(0.0, -20.0, 60.0, 40.0)),
+        ElementShape::Driver | ElementShape::DriverInvSel => {
+            Some(Rect::new(-20.0, -12.0, 40.0, 24.0))
+        }
+        ElementShape::Break => Some(Rect::new(2.0, -15.0, 30.0, 30.0)),
+        ElementShape::Delay => Some(Rect::new(0.0, -10.0, 40.0, 20.0)),
+        ElementShape::TransGate => Some(Rect::new(0.0, -20.0, 40.0, 40.0)),
+        ElementShape::BitSel => Some(Rect::new(0.0, -30.0, 40.0, 60.0)),
+        ElementShape::Button => Some(Rect::new(-39.0, -23.0, 38.0, 38.0)),
+        ElementShape::ButtonLED => Some(Rect::new(-39.0, -23.0, 38.0, 46.0)),
+        ElementShape::LightBulb => Some(Rect::new(-18.0, 0.0, 36.0, 40.0)),
+        ElementShape::RgbLed => Some(Rect::new(0.0, -20.0, 21.0, 40.0)),
+        ElementShape::PolarityLed => Some(Rect::new(-7.0, 0.0, 14.0, 80.0)),
+        ElementShape::Reset => Some(Rect::new(-51.0, -15.0, 49.0, 30.0)),
+        ElementShape::Ground => Some(Rect::new(-10.0, -2.0, 20.0, 14.0)),
+        ElementShape::Vdd => Some(Rect::new(-10.0, -18.0, 20.0, 22.0)),
+        ElementShape::NotConnected => Some(Rect::new(-6.0, -6.0, 12.0, 12.0)),
+        ElementShape::Scope => Some(Rect::new(0.0, -40.0, 80.0, 50.0)),
+        ElementShape::AsyncClock => Some(Rect::new(10.0, 10.0, 80.0, 40.0)),
+        ElementShape::DipSwitch => Some(Rect::new(-61.0, -10.0, 61.0, 20.0)),
         _ => None,
     }
 }
@@ -327,12 +360,27 @@ pub(crate) fn display_type_label(name: &str) -> String {
         "Decoder" => "DEC".to_string(),
         "BusSplitter" => "SPLIT".to_string(),
         "Splitter" => String::new(),
-        "RegisterFile" => "RegFile".to_string(),
-        "PriorityEncoder" => "PrioEnc".to_string(),
+        "RegisterFile" => "Register".to_string(),
+        "PriorityEncoder" => "Priority".to_string(),
         "LookUpTable" => "LUT".to_string(),
-        "BitExtender" => "Ext".to_string(),
+        "BitExtender" => "SignEx".to_string(),
+        "BitCount" => "Bit count".to_string(),
+        "BarrelShifter" => "Shift".to_string(),
         "Comparator" => "Comp".to_string(),
         "CounterPreset" => "Counter".to_string(),
+        "RS_FF" | "RS_FF_AS" => "RS".to_string(),
+        "JK_FF" => "JK".to_string(),
+        "JK_FF_AS" => "JK-AS".to_string(),
+        "D_FF" => "D".to_string(),
+        "D_FF_AS" => "D-AS".to_string(),
+        "T_FF" => "T".to_string(),
+        "Monoflop" => "Mono".to_string(),
+        "Register" => "Reg".to_string(),
+        "ROMDualPort" => "ROM".to_string(),
+        "RAMDualPort" | "BlockRAMDualPort" | "RAMSinglePort" | "RAMSinglePortSel"
+        | "RAMDualAccess" | "RAMAsync" => "RAM".to_string(),
+        "EEPROMDualPort" => "EEPROM".to_string(),
+        "ScopeTrigger" => "Scope".to_string(),
         other => other.to_string(),
     }
 }

@@ -13,7 +13,7 @@ use crate::shapes::{
     display_type_label, gate_back_anchor_x, gate_has_inverted_output, gate_mid_y,
     gate_outline_local, is_gate, rounded_rect_points, transform_point, tunnel_display_label,
 };
-use crate::text::{eval_multilingual, truncate_to_width};
+use crate::text::eval_multilingual;
 use crate::{GRID, hit_test::Hit};
 
 /// Grid pattern rendered when [`DrawOptions::show_grid`] is enabled.
@@ -764,6 +764,18 @@ fn draw_element(
         }
     } else if el.shape == ElementShape::Switch {
         draw_switch(out, el, camera, palette, stroke, stroke_width, zoom);
+    } else if el.shape.is_custom_symbol() {
+        crate::symbols::draw_custom_symbol(
+            out,
+            el,
+            camera,
+            palette,
+            stroke,
+            stroke_width,
+            zoom,
+            hovered_pin,
+            level,
+        );
     } else if el.shape == ElementShape::Text {
         let raw = el
             .attributes
@@ -889,11 +901,19 @@ fn draw_element(
                 );
             }
             _ => {
+                draw_generic_pin_names(out, el, camera, palette, hovered_pin);
                 let kind = display_type_label(&el.element_name);
-                let text =
-                    truncate_to_width(&kind, (body_screen.w - 6.0).max(0.0), 12.0, false, true);
-                if !text.is_empty() {
-                    push_centered_body_text(out, body_screen, text, 12.0, palette.label);
+                if !kind.is_empty() {
+                    out.push(DrawCommand::Text {
+                        text: kind,
+                        position: Vec2::new(
+                            body_screen.center().x,
+                            body_screen.bottom() + 4.0 + 12.0 * 0.8,
+                        ),
+                        size: 12.0,
+                        color: palette.pin_text,
+                        align: TextAlign::Center,
+                    });
                 }
                 if !label.is_empty() {
                     out.push(DrawCommand::Text {
@@ -1381,7 +1401,7 @@ fn draw_gate_din(
     }
 }
 
-fn draw_generic_pins(
+pub(crate) fn draw_generic_pins(
     out: &mut DrawList,
     el: &SchematicElement,
     camera: &Camera,
@@ -1417,6 +1437,96 @@ fn draw_generic_pins(
     }
 }
 
+/// Pin names drawn inside a generic component body, matching Java
+/// `GenericShape.drawTo`: inputs left-aligned next to their pin, outputs
+/// right-aligned, clock inputs with a small triangle, inverted inputs with a
+/// bubble.
+fn draw_generic_pin_names(
+    out: &mut DrawList,
+    el: &SchematicElement,
+    camera: &Camera,
+    palette: &Palette,
+    hovered_pin: Option<usize>,
+) {
+    let lb = el.local_body;
+    let inverted = el.attributes.inverter_config();
+    let bubble_r = (7.0 * camera.zoom).clamp(2.0, 8.0);
+    for (pin_index, pin) in el.pins.iter().enumerate() {
+        let Some(local) = el.pin_local_pos(pin_index) else {
+            continue;
+        };
+        let color = if hovered_pin == Some(pin_index) {
+            palette.pin_selected
+        } else {
+            palette.pin_text
+        };
+        let on_left = (local.x - lb.x).abs() <= 0.5;
+        let on_right = (local.x - lb.right()).abs() <= 0.5;
+        let is_input = pin.dir != digital_components::pins::PinDir::Output;
+        if is_input && inverted.iter().any(|n| n == &pin.name) {
+            let center =
+                camera.world_to_screen(el.local_to_world(Vec2::new(local.x + 10.0, local.y)));
+            out.push(DrawCommand::Circle {
+                center,
+                radius: bubble_r,
+                fill: Some(palette.body_fill),
+                stroke: Some(palette.body_stroke),
+                width: 1.2,
+            });
+        }
+        if pin.name.is_empty() {
+            continue;
+        }
+        let mut dx = 4.0;
+        if is_input && pin.name == "C" && on_left {
+            let tri = 5.5;
+            let base_x = local.x + 4.0;
+            let pts = [
+                Vec2::new(base_x - 3.0, local.y + tri),
+                Vec2::new(base_x + tri - 3.0, local.y),
+                Vec2::new(base_x - 3.0, local.y - tri),
+            ];
+            let points = pts
+                .iter()
+                .map(|&p| camera.world_to_screen(el.local_to_world(p)))
+                .collect();
+            out.push(DrawCommand::Path {
+                points,
+                closed: false,
+                fill: None,
+                stroke: Some(color),
+                width: 1.0,
+            });
+            dx += tri;
+        }
+        let (pos_local, align) = if on_left || (is_input && !on_right) {
+            (
+                Vec2::new(local.x + dx, local.y + 12.0 * 0.35),
+                TextAlign::Left,
+            )
+        } else if on_right || !is_input {
+            (
+                Vec2::new(local.x - 4.0, local.y + 12.0 * 0.35),
+                TextAlign::Right,
+            )
+        } else if local.y < lb.y + lb.h * 0.5 {
+            (
+                Vec2::new(local.x, local.y + 4.0 + 12.0 * 0.8),
+                TextAlign::Center,
+            )
+        } else {
+            (Vec2::new(local.x, local.y - 4.0), TextAlign::Center)
+        };
+        out.push(DrawCommand::Text {
+            text: pin.name.clone(),
+            position: camera.world_to_screen(el.local_to_world(pos_local)),
+            size: 12.0,
+            color,
+            align,
+        });
+    }
+}
+
 fn draw_pin_names(
     out: &mut DrawList,
     el: &SchematicElement,
@@ -1434,7 +1544,9 @@ fn draw_pin_names(
             | ElementShape::Const
             | ElementShape::Tunnel
             | ElementShape::Minimized
-    ) {
+            | ElementShape::Generic
+    ) || el.shape.is_custom_symbol()
+    {
         return;
     }
     let bc = body_screen.center();

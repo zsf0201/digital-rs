@@ -118,6 +118,29 @@ struct LibToggle {
 
 const LIB_TOGGLE_MS: f32 = 190.0;
 
+/// Small glass tooltip shown when hovering icon-only toolbar buttons.
+struct TooltipLabel {
+    text: &'static str,
+}
+
+impl Render for TooltipLabel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let tk = &theme.tokens;
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(theme.radii.md))
+            .bg(tk.raised)
+            .border_1()
+            .border_color(tk.hover)
+            .shadow(skin::shadow_sm(&theme))
+            .text_size(px(theme.sizes.xs))
+            .text_color(tk.ink)
+            .child(self.text)
+    }
+}
+
 /// Maps a partial-simulation model back to full-circuit indices.
 #[derive(Clone, Debug)]
 struct SimScope {
@@ -3275,7 +3298,8 @@ impl Shell {
                 | CanvasEvent::AddWire { .. }
                 | CanvasEvent::PlaceAt { .. }
                 | CanvasEvent::SplitWire { .. }
-                | CanvasEvent::MoveWireEndpoint { .. }
+                | CanvasEvent::MoveWirePoint { .. }
+                | CanvasEvent::MoveWire { .. }
                 | CanvasEvent::MergeWires { .. }
                 | CanvasEvent::PipetteApply { .. }
                 | CanvasEvent::PlaceElement { .. }
@@ -3350,8 +3374,13 @@ impl Shell {
                     self.show_toast(t(self.lang, "toast.wire_split"), ToastTone::Info, cx);
                 }
             }
-            CanvasEvent::MoveWireEndpoint { wire, p1, p2 } => {
-                if self.doc.update_wire_endpoints(*wire, *p1, *p2).is_ok() {
+            CanvasEvent::MoveWirePoint { from, to } => {
+                if self.doc.move_wire_point(*from, *to).is_ok() {
+                    self.after_doc_edit(cx);
+                }
+            }
+            CanvasEvent::MoveWire { wire, dx, dy } => {
+                if self.doc.move_wire(*wire, *dx, *dy).is_ok() {
                     self.after_doc_edit(cx);
                 }
             }
@@ -5072,14 +5101,11 @@ impl Shell {
         let s = button_style(&theme, kind);
         let el = div()
             .id(id)
+            .w(px(theme.layout.toolbar - 8.0))
             .h(px(theme.layout.toolbar - 8.0))
-            .min_w(px(46.))
-            .px(px(6.))
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(1.))
             .rounded(px(theme.radii.xl))
             .border_1()
             .border_color(s.border)
@@ -5088,13 +5114,14 @@ impl Shell {
             .when(disabled, |d| d.opacity(0.32))
             .when(!disabled, |d| d.cursor_pointer())
             .when(!disabled, |d| d.on_hover(self.hover_listener(cx, key)))
+            .tooltip(move |_, cx| cx.new(|_| TooltipLabel { text: label }).into())
+            .tooltip_show_delay(Duration::from_millis(350))
             .on_click(
                 cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                     this.execute_command(cmd, window, cx);
                 }),
             )
-            .child(icon(icon_name, 16.0, s.fg))
-            .child(div().text_size(px(theme.sizes.xs)).child(label));
+            .child(icon(icon_name, 16.0, s.fg));
         skin::spring_hover(
             skin::press_feedback(el, &theme),
             key,
@@ -5148,14 +5175,11 @@ impl Shell {
         };
         let el = div()
             .id("tb-run")
+            .w(px(theme.layout.toolbar - 8.0))
             .h(px(theme.layout.toolbar - 8.0))
-            .min_w(px(46.))
-            .px(px(6.))
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(1.))
             .rounded(px(theme.radii.xl))
             .border_1()
             .border_color(s.border)
@@ -5163,16 +5187,12 @@ impl Shell {
             .text_color(s.fg)
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
+            .tooltip(move |_, cx| cx.new(|_| TooltipLabel { text: label }).into())
+            .tooltip_show_delay(Duration::from_millis(350))
             .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
                 this.execute_command(CommandId::Run, window, cx);
             }))
-            .child(icon_el)
-            .child(
-                div()
-                    .text_size(px(theme.sizes.xs))
-                    .when(running, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(label),
-            );
+            .child(icon_el);
         skin::spring_hover(
             skin::press_feedback(el, &theme),
             key,
@@ -5190,6 +5210,7 @@ impl Shell {
         &self,
         id: &'static str,
         icon_name: &'static str,
+        label: &'static str,
         cmd: CommandId,
         cx: &mut Context<Self>,
     ) -> gpui::SpringAnimationElement<Stateful<Div>> {
@@ -5214,6 +5235,8 @@ impl Shell {
             .bg(base_bg)
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
+            .tooltip(move |_, cx| cx.new(|_| TooltipLabel { text: label }).into())
+            .tooltip_show_delay(Duration::from_millis(350))
             .on_click(
                 cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                     this.execute_command(cmd, window, cx);
@@ -6057,6 +6080,7 @@ impl Shell {
             .child(self.icon_button(
                 "tb-zoom-out",
                 "minus.magnifyingglass",
+                t(lang, "toolbar.zoom_out"),
                 CommandId::ZoomOut,
                 cx,
             ))
@@ -6068,7 +6092,13 @@ impl Shell {
                     .text_color(tk.ink2)
                     .child(zoom_pct),
             )
-            .child(self.icon_button("tb-zoom-in", "plus.magnifyingglass", CommandId::ZoomIn, cx))
+            .child(self.icon_button(
+                "tb-zoom-in",
+                "plus.magnifyingglass",
+                t(lang, "toolbar.zoom_in"),
+                CommandId::ZoomIn,
+                cx,
+            ))
             .child(self.tool_button(
                 "tb-fit",
                 "arrow.up.left.and.arrow.down.right",
