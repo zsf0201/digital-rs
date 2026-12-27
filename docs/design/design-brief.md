@@ -79,8 +79,8 @@ Digital 是一个**逻辑设计与仿真工作台**。用户在这里画原理�
 
 | 角色 | 字体栈 | 用途 |
 | --- | --- | --- |
-| 界面 UI | Segoe UI Variable Text → Segoe UI → Microsoft YaHei UI → PingFang SC → Noto Sans SC | 菜单、按钮、面板、正文 |
-| 展示 Display | Segoe UI Variable Display → Segoe UI Variable Text → 中文回退 | 字标、大读数、关于图标字；不用于正文 |
+| 界面 UI | Inter → Noto Sans SC → Microsoft YaHei UI → Segoe UI（Inter / Noto Sans SC 随包内置，SIL OFL 1.1） | 菜单、按钮、面板、正文 |
+| 展示 Display | Inter → Noto Sans SC → Microsoft YaHei UI → Segoe UI | 字标、大读数、关于图标字；不用于正文 |
 | 等宽 Mono | Cascadia Mono → Cascadia Code → Consolas → SF Mono → JetBrains Mono | 标识（U1、QA、74HC161）、数值（31.5 ns、100 MHz）、代码、快捷键帽、终端 |
 
 - 字号阶梯：12 / 13 / 15 / 20 / 28 / 40 px；**正文最小 12px**，任何文字不得小于 12px（含图内标注、状态栏、快捷键帽）。字重只用 400 / 500 / 600。
@@ -190,7 +190,7 @@ RootView (theme: Theme, app: AppState)
 - 所有可点击目标 ≥ 24×24（图标按钮 28×28，文字按钮高 28）；列表行整行可点。
 - 200% 系统缩放时布局不重叠；面板可折叠保证 1120×720 可用；不出现横向滚动条。
 - 动效遵守系统"减少动态效果"；无自动播放装饰动画。
-- 字体缺省回退链覆盖 Windows/macOS/Linux 常见中文字体；不打包商业字体（Segoe UI Variable / Cascadia 为 Windows 系统字体，其他平台回退到系统无衬线/等宽并在"关于"中注明）。
+- 字体缺省回退链覆盖 Windows/macOS/Linux 常见中文字体；不打包商业字体：随包内置的开源字体为 Inter（Latin）与 Noto Sans SC（中文子集，GB2312 + UI 符号），均为 SIL OFL 1.1，许可文本见 `crates/app/assets/fonts/OFL-*.txt` 与 `NOTICE`；等宽字体仍用系统 Cascadia Mono / Consolas。
 
 ## 12. 视觉稿与真机截图
 

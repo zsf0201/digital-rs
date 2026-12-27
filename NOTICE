@@ -35,5 +35,13 @@ Bundled development tooling (not linked into the application binary):
   fetched locally for HLSL shader compilation and not redistributed by this
   repository.
 
+Bundled fonts (embedded in the application binary, `crates/app/assets/fonts/`):
+- Inter (Regular / Medium / SemiBold / Bold), Copyright (c) 2016 The Inter
+  Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1.
+  See `crates/app/assets/fonts/OFL-Inter.txt`.
+- Noto Sans SC (Regular / Medium / Bold, subset), Copyright 2014-2021 Adobe
+  (http://www.adobe.com/), SIL Open Font License 1.1.
+  See `crates/app/assets/fonts/OFL-NotoSansSC.txt`.
+
 Rust crate dependencies and their licenses are listed by `cargo metadata`
 and `cargo deny` output in CI.

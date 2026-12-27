@@ -15,6 +15,7 @@ use digital_formats::library::Library;
 use digital_rs::analysis_view::{AnalysisKind, AnalysisView, AnalysisViewEvent};
 use digital_rs::atf_dialog::{AtfDialog, AtfDialogEvent, AtfExportState};
 use digital_rs::attr_view::{AttrView, AttrViewEvent, apply_pairs, fields_for_element};
+use digital_rs::audit;
 use digital_rs::canvas::{
     CanvasEvent, CanvasTool, ContextAction, PipetteMode, SchematicCanvas, WireMode,
 };
@@ -108,6 +109,15 @@ enum PendingClose {
     Quit,
 }
 
+/// Maps a partial-simulation model back to full-circuit indices.
+#[derive(Clone, Debug)]
+struct SimScope {
+    /// Partial element index -> full `circuit.elements` index.
+    elements: Vec<usize>,
+    /// Partial wire index -> full `circuit.wires` index.
+    wires: Vec<usize>,
+}
+
 /// What a submitted [`TextPromptDialog`] should apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PromptAction {
@@ -129,6 +139,25 @@ fn is_dark_window(window: &Window) -> bool {
         window.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     )
+}
+
+/// Whether the canvas must ignore scroll and key input because an overlay,
+/// menu or demo presentation owns the interaction.
+fn canvas_input_blocked(overlay_open: bool, menu_open: bool, demo_mode: bool) -> bool {
+    overlay_open || menu_open || demo_mode
+}
+
+/// UI font with CJK fallbacks: Inter for Latin, Noto Sans SC for Chinese.
+pub(crate) fn ui_font(theme: &Theme) -> gpui::Font {
+    gpui::Font {
+        family: theme.fonts.ui.clone().into(),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
+            "Noto Sans SC".to_string(),
+            "Microsoft YaHei UI".to_string(),
+            "Segoe UI".to_string(),
+        ])),
+        ..Default::default()
+    }
 }
 
 /// Window bounds clamped to the primary display's work area.  GPUI 0.3 reports
@@ -354,6 +383,81 @@ fn build_scene(circuit: &CircuitData, library: &Library) -> Schematic {
             loaded
         }
     })
+}
+
+/// Builds a sub-circuit containing only `selected` elements plus every wire
+/// electrically connected to them (through shared endpoints or T-junctions).
+/// Returns `(partial, kept_element_indices, kept_wire_indices)`.
+fn partial_circuit(
+    circuit: &CircuitData,
+    library: &Library,
+    selected: &[usize],
+) -> Option<(CircuitData, Vec<usize>, Vec<usize>)> {
+    let mut keep_el = vec![false; circuit.elements.len()];
+    for &i in selected {
+        if i < keep_el.len() {
+            keep_el[i] = true;
+        }
+    }
+    if !keep_el.iter().any(|&k| k) {
+        return None;
+    }
+    let scene = build_scene(circuit, library);
+    let mut keep_wire = vec![false; circuit.wires.len()];
+    let mut frontier: Vec<(i64, i64)> = Vec::new();
+    for (wi, _, _) in scene.wire_attachments(selected) {
+        if wi < keep_wire.len() && !keep_wire[wi] {
+            keep_wire[wi] = true;
+            frontier.push(circuit.wires[wi].p1);
+            frontier.push(circuit.wires[wi].p2);
+        }
+    }
+    let on_kept_segment = |p: (i64, i64), keep: &[bool]| -> bool {
+        let p = digital_scene::Vec2::new(p.0 as f32, p.1 as f32);
+        circuit.wires.iter().enumerate().any(|(wi, w)| {
+            keep[wi]
+                && digital_scene::geom::point_segment_distance(
+                    p,
+                    digital_scene::Vec2::new(w.p1.0 as f32, w.p1.1 as f32),
+                    digital_scene::Vec2::new(w.p2.0 as f32, w.p2.1 as f32),
+                ) < 0.5
+        })
+    };
+    loop {
+        let mut added = false;
+        for (wi, w) in circuit.wires.iter().enumerate() {
+            if keep_wire[wi] {
+                continue;
+            }
+            if frontier.iter().any(|&p| p == w.p1 || p == w.p2)
+                || on_kept_segment(w.p1, &keep_wire)
+                || on_kept_segment(w.p2, &keep_wire)
+            {
+                keep_wire[wi] = true;
+                frontier.push(w.p1);
+                frontier.push(w.p2);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    let elements: Vec<usize> = (0..circuit.elements.len())
+        .filter(|&i| keep_el[i])
+        .collect();
+    let wires: Vec<usize> = (0..circuit.wires.len()).filter(|&i| keep_wire[i]).collect();
+    let partial = CircuitData {
+        version: circuit.version.clone(),
+        attributes: circuit.attributes.clone(),
+        elements: elements
+            .iter()
+            .map(|&i| circuit.elements[i].clone())
+            .collect(),
+        wires: wires.iter().map(|&i| circuit.wires[i]).collect(),
+        origin: circuit.origin.clone(),
+    };
+    Some((partial, elements, wires))
 }
 
 fn default_attr_to_value(a: &DefaultAttr) -> AttrValue {
@@ -597,6 +701,7 @@ fn overlay_scrim(theme: &Theme, centered: bool) -> Div {
         .flex_col()
         .items_center()
         .when(centered, |d| d.justify_center())
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
@@ -691,6 +796,9 @@ pub struct Shell {
     doc: SchematicDocument,
     sim_library: Library,
     sim: Option<Simulation>,
+    sim_scope: Option<SimScope>,
+    audit_overlay_open: bool,
+    audit_menu_open: bool,
     last_sim_tick: Instant,
     canvas: Entity<SchematicCanvas>,
     tool: CanvasTool,
@@ -709,7 +817,6 @@ pub struct Shell {
     left_visible: bool,
     right_visible: bool,
     open_menu: Option<usize>,
-    theme_menu_open: bool,
     palette_dialog: Option<Entity<CommandPaletteDialog>>,
     refocus_canvas: bool,
     focus_overlay: bool,
@@ -768,7 +875,6 @@ pub struct Shell {
     palette_needs_focus: bool,
     hovered: Option<u64>,
     menu_bounds: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
-    theme_btn_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     menu_seq: u64,
     overlay_seq: u64,
     applied_backdrop: Option<WindowBackgroundAppearance>,
@@ -897,6 +1003,9 @@ impl Shell {
             doc,
             sim_library,
             sim,
+            sim_scope: None,
+            audit_overlay_open: false,
+            audit_menu_open: false,
             last_sim_tick: Instant::now(),
             canvas,
             tool: CanvasTool::Select,
@@ -915,7 +1024,6 @@ impl Shell {
             left_visible,
             right_visible,
             open_menu: None,
-            theme_menu_open: false,
             palette_dialog: None,
             refocus_canvas: false,
             focus_overlay: false,
@@ -974,7 +1082,6 @@ impl Shell {
             palette_needs_focus: false,
             hovered: None,
             menu_bounds: Rc::new(RefCell::new(Vec::new())),
-            theme_btn_bounds: Rc::new(RefCell::new(None)),
             menu_seq: 0,
             overlay_seq: 0,
             applied_backdrop: None,
@@ -1003,12 +1110,54 @@ impl Shell {
         }
         let handle = shell.canvas.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
+        if let Some(name) = audit::startup_overlay() {
+            shell.audit_open(&name, window, cx);
+        }
         shell
     }
 
+    /// Opens an overlay by name for the real-machine interaction audit
+    /// (`DIGITAL_RS_AUDIT_OPEN`). Unknown names are ignored.
+    fn audit_open(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_elements.is_empty() && !self.doc.circuit().elements.is_empty() {
+            self.selected_elements = vec![0];
+        }
+        match name {
+            "settings" => self.open_settings(cx),
+            "palette" => self.open_palette(cx),
+            "shortcuts" => self.open_shortcuts(cx),
+            "about" => self.open_about(cx),
+            "help" => self.open_help_center(cx),
+            "tutorial" => self.open_tutorial(window, cx),
+            "plugin" => self.open_plugin_manager(cx),
+            "hdl" => self.open_hdl_export(cx),
+            "fsm" => self.open_fsm_editor(cx),
+            "truth" => self.open_truth_table(cx),
+            "analysis" => self.open_analysis_view(None, cx),
+            "data_table" => self.open_data_table(cx),
+            "graph" => self.open_graph_view(cx),
+            "stats" => self.open_stats_view(cx),
+            "test_runner" => self.open_test_runner(cx),
+            "test_editor" => self.open_test_editor(cx),
+            "shape" => self.open_custom_shape_editor(window, cx),
+            "expr" => self.open_expr_dialog(cx),
+            "periph" => self.open_peripherals(cx),
+            "export" => self.open_export_dialog(cx),
+            "circuit_props" => self.open_circuit_props(cx),
+            "atf" => self.open_atf_export(cx),
+            "find" => self.open_find_panel(window, cx),
+            "attributes" => self.open_attributes(cx),
+            "data_editor" => self.open_data_editor(cx),
+            "generic" => self.open_generic_dialog(window, cx),
+            _ => {}
+        }
+        audit::log(&format!("audit_open {name}"));
+    }
+
     fn show_toast(&mut self, msg: impl Into<String>, tone: ToastTone, cx: &mut Context<Self>) {
-        self.toasts
-            .show(Toast::new(msg.into(), tone, Instant::now()));
+        let msg = msg.into();
+        audit::log(&format!("toast {msg}"));
+        self.toasts.show(Toast::new(msg, tone, Instant::now()));
         cx.notify();
     }
 
@@ -1030,29 +1179,64 @@ impl Shell {
     }
 
     fn wire_widths(&self) -> Vec<Option<u32>> {
-        self.sim
-            .as_ref()
-            .map(|s| s.wire_widths())
-            .unwrap_or_default()
+        let Some(sim) = self.sim.as_ref() else {
+            return Vec::new();
+        };
+        let raw = sim.wire_widths();
+        match &self.sim_scope {
+            Some(scope) => {
+                let mut out = vec![None; self.doc.circuit().wires.len()];
+                for (pi, &fi) in scope.wires.iter().enumerate() {
+                    if let Some(w) = raw.get(pi) {
+                        out[fi] = *w;
+                    }
+                }
+                out
+            }
+            None => raw,
+        }
     }
 
     fn wire_levels(&self) -> Vec<Option<u8>> {
-        self.sim
-            .as_ref()
-            .map(|s| {
-                s.wire_states()
-                    .into_iter()
-                    .map(|w| w.map(level_u8))
-                    .collect()
-            })
-            .unwrap_or_default()
+        let Some(sim) = self.sim.as_ref() else {
+            return Vec::new();
+        };
+        let raw: Vec<Option<u8>> = sim
+            .wire_states()
+            .into_iter()
+            .map(|w| w.map(level_u8))
+            .collect();
+        match &self.sim_scope {
+            Some(scope) => {
+                let mut out = vec![None; self.doc.circuit().wires.len()];
+                for (pi, &fi) in scope.wires.iter().enumerate() {
+                    if let Some(w) = raw.get(pi) {
+                        out[fi] = *w;
+                    }
+                }
+                out
+            }
+            None => raw,
+        }
     }
 
     fn element_levels(&self) -> Vec<Option<u8>> {
-        self.sim
-            .as_ref()
-            .map(|s| s.element_levels())
-            .unwrap_or_default()
+        let Some(sim) = self.sim.as_ref() else {
+            return Vec::new();
+        };
+        let raw = sim.element_levels();
+        match &self.sim_scope {
+            Some(scope) => {
+                let mut out = vec![None; self.doc.circuit().elements.len()];
+                for (pi, &fi) in scope.elements.iter().enumerate() {
+                    if let Some(l) = raw.get(pi) {
+                        out[fi] = *l;
+                    }
+                }
+                out
+            }
+            None => raw,
+        }
     }
 
     fn refresh_canvas_levels(&mut self, cx: &mut Context<Self>) {
@@ -1067,7 +1251,23 @@ impl Shell {
     }
 
     fn rebuild_sim(&mut self, cx: &mut Context<Self>) {
-        match Simulation::new(self.doc.circuit(), &self.sim_library) {
+        self.rebuild_sim_scoped(None, cx);
+    }
+
+    fn rebuild_sim_scoped(&mut self, scope: Option<SimScope>, cx: &mut Context<Self>) {
+        let circuit = self.doc.circuit().clone();
+        let library = self.sim_library.clone();
+        let (built, scope) = match scope {
+            Some(scope) => match partial_circuit(&circuit, &library, &scope.elements) {
+                Some((partial, elements, wires)) => (
+                    Simulation::new(&partial, &library),
+                    Some(SimScope { elements, wires }),
+                ),
+                None => (Simulation::new(&circuit, &library), None),
+            },
+            None => (Simulation::new(&circuit, &library), None),
+        };
+        match built {
             Ok(mut sim) => {
                 sim.model_mut()
                     .set_recover_from_oscillation(self.config.oscillation_recovery);
@@ -1077,11 +1277,13 @@ impl Shell {
                         sim.apply_measurement_ordering(&self.measurement_ordering);
                 }
                 self.sim = Some(sim);
+                self.sim_scope = scope;
                 self.status_note = None;
             }
             Err(err) => {
                 self.status_note = Some(err);
                 self.sim = None;
+                self.sim_scope = None;
             }
         }
         self.clear_fsm_running(cx);
@@ -1089,6 +1291,119 @@ impl Shell {
             v.update(cx, |v, cx| v.on_simulation_stopped(cx));
         }
         self.refresh_canvas_levels(cx);
+    }
+
+    /// True when the schematic has no elements to simulate.
+    fn circuit_is_empty(&self) -> bool {
+        self.doc.circuit().elements.is_empty()
+    }
+
+    /// Maps a simulation element index back to the full-circuit index.
+    fn sim_element_to_full(&self, sim_idx: usize) -> usize {
+        self.sim_scope
+            .as_ref()
+            .and_then(|s| s.elements.get(sim_idx).copied())
+            .unwrap_or(sim_idx)
+    }
+
+    /// Maps a full-circuit element index to the active simulation's index.
+    fn full_element_to_sim(&self, full: usize) -> Option<usize> {
+        match &self.sim_scope {
+            Some(scope) => scope.elements.iter().position(|&i| i == full),
+            None => Some(full),
+        }
+    }
+
+    /// Starts the simulation: the whole circuit by default, or only the
+    /// selected elements (partial simulation) when a selection exists.
+    fn start_simulation(&mut self, cx: &mut Context<Self>) {
+        if self.circuit_is_empty() {
+            audit::log("sim_empty");
+            self.show_toast(t(self.lang, "toast.sim_empty"), ToastTone::Info, cx);
+            return;
+        }
+        let selected: Vec<usize> = self
+            .selected_elements
+            .iter()
+            .copied()
+            .filter(|&i| i < self.doc.circuit().elements.len())
+            .collect();
+        let partial = !selected.is_empty();
+        let need_rebuild = match (&self.sim, &self.sim_scope) {
+            (None, _) => true,
+            (Some(_), Some(scope)) => !partial || scope.elements != selected,
+            (Some(_), None) => partial,
+        };
+        if need_rebuild {
+            let scope = if partial {
+                Some(SimScope {
+                    elements: selected.clone(),
+                    wires: Vec::new(),
+                })
+            } else {
+                None
+            };
+            self.rebuild_sim_scoped(scope, cx);
+        }
+        let realtime = self.config.realtime_clock;
+        let mut toast: Option<(String, ToastTone)> = None;
+        if let Some(sim) = &mut self.sim {
+            if sim.is_running() || sim.is_real_time_running() {
+                sim.stop();
+            }
+            if realtime && sim.has_real_time_clock() {
+                match sim.start_real_time() {
+                    Ok(()) => {
+                        toast = Some((
+                            t(self.lang, "toast.realtime_started").to_owned(),
+                            ToastTone::Ok,
+                        ));
+                    }
+                    Err(err) => toast = Some((err, ToastTone::Err)),
+                }
+            } else {
+                sim.run();
+                let count = self.sim_scope.as_ref().map(|s| s.elements.len());
+                match count {
+                    Some(n) => audit::log(&format!("sim_start partial {n}")),
+                    None => audit::log("sim_start full"),
+                }
+                toast = Some(match count {
+                    Some(n) => (
+                        format!("{} ({})", t(self.lang, "toast.sim_started_partial"), n),
+                        ToastTone::Ok,
+                    ),
+                    None => (t(self.lang, "toast.sim_started").to_owned(), ToastTone::Ok),
+                });
+            }
+        }
+        if let Some((msg, tone)) = toast {
+            self.show_toast(msg, tone, cx);
+        }
+        self.last_sim_tick = Instant::now();
+        cx.notify();
+    }
+
+    /// Stops the simulation; a no-op (no toast) when nothing is running.
+    fn stop_simulation(&mut self, cx: &mut Context<Self>) {
+        let was_running = self
+            .sim
+            .as_ref()
+            .map(|s| s.is_running() || s.is_real_time_running())
+            .unwrap_or(false);
+        if !was_running {
+            return;
+        }
+        if let Some(s) = &mut self.sim {
+            s.stop();
+        }
+        audit::log("sim_stop");
+        self.clear_fsm_running(cx);
+        if let Some(v) = &self.periph_view {
+            v.update(cx, |v, cx| v.on_simulation_stopped(cx));
+        }
+        self.show_toast(t(self.lang, "toast.sim_stopped"), ToastTone::Info, cx);
+        cx.notify();
     }
 
     fn run_tests(&mut self, cx: &mut Context<Self>) {
@@ -1427,7 +1742,6 @@ impl Shell {
         self.save_peripheral_config(cx);
         self.canvas.update(cx, |c, cx| c.clear_highlights(cx));
         self.open_menu = None;
-        self.theme_menu_open = false;
         self.focus_canvas(window, cx);
         cx.notify();
     }
@@ -1988,6 +2302,7 @@ impl Shell {
                     v.update(cx, |v, cx| v.replace_all(&mut this.doc, cx));
                 }
                 FindPanelEvent::Close => {
+                    audit::log("find_close");
                     this.find_panel = None;
                     this.refocus_canvas = true;
                     this.canvas.update(cx, |c, cx| c.clear_highlights(cx));
@@ -2000,6 +2315,7 @@ impl Shell {
         );
         self._subscriptions.push(sub);
         self.find_panel = Some(view.clone());
+        audit::log("find_open");
         view.update(cx, |v, cx| v.focus_find(window, cx));
         cx.notify();
     }
@@ -2696,6 +3012,7 @@ impl Shell {
 
     fn set_theme_choice(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
         let target = choice.resolve(self.system_dark);
+        audit::log(&format!("theme {choice:?}"));
         self.theme_choice = choice;
         self.config.theme = choice;
         let _ = config::save(&self.config);
@@ -2988,11 +3305,17 @@ impl Shell {
     }
 
     fn toggle_sim_input(&mut self, element_index: usize, cx: &mut Context<Self>) {
+        if self.circuit_is_empty() {
+            return;
+        }
         if self.sim.is_none() {
             self.rebuild_sim(cx);
         }
+        let Some(sim_index) = self.full_element_to_sim(element_index) else {
+            return;
+        };
         if let Some(sim) = &mut self.sim
-            && let Err(err) = sim.toggle_input(element_index)
+            && let Err(err) = sim.toggle_input(sim_index)
         {
             self.status_note = Some(err);
         }
@@ -3023,7 +3346,8 @@ impl Shell {
         self.test_selected = None;
         self.wave_snapshot_version = 0;
         self.wave_view.update(cx, |v, cx| v.clear(cx));
-        self.rebuild_sim(cx);
+        let scope = self.sim_scope.clone();
+        self.rebuild_sim_scoped(scope, cx);
         if let Some(sim) = &mut self.sim {
             for (i, v) in inputs {
                 let _ = sim.set_input(i, v, 0);
@@ -3155,9 +3479,32 @@ impl Shell {
         if self.any_overlay_open() {
             return;
         }
+        if key == "escape" && (self.open_menu.is_some() || self.toolchain_open) {
+            cx.stop_propagation();
+            self.open_menu = None;
+            self.toolchain_open = false;
+            cx.notify();
+            return;
+        }
+        if self.open_menu.is_some() || self.toolchain_open {
+            return;
+        }
+        if key == "escape" && self.find_panel.is_some() {
+            cx.stop_propagation();
+            audit::log("find_close");
+            self.find_panel = None;
+            self.refocus_canvas = true;
+            self.canvas.update(cx, |c, cx| c.clear_highlights(cx));
+            cx.notify();
+            return;
+        }
 
         let input_focused = self.label_input.read(cx).is_focused(window)
-            || self.search_input.read(cx).is_focused(window);
+            || self.search_input.read(cx).is_focused(window)
+            || self
+                .find_panel
+                .as_ref()
+                .is_some_and(|v| v.read(cx).is_input_focused(window, cx));
         let focus = if input_focused {
             FocusContext::TextInput
         } else {
@@ -3221,43 +3568,21 @@ impl Shell {
     }
 
     fn toggle_sim_run(&mut self, cx: &mut Context<Self>) {
-        if self.sim.is_none() {
-            self.rebuild_sim(cx);
+        let running = self
+            .sim
+            .as_ref()
+            .map(|s| s.is_running() || s.is_real_time_running())
+            .unwrap_or(false);
+        if running {
+            self.stop_simulation(cx);
+        } else {
+            self.start_simulation(cx);
         }
-        let realtime = self.config.realtime_clock;
-        let mut toast: Option<(String, ToastTone)> = None;
-        if let Some(sim) = &mut self.sim {
-            if sim.is_running() || sim.is_real_time_running() {
-                sim.stop();
-                toast = Some((
-                    t(self.lang, "toast.sim_stopped").to_owned(),
-                    ToastTone::Info,
-                ));
-            } else if realtime && sim.has_real_time_clock() {
-                match sim.start_real_time() {
-                    Ok(()) => {
-                        toast = Some((
-                            t(self.lang, "toast.realtime_started").to_owned(),
-                            ToastTone::Ok,
-                        ));
-                    }
-                    Err(err) => toast = Some((err, ToastTone::Err)),
-                }
-            } else {
-                sim.run();
-                toast = Some((t(self.lang, "toast.sim_started").to_owned(), ToastTone::Ok));
-            }
-        }
-        if let Some((msg, tone)) = toast {
-            self.show_toast(msg, tone, cx);
-        }
-        self.last_sim_tick = Instant::now();
-        cx.notify();
     }
 
     fn execute_command(&mut self, cmd: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        audit::log(&format!("cmd {cmd:?}"));
         self.open_menu = None;
-        self.theme_menu_open = false;
         use CommandId as C;
         match cmd {
             C::New => {
@@ -3350,10 +3675,17 @@ impl Shell {
                 self.config.right_panel = self.right_visible;
                 let _ = config::save(&self.config);
             }
-            C::ViewSchematic => self.view_mode = ViewMode::Schematic,
-            C::ViewWaveform => self.view_mode = ViewMode::Waveform,
+            C::ViewSchematic => {
+                self.view_mode = ViewMode::Schematic;
+                audit::log("view schematic");
+            }
+            C::ViewWaveform => {
+                self.view_mode = ViewMode::Waveform;
+                audit::log("view waveform");
+            }
             C::ViewTests => {
                 self.view_mode = ViewMode::Tests;
+                audit::log("view tests");
                 if self.test_rows.is_empty() {
                     self.run_tests(cx);
                 }
@@ -3464,55 +3796,19 @@ impl Shell {
             C::CircuitProps => self.open_circuit_props(cx),
             C::AtfExport => self.open_atf_export(cx),
             C::Run => {
-                if self.sim.is_none() {
-                    self.rebuild_sim(cx);
-                }
-                if self.fsm_view.is_none()
+                if !self.circuit_is_empty()
+                    && self.fsm_view.is_none()
                     && let Some(label) = FsmView::probe_label_from_circuit(self.doc.circuit())
                 {
                     self.open_fsm_from_probe(&label, cx);
                 }
-                let realtime = self.config.realtime_clock;
-                let mut toast: Option<(String, ToastTone)> = None;
-                if let Some(s) = &mut self.sim {
-                    let started = if realtime && s.has_real_time_clock() {
-                        match s.start_real_time() {
-                            Ok(()) => {
-                                toast = Some((
-                                    t(self.lang, "toast.realtime_started").to_owned(),
-                                    ToastTone::Ok,
-                                ));
-                                true
-                            }
-                            Err(err) => {
-                                toast = Some((err, ToastTone::Err));
-                                true
-                            }
-                        }
-                    } else {
-                        false
-                    };
-                    if !started {
-                        s.run();
-                        toast = Some((t(self.lang, "toast.sim_started").to_owned(), ToastTone::Ok));
-                    }
-                }
-                if let Some((msg, tone)) = toast {
-                    self.show_toast(msg, tone, cx);
-                }
-                self.last_sim_tick = Instant::now();
+                self.start_simulation(cx);
             }
-            C::Stop => {
-                if let Some(s) = &mut self.sim {
-                    s.stop();
-                }
-                self.clear_fsm_running(cx);
-                if let Some(v) = &self.periph_view {
-                    v.update(cx, |v, cx| v.on_simulation_stopped(cx));
-                }
-                self.show_toast(t(self.lang, "toast.sim_stopped"), ToastTone::Info, cx);
-            }
+            C::Stop => self.stop_simulation(cx),
             C::Step => {
+                if self.circuit_is_empty() {
+                    return;
+                }
                 if self.sim.is_none() {
                     self.rebuild_sim(cx);
                 }
@@ -3523,6 +3819,9 @@ impl Shell {
                 self.refresh_data_views(cx);
             }
             C::ClockStep => {
+                if self.circuit_is_empty() {
+                    return;
+                }
                 if self.sim.is_none() {
                     self.rebuild_sim(cx);
                 }
@@ -3533,6 +3832,9 @@ impl Shell {
                 self.refresh_data_views(cx);
             }
             C::ResetSim => {
+                if self.circuit_is_empty() {
+                    return;
+                }
                 if let Some(s) = &mut self.sim {
                     let _ = s.reset();
                 } else {
@@ -3547,6 +3849,9 @@ impl Shell {
             }
             C::RunToBreak => self.run_to_break(false, cx),
             C::RunMicro => {
+                if self.circuit_is_empty() {
+                    return;
+                }
                 if self.sim.is_none() {
                     self.rebuild_sim(cx);
                 }
@@ -3945,6 +4250,10 @@ impl Shell {
     }
 
     fn run_to_break(&mut self, fast: bool, cx: &mut Context<Self>) {
+        if self.circuit_is_empty() {
+            self.show_toast(t(self.lang, "toast.sim_empty"), ToastTone::Info, cx);
+            return;
+        }
         if self.sim.is_none() {
             self.rebuild_sim(cx);
         }
@@ -4521,10 +4830,7 @@ impl Shell {
     ) -> Stateful<Div> {
         let key = hover_key(id);
         let hovered = self.hovered == Some(key);
-        div()
-            .id(id)
-            .w(px(12.))
-            .h(px(12.))
+        let dot = div()
             .rounded_full()
             .bg(color)
             .border_1()
@@ -4532,9 +4838,27 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(8.))
             .font_weight(FontWeight::BOLD)
             .text_color(skin::alpha(gpui::rgba(0x000000), 0.55))
+            .child(if hovered { glyph } else { "" })
+            .with_spring(
+                ElementId::named_usize(id, 1),
+                gpui::SpringAnimation::new(skin::SPRING_JELLY)
+                    .to(hovered)
+                    .from(hovered),
+                move |el: Div, phase: gpui::AnimationPhase| {
+                    let t = phase.0;
+                    let size = (12.0 + 4.0 * t).max(8.0);
+                    el.w(px(size)).h(px(size)).text_size(px(size * 0.66))
+                },
+            );
+        div()
+            .id(id)
+            .w(px(20.))
+            .h(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_pointer()
             .on_hover(self.hover_listener(cx, key))
             .on_mouse_down(
@@ -4551,7 +4875,7 @@ impl Shell {
                     },
                 ),
             )
-            .child(if hovered { glyph } else { "" })
+            .child(dot)
     }
 
     fn title_icon_button(
@@ -4830,7 +5154,6 @@ impl Shell {
                     cx.listener(move |this: &mut Self, _, _, cx| {
                         if direct {
                             this.open_menu = None;
-                            this.theme_menu_open = false;
                             this.open_settings(cx);
                         } else {
                             this.open_menu = if this.open_menu == Some(idx) {
@@ -4838,7 +5161,6 @@ impl Shell {
                             } else {
                                 Some(idx)
                             };
-                            this.theme_menu_open = false;
                             this.menu_seq = this.menu_seq.wrapping_add(1);
                         }
                         cx.notify();
@@ -4885,7 +5207,6 @@ impl Shell {
                     cx.listener(|this, _, _, cx| {
                         this.toolchain_open = !this.toolchain_open;
                         this.open_menu = None;
-                        this.theme_menu_open = false;
                         this.menu_seq = this.menu_seq.wrapping_add(1);
                         cx.notify();
                     }),
@@ -4906,62 +5227,6 @@ impl Shell {
         menus = menus.on_children_prepainted(move |bounds, _window, _cx| {
             *menu_bounds.borrow_mut() = bounds;
         });
-
-        let theme_id = Theme::of(cx).id;
-        let theme_label = t(lang, theme_key_for(theme_id));
-
-        let switcher_key = hover_key("theme-switcher");
-        let switcher_hovered = self.hovered == Some(switcher_key);
-        let glass = skin::is_modern(&theme);
-        let switcher_bg = if glass { tk.glass } else { tk.raised };
-        let switcher = div()
-            .id("theme-switcher")
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(26.))
-            .px(px(10.))
-            .rounded(px(theme.radii.xl))
-            .border_1()
-            .bg(switcher_bg)
-            .border_color(if glass { tk.glass_border } else { tk.line })
-            .shadow(if glass {
-                skin::glass_shadows(&theme)
-            } else {
-                skin::shadow_sm(&theme)
-            })
-            .text_size(px(theme.sizes.xs))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(tk.ink)
-            .cursor_pointer()
-            .on_hover(self.hover_listener(cx, switcher_key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.theme_menu_open = !this.theme_menu_open;
-                    this.open_menu = None;
-                    this.menu_seq = this.menu_seq.wrapping_add(1);
-                    cx.notify();
-                }),
-            )
-            .child(skin::swatch(tk.accent, 10.0))
-            .child(theme_label)
-            .child(icon("chevron.up.chevron.down", 10.0, tk.ink3));
-        let switcher = skin::spring_hover(
-            switcher,
-            switcher_key,
-            switcher_hovered,
-            switcher_bg,
-            if glass {
-                skin::mix(tk.glass, tk.glass_rim, 0.35)
-            } else {
-                tk.hover
-            },
-            if glass { tk.glass_border } else { tk.line },
-            if glass { tk.glass_rim } else { tk.line_strong },
-            tk.ink,
-            tk.ink,
-        );
 
         let mut bar = div()
             .flex()
@@ -5007,8 +5272,7 @@ impl Shell {
                         .child(doc_title(&self.doc, lang)),
                 ),
         )
-        .child({
-            let theme_btn_bounds = self.theme_btn_bounds.clone();
+        .child(
             div()
                 .flex()
                 .items_center()
@@ -5020,12 +5284,8 @@ impl Shell {
                     CommandId::CommandPalette,
                     cx,
                 ))
-                .child(switcher)
-                .child(lights)
-                .on_children_prepainted(move |bounds, _window, _cx| {
-                    *theme_btn_bounds.borrow_mut() = bounds.get(1).copied();
-                })
-        })
+                .child(lights),
+        )
     }
     fn render_menu_dropdown(&self, idx: usize, cx: &mut Context<Self>) -> Option<Div> {
         let menu = MENUS.get(idx)?;
@@ -5047,6 +5307,7 @@ impl Shell {
             .gap(px(1.))
             .w(px(theme.layout.menu_width))
             .p(px(5.))
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (row_i, entry) in menu.entries.iter().enumerate() {
             match entry {
@@ -5217,6 +5478,7 @@ impl Shell {
             .gap(px(1.))
             .w(px(theme.layout.menu_width + 40.0))
             .p(px(5.))
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (i, item) in menu.items.iter().enumerate() {
             let key = hover_key(&format!("toolchain-item-{i}"));
@@ -5315,157 +5577,6 @@ impl Shell {
                 140,
                 6.0,
             ))
-    }
-
-    fn render_theme_dropdown(&self, cx: &Context<Self>) -> Div {
-        let theme = Theme::of(cx).clone();
-        let lang = self.lang;
-        let tk = &theme.tokens;
-        let mut col = skin::glass_overlay(&theme)
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .w(px(theme.layout.menu_width + 44.0))
-            .p(px(5.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-
-        let items: [(ThemeChoice, &'static str, ThemeId); 9] = [
-            (
-                ThemeChoice::System,
-                "settings.theme_system",
-                Theme::of(cx).id,
-            ),
-            (
-                ThemeChoice::ClearLight,
-                "theme.clear_light",
-                ThemeId::ClearLight,
-            ),
-            (
-                ThemeChoice::ClearDark,
-                "theme.clear_dark",
-                ThemeId::ClearDark,
-            ),
-            (
-                ThemeChoice::FrostLight,
-                "theme.frost_light",
-                ThemeId::FrostLight,
-            ),
-            (
-                ThemeChoice::FrostDark,
-                "theme.frost_dark",
-                ThemeId::FrostDark,
-            ),
-            (ThemeChoice::Inkline, "theme.inkline", ThemeId::Inkline),
-            (ThemeChoice::Graphite, "theme.graphite", ThemeId::Graphite),
-            (
-                ThemeChoice::Blueprint,
-                "theme.blueprint",
-                ThemeId::Blueprint,
-            ),
-            (ThemeChoice::Phosphor, "theme.phosphor", ThemeId::Phosphor),
-        ];
-        let mut modern = div().flex().flex_col().gap(px(1.));
-        let mut classic = div().flex().flex_col().gap(px(1.));
-        for (i, (choice, key, preview)) in items.into_iter().enumerate() {
-            let selected = self.theme_choice == choice;
-            let hkey = hover_key(&format!("theme-choice-{i}"));
-            let hovered = self.hovered == Some(hkey);
-            let spec = theme_spec(preview);
-            let pt = &spec.tokens;
-            let base_bg = if selected {
-                tk.accent_soft
-            } else {
-                skin::alpha(tk.raised, 0.0)
-            };
-            let base_fg = if selected { tk.accent } else { tk.ink };
-            let base_border = skin::alpha(tk.line, 0.0);
-            let el = div()
-                .id(("theme-choice", i))
-                .h(px(26.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(5.))
-                .bg(base_bg)
-                .text_color(base_fg)
-                .text_size(px(theme.sizes.sm))
-                .cursor_pointer()
-                .on_hover(self.hover_listener(cx, hkey))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.theme_menu_open = false;
-                        this.set_theme_choice(choice, cx);
-                    }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(skin::swatch(pt.bg, 11.0))
-                        .child(skin::swatch(pt.accent, 11.0))
-                        .child(skin::swatch(pt.ink, 11.0)),
-                )
-                .child(div().flex_1().child(t(lang, key)))
-                .child(if selected {
-                    icon("checkmark", 12.0, tk.accent)
-                } else {
-                    icon("checkmark", 12.0, skin::alpha(tk.ink, 0.0))
-                });
-            let el = skin::spring_hover(
-                el,
-                hkey,
-                hovered,
-                base_bg,
-                tk.hover,
-                base_border,
-                base_border,
-                base_fg,
-                tk.ink,
-            );
-            if i < 5 {
-                modern = modern.child(el);
-            } else {
-                classic = classic.child(el);
-            }
-        }
-        col = col.child(
-            div()
-                .px(px(8.))
-                .pt(px(6.))
-                .pb(px(2.))
-                .text_size(px(theme.sizes.xs))
-                .text_color(tk.ink3)
-                .child(t(lang, "theme.group_modern")),
-        );
-        col = col.child(modern);
-        col = col.child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(tk.line));
-        col = col.child(
-            div()
-                .px(px(8.))
-                .pt(px(2.))
-                .pb(px(2.))
-                .text_size(px(theme.sizes.xs))
-                .text_color(tk.ink3)
-                .child(t(lang, "theme.group_classic")),
-        );
-        col = col.child(classic);
-
-        let anchor = self.theme_btn_bounds.borrow().map(|b| b.origin.x.as_f32());
-        let mut wrap = div().absolute().top(px(theme.layout.titlebar + 2.0));
-        wrap = match anchor {
-            Some(x) => wrap.left(px(x)),
-            None => wrap.right(px(theme.layout.control * 3.0 + theme.sizes.xl)),
-        };
-        wrap.child(skin::fade_slide_in(
-            col,
-            hover_key(&format!("theme-anim-{}", self.menu_seq)),
-            140,
-            6.0,
-        ))
     }
 
     fn render_tabbar(&self, cx: &mut Context<Self>) -> Div {
@@ -6212,7 +6323,7 @@ impl Shell {
                         .and_then(|s| {
                             s.input_signals()
                                 .into_iter()
-                                .find(|(i, _, _, _)| *i == idx)
+                                .find(|(i, _, _, _)| self.sim_element_to_full(*i) == idx)
                                 .map(|(_, _, v, _)| v)
                         })
                         .unwrap_or(0);
@@ -6304,7 +6415,8 @@ impl Shell {
                 .map(|s| s.input_signals())
                 .unwrap_or_default();
             for (i, label, value, bits) in inputs.into_iter().take(12) {
-                let key = hover_key(&format!("sim-in-{i}"));
+                let full = self.sim_element_to_full(i);
+                let key = hover_key(&format!("sim-in-{full}"));
                 let hovered = self.hovered == Some(key);
                 let kind = if value != 0 {
                     BtnKind::Primary
@@ -6312,10 +6424,10 @@ impl Shell {
                     BtnKind::Secondary
                 };
                 let btn = div()
-                    .id(("sim-in-btn", i))
+                    .id(("sim-in-btn", full))
                     .on_hover(self.hover_listener(cx, key))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_sim_input(i, cx);
+                        this.toggle_sim_input(full, cx);
                     }))
                     .child(format!("{}b: {}", bits, value));
                 body = body.child(
@@ -6364,18 +6476,26 @@ impl Shell {
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
         let tk = &theme.tokens;
-        let running = self.sim.as_ref().map(|s| s.is_running()).unwrap_or(false);
+        let running = self
+            .sim
+            .as_ref()
+            .map(|s| s.is_running() || s.is_real_time_running())
+            .unwrap_or(false);
+        let partial = self.sim_scope.as_ref().map(|s| s.elements.len());
         let locked = self.doc.is_locked();
         let status_text = if running {
-            t(lang, "status.running")
+            match partial {
+                Some(n) => format!("{} ({})", t(lang, "status.running_partial"), n),
+                None => t(lang, "status.running").to_owned(),
+            }
         } else if locked {
-            t(lang, "canvas.locked")
+            t(lang, "canvas.locked").to_owned()
         } else if self.doc.dirty {
-            t(lang, "status.editing")
+            t(lang, "status.editing").to_owned()
         } else if self.sim.is_some() {
-            t(lang, "status.stopped")
+            t(lang, "status.stopped").to_owned()
         } else {
-            t(lang, "status.ready")
+            t(lang, "status.ready").to_owned()
         };
         let wiring = self.canvas.read(cx).is_wiring();
         let hint = match &self.tool {
@@ -6388,7 +6508,7 @@ impl Shell {
             .status_note
             .as_deref()
             .map(|note| localize_status_note(lang, note))
-            .unwrap_or_else(|| hint.unwrap_or(status_text).to_string());
+            .unwrap_or_else(|| hint.unwrap_or(&status_text).to_string());
         let dot_color = if running {
             tk.ok
         } else if locked {
@@ -6608,6 +6728,23 @@ impl Render for Shell {
             });
         }
         self.flush_pending_intents(window, cx);
+        let overlay_open = self.any_overlay_open();
+        if overlay_open != self.audit_overlay_open {
+            self.audit_overlay_open = overlay_open;
+            audit::log(if overlay_open {
+                "overlay_open"
+            } else {
+                "overlay_close"
+            });
+        }
+        let menu_open = self.open_menu.is_some() || self.toolchain_open;
+        if menu_open != self.audit_menu_open {
+            self.audit_menu_open = menu_open;
+            audit::log(if menu_open { "menu_open" } else { "menu_close" });
+        }
+        let input_blocked = canvas_input_blocked(overlay_open, menu_open, self.demo_mode);
+        self.canvas
+            .update(cx, |c, cx| c.set_input_blocked(input_blocked, cx));
         if self.palette_needs_focus {
             self.palette_needs_focus = false;
             if let Some(d) = self.palette_dialog.clone() {
@@ -6718,7 +6855,7 @@ impl Render for Shell {
             .size_full()
             .overflow_hidden()
             .text_color(tk.ink)
-            .font_family(theme.fonts.ui.clone())
+            .font(ui_font(&theme))
             .track_focus(&self.focus_handle(cx))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_drop(cx.listener(Self::on_drop_files))
@@ -6764,9 +6901,6 @@ impl Render for Shell {
             && let Some(menu) = self.render_menu_dropdown(idx, cx)
         {
             root = root.child(menu);
-        }
-        if self.theme_menu_open {
-            root = root.child(self.render_theme_dropdown(cx));
         }
         if self.toolchain_open && self.toolchain_menu.is_some() {
             root = root.child(self.render_toolchain_dropdown(cx));
@@ -6971,7 +7105,7 @@ impl Render for Shell {
             );
         }
         if let Some(v) = &self.periph_view {
-            overlays.push(v.clone().into_any_element());
+            overlays.push(div().occlude().child(v.clone()).into_any_element());
         }
         if let Some(v) = &self.shape_view {
             let anim = skin::fade_slide_in(
@@ -7134,9 +7268,11 @@ impl Render for Shell {
             let top =
                 theme.layout.titlebar + theme.layout.tabbar + theme.layout.toolbar + theme.sizes.sm;
             let panel = div()
+                .id("find-panel")
                 .absolute()
                 .top(px(top))
                 .right(px(theme.sizes.lg))
+                .occlude()
                 .child(v.clone());
             overlays.push(panel.into_any_element());
         }
@@ -7168,6 +7304,7 @@ impl Render for Shell {
                 .absolute()
                 .right(px(theme.sizes.lg))
                 .bottom(px(toast_base))
+                .occlude()
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -7229,6 +7366,71 @@ mod tests {
         for name in ["And", "Or", "In", "Out", "Clock", "D_FF"] {
             assert!(!is_data_editor_element(name), "{name}");
         }
+    }
+
+    #[test]
+    fn canvas_input_blocked_while_overlay_or_menu_open() {
+        assert!(!canvas_input_blocked(false, false, false));
+        assert!(canvas_input_blocked(true, false, false));
+        assert!(canvas_input_blocked(false, true, false));
+        assert!(canvas_input_blocked(false, false, true));
+        assert!(canvas_input_blocked(true, true, true));
+    }
+
+    type TestWire = ((i64, i64), (i64, i64));
+
+    fn audit_circuit(elements: &[(&str, (i64, i64))], wires: &[TestWire]) -> CircuitData {
+        let mut xml = String::from("<circuit><version>1</version><attributes/><visualElements>");
+        for (name, (x, y)) in elements {
+            xml.push_str(&format!(
+                "<visualElement><elementName>{name}</elementName><elementAttributes/><pos x=\"{x}\" y=\"{y}\"/></visualElement>"
+            ));
+        }
+        xml.push_str("</visualElements><wires>");
+        for ((x1, y1), (x2, y2)) in wires {
+            xml.push_str(&format!(
+                "<wire><p1 x=\"{x1}\" y=\"{y1}\"/><p2 x=\"{x2}\" y=\"{y2}\"/></wire>"
+            ));
+        }
+        xml.push_str("</wires></circuit>");
+        SchematicDocument::from_xml(&xml).unwrap().circuit().clone()
+    }
+
+    #[test]
+    fn partial_circuit_keeps_selected_elements_and_attached_wires() {
+        let library = build_sim_library(None, &[]);
+        let base = audit_circuit(&[("In", (0, 0)), ("And", (100, 0)), ("Out", (200, 0))], &[]);
+        let scene = build_scene(&base, &library);
+        let pin = |idx: usize, n: usize| {
+            let el = scene.element_by_index(idx).unwrap();
+            let p = el.pins[n].pos;
+            (p.0, p.1)
+        };
+        let w1 = (pin(0, 0), pin(1, 0));
+        let w2 = (pin(1, 1), pin(2, 0));
+        let circuit = audit_circuit(
+            &[("In", (0, 0)), ("And", (100, 0)), ("Out", (200, 0))],
+            &[w1, w2],
+        );
+
+        assert!(partial_circuit(&circuit, &library, &[]).is_none());
+
+        let (partial, elements, wires) = partial_circuit(&circuit, &library, &[1]).unwrap();
+        assert_eq!(elements, vec![1]);
+        assert_eq!(partial.elements.len(), 1);
+        assert_eq!(partial.elements[0].element_name, "And");
+        assert_eq!(wires.len(), 2);
+        assert_eq!(partial.wires.len(), 2);
+
+        let (partial, elements, wires) = partial_circuit(&circuit, &library, &[0]).unwrap();
+        assert_eq!(elements, vec![0]);
+        assert_eq!(partial.elements.len(), 1);
+        assert_eq!(wires, vec![0]);
+
+        let (partial, elements, wires) = partial_circuit(&circuit, &library, &[0, 2]).unwrap();
+        assert_eq!(elements, vec![0, 2]);
+        assert_eq!(partial.elements.len(), 2);
+        assert_eq!(wires, vec![0, 1]);
     }
 
     #[test]

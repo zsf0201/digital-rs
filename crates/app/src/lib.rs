@@ -4,6 +4,7 @@
 pub mod analysis_view;
 pub mod atf_dialog;
 pub mod attr_view;
+pub mod audit;
 pub mod canvas;
 pub mod circuit_props;
 pub mod clipboard;

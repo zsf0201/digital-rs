@@ -28,6 +28,9 @@ pub const SPRING_SNAPPY: SpringConfig = SpringConfig::new(520.0, 38.0, 1.0);
 /// Softer spring for panels, tabs and larger surfaces
 /// (SwiftUI `spring(response: 0.38, dampingFraction: 0.84)`).
 pub const SPRING_SOFT: SpringConfig = SpringConfig::new(280.0, 28.0, 1.0);
+/// Bouncy "jelly" spring for macOS-style traffic-light hover feedback
+/// (damping ratio ~0.34 so the dot overshoots and settles).
+pub const SPRING_JELLY: SpringConfig = SpringConfig::new(560.0, 16.0, 1.0);
 
 pub fn hover_key(id: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

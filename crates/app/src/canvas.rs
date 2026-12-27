@@ -13,8 +13,8 @@ use gpui::{
     App, BorderStyle, Bounds, Context, CursorStyle, DragMoveEvent, EventEmitter, FocusHandle,
     Focusable, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, ScrollDelta, ScrollEvent,
-    SharedString, StrokeOptions, TextRun, Window, canvas, div, font, point, prelude::*, px, quad,
-    rgba, size,
+    SharedString, StrokeOptions, TextRun, Window, canvas, div, point, prelude::*, px, quad, rgba,
+    size,
 };
 
 use crate::document::merge_wire_segments;
@@ -304,6 +304,7 @@ pub struct SchematicCanvas {
     hover_screen: Vec2,
     marquee_square: bool,
     snap_to_grid: bool,
+    input_blocked: bool,
     wheel_zoom: bool,
     show_pin_names: bool,
 }
@@ -376,6 +377,7 @@ impl SchematicCanvas {
             hover_screen: Vec2::ZERO,
             marquee_square: false,
             snap_to_grid: true,
+            input_blocked: false,
             wheel_zoom: true,
             show_pin_names: true,
         }
@@ -566,6 +568,14 @@ impl SchematicCanvas {
     }
 
     /// Editing preferences: grid snapping, wheel zoom and pin-name labels.
+    /// Blocks canvas scroll/keys while an overlay, menu or dialog owns input.
+    pub fn set_input_blocked(&mut self, blocked: bool, cx: &mut Context<Self>) {
+        if self.input_blocked != blocked {
+            self.input_blocked = blocked;
+            cx.notify();
+        }
+    }
+
     pub fn set_edit_options(
         &mut self,
         snap_to_grid: bool,
@@ -855,6 +865,9 @@ impl SchematicCanvas {
     }
 
     fn on_scroll_wheel(&mut self, ev: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_blocked {
+            return;
+        }
         let (dx, dy) = match ev.delta {
             ScrollDelta::Pixels(p) => (p.x.as_f32(), p.y.as_f32()),
             ScrollDelta::Lines(p) => (p.x * 40.0, p.y * 40.0),
@@ -875,6 +888,7 @@ impl SchematicCanvas {
         } else if dx.abs() > f32::EPSILON {
             self.camera.pan_by_pixels(dx, 0.0);
         }
+        crate::audit::log(&format!("zoom {:.4}", self.camera.zoom));
         cx.notify();
     }
 
@@ -1422,6 +1436,9 @@ impl SchematicCanvas {
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_blocked {
+            return;
+        }
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
             if self.context_menu.take().is_some() {
@@ -2557,6 +2574,7 @@ impl Render for SchematicCanvas {
                 .gap(px(1.))
                 .w(px(168.))
                 .p(px(5.))
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
             for (action, key) in items {
@@ -2743,7 +2761,15 @@ fn paint_commands(
                 }
                 let run = TextRun {
                     len: text.len(),
-                    font: font(font_ui.to_string()),
+                    font: gpui::Font {
+                        family: font_ui.to_string().into(),
+                        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
+                            "Noto Sans SC".to_string(),
+                            "Microsoft YaHei UI".to_string(),
+                            "Segoe UI".to_string(),
+                        ])),
+                        ..Default::default()
+                    },
                     color: rgba(*color).into(),
                     background_color: None,
                     underline: None,

@@ -635,8 +635,8 @@ mod tests {
         assert_eq!(d.layout.palette_width, 580.0);
         assert_eq!(d.sizes.xs, 12.0);
         assert_eq!(d.motion.slow_ms, 260);
-        assert_eq!(d.fonts.ui, "Segoe UI Variable Text");
-        assert_eq!(d.fonts.display, "Segoe UI Variable Display");
+        assert_eq!(d.fonts.ui, "Inter");
+        assert_eq!(d.fonts.display, "Inter");
         assert_eq!(d.fonts.mono, "Cascadia Mono");
     }
 

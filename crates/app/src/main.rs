@@ -7,6 +7,7 @@
 
 mod app;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use digital_rs::logging;
@@ -39,6 +40,23 @@ fn attach_parent_console() {
 #[cfg(not(all(windows, not(debug_assertions))))]
 fn attach_parent_console() {}
 
+/// Registers the bundled Inter + Noto Sans SC faces (SIL OFL 1.1) so the UI
+/// renders with an Apple-like typeface on every Windows machine.
+fn load_bundled_fonts(cx: &mut App) {
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansSC-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansSC-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansSC-Bold.ttf")),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("failed to load bundled fonts: {err}");
+    }
+}
+
 fn main() {
     // Headless CLI path: never initialise GPUI / window / GPU (CLI-06).
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,6 +73,7 @@ fn main() {
     let (initial_path, extra_lib_dirs, experimental) = parse_gui_args(&cli_args);
 
     application().run(move |cx: &mut App| {
+        load_bundled_fonts(cx);
         bind_text_input_keys(cx);
 
         let cfg = digital_ui::config::load();
