@@ -242,7 +242,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("menu.delete", "删除", "Delete"),
     ("menu.select_all", "全选", "Select All"),
     ("menu.find", "查找", "Find"),
-    ("menu.settings", "设置…", "Settings…"),
+    ("menu.settings", "设置", "Settings"),
     ("menu.zoom_in", "放大", "Zoom In"),
     ("menu.zoom_out", "缩小", "Zoom Out"),
     ("menu.fit", "适应窗口", "Fit to Window"),

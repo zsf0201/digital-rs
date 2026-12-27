@@ -4712,7 +4712,8 @@ impl Shell {
         let menu_bounds = self.menu_bounds.clone();
         for (idx, m) in MENUS.iter().enumerate() {
             let label = t(lang, m.label_key);
-            let active = self.open_menu == Some(idx);
+            let direct = m.entries.is_empty();
+            let active = !direct && self.open_menu == Some(idx);
             let key = hover_key(&format!("menu-top-{idx}"));
             let hovered = self.hovered == Some(key);
             let base_bg = if active {
@@ -4737,13 +4738,19 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this: &mut Self, _, _, cx| {
-                        this.open_menu = if this.open_menu == Some(idx) {
-                            None
+                        if direct {
+                            this.open_menu = None;
+                            this.theme_menu_open = false;
+                            this.open_settings(cx);
                         } else {
-                            Some(idx)
-                        };
-                        this.theme_menu_open = false;
-                        this.menu_seq = this.menu_seq.wrapping_add(1);
+                            this.open_menu = if this.open_menu == Some(idx) {
+                                None
+                            } else {
+                                Some(idx)
+                            };
+                            this.theme_menu_open = false;
+                            this.menu_seq = this.menu_seq.wrapping_add(1);
+                        }
                         cx.notify();
                     }),
                 )
@@ -4866,54 +4873,6 @@ impl Shell {
             tk.ink,
         );
 
-        let lang_key = hover_key("lang-switch");
-        let lang_hovered = self.hovered == Some(lang_key);
-        let lang_bg = if glass { tk.glass } else { tk.raised };
-        let lang_btn = div()
-            .id("lang-switch")
-            .h(px(26.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .rounded(px(theme.radii.xl))
-            .border_1()
-            .bg(lang_bg)
-            .border_color(if glass { tk.glass_border } else { tk.line })
-            .shadow(if glass {
-                skin::glass_shadows(&theme)
-            } else {
-                skin::shadow_sm(&theme)
-            })
-            .text_size(px(theme.sizes.xs))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(tk.ink2)
-            .cursor_pointer()
-            .on_hover(self.hover_listener(cx, lang_key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.set_language(this.lang.toggled(), cx);
-                }),
-            )
-            .child(t(lang, "status.language"))
-            .child(icon("chevron.up.chevron.down", 10.0, tk.ink3));
-        let lang_btn = skin::spring_hover(
-            lang_btn,
-            lang_key,
-            lang_hovered,
-            lang_bg,
-            if glass {
-                skin::mix(tk.glass, tk.glass_rim, 0.35)
-            } else {
-                tk.hover
-            },
-            if glass { tk.glass_border } else { tk.line },
-            if glass { tk.glass_rim } else { tk.line_strong },
-            tk.ink2,
-            tk.ink,
-        );
-
         let mut bar = div()
             .flex()
             .items_center()
@@ -4971,22 +4930,18 @@ impl Shell {
                     CommandId::CommandPalette,
                     cx,
                 ))
-                .child(self.title_icon_button(
-                    "title-settings",
-                    "gearshape",
-                    CommandId::Settings,
-                    cx,
-                ))
                 .child(switcher)
-                .child(lang_btn)
                 .child(lights)
                 .on_children_prepainted(move |bounds, _window, _cx| {
-                    *theme_btn_bounds.borrow_mut() = bounds.get(2).copied();
+                    *theme_btn_bounds.borrow_mut() = bounds.get(1).copied();
                 })
         })
     }
     fn render_menu_dropdown(&self, idx: usize, cx: &mut Context<Self>) -> Option<Div> {
         let menu = MENUS.get(idx)?;
+        if menu.entries.is_empty() {
+            return None;
+        }
         let theme = Theme::of(cx).clone();
         let lang = self.lang;
         let tk = &theme.tokens;

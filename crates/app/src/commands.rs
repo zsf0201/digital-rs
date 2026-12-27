@@ -650,9 +650,12 @@ pub const MENUS: &[MenuDef] = &[
             I(C::RemovePinNumbers),
             I(C::OrderMeasurements),
             S,
-            I(C::SwitchLanguage),
             I(C::Settings),
         ],
+    },
+    MenuDef {
+        label_key: "menu.settings",
+        entries: &[],
     },
     MenuDef {
         label_key: "menu.help",
