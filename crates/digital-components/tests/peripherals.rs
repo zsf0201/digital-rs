@@ -1806,11 +1806,11 @@ fn peripheral_collector_records_handles_and_snapshots() {
         other => panic!("unexpected snapshot: {other:?}"),
     }
 
-    // MIDI: configuration and empty event log.
+    // MIDI: configuration and empty event log. `available` depends on the
+    // host MIDI output device (winmm), so it is not asserted here.
     match instances[5].snapshot() {
         PeripheralState::Midi(s) => {
             assert_eq!(s.channel, 3);
-            assert!(!s.available);
             assert!(s.events.is_empty());
         }
         other => panic!("unexpected snapshot: {other:?}"),

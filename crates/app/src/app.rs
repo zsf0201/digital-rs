@@ -3123,20 +3123,9 @@ impl Shell {
 
     fn rotate_selection(&mut self, cx: &mut Context<Self>) {
         let indices = self.selected_elements.clone();
-        for idx in indices {
-            let cur = self
-                .doc
-                .circuit()
-                .elements
-                .get(idx)
-                .map(|e| e.attributes.rotation())
-                .unwrap_or(0);
-            let next = (cur + 1).rem_euclid(4);
-            let _ =
-                self.doc
-                    .set_element_attribute(idx, "rotation", AttrValue::Text(next.to_string()));
+        if self.doc.rotate_elements(&indices).is_ok() {
+            self.after_doc_edit(cx);
         }
-        self.after_doc_edit(cx);
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

@@ -466,6 +466,62 @@ impl SchematicDocument {
         Ok(())
     }
 
+    /// Rotates the given elements by one quarter turn and moves wire endpoints
+    /// that sat on their pins to the rotated pin positions, so wires stay
+    /// attached. Single undo step.
+    pub fn rotate_elements(&mut self, indices: &[usize]) -> Result<(), String> {
+        self.ensure_unlocked()?;
+        let unique = self.checked_unique_element_indices(indices)?;
+        if unique.is_empty() {
+            return Ok(());
+        }
+        let mut moves: Vec<((i64, i64), (i64, i64))> = Vec::new();
+        let mut rotations: Vec<(usize, u8)> = Vec::new();
+        for &i in &unique {
+            let el = &self.circuit.elements[i];
+            let next = ((el.attributes.rotation() + 1).rem_euclid(4)) as u8;
+            if let Ok(pins) = element_pins(el) {
+                for pin in pins {
+                    let dx = pin.pos.0 - el.pos.0;
+                    let dy = pin.pos.1 - el.pos.1;
+                    let np = (el.pos.0 + dy, el.pos.1 - dx);
+                    if np != pin.pos {
+                        moves.push((pin.pos, np));
+                    }
+                }
+            }
+            rotations.push((i, next));
+        }
+        self.begin_edit();
+        for (i, next) in rotations {
+            if let Some(ve) = self.element_node_mut(i) {
+                let attrs = ensure_attrs_block(ve);
+                upsert_entry(attrs, "rotation", &AttrValue::Text(next.to_string()));
+            }
+        }
+        if !moves.is_empty()
+            && let Some(wires_el) = self.wires_container_mut_opt()
+        {
+            for node in &mut wires_el.children {
+                if let XmlNode::Element(w) = node
+                    && w.name == "wire"
+                {
+                    for name in ["p1", "p2"] {
+                        let p = ensure_child(w, name);
+                        let x = p.attr_i64("x").unwrap_or(0);
+                        let y = p.attr_i64("y").unwrap_or(0);
+                        if let Some(&(_, (nx, ny))) = moves.iter().find(|(old, _)| *old == (x, y)) {
+                            set_attr(p, "x", nx.to_string());
+                            set_attr(p, "y", ny.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        self.finish_edit();
+        Ok(())
+    }
+
     /// Sets the element's `Label` attribute. An empty label removes the `Label`
     /// entry (Digital's default empty label), which `circuit()` reads as `""`.
     pub fn set_element_label(&mut self, index: usize, label: &str) -> Result<(), String> {
