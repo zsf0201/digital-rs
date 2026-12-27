@@ -680,7 +680,7 @@ D:\java\jdk27\bin\java.exe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 `
 
 ### 9.10 第七轮：剩余 41 个部分实现 ID 补齐 + Apple Liquid Glass 全页面重写交接快照（2026-12-26 · 另一编辑器接管必读）
 
-> **已提交并推送 `main`**：`HEAD = f61204b`（第七轮代码；其上为第七轮文档提交）。`cargo test --workspace` **1258 通过 / 0 失败 / 3 ignored**（1261 项）；clippy/fmt/check_docs（14 文件/146 ID/0 错）/check_i18n（995 新 UI 键）/check_lang/gen_tokens 全过；便携版 zip 重新打包并解压复测。工作树另有用户/其他工具生成的未跟踪文件（`.opencode/skills/`、`docs/design/proposals/`、`docs/design/redesign/`、`docs/design/ui-gap-and-redesign-plan.md`、`.security/`），未纳入本轮提交，不要删除。
+> **已提交并推送 `main`**：`f61204b`（第七轮代码）→ `a3ef7ee`（第七轮文档）→ `ee8a97a`（修复并发打开/关闭 MIDI 设备时 `winmm`/`wdmaud.drv` 崩溃：`midi.rs` 加进程级串行锁；修复后 `digital-components` 测试连跑 60 次 0 崩溃，CI 全绿）。`cargo test --workspace` **1258 通过 / 0 失败 / 3 ignored**（1261 项）；clippy/fmt/check_docs（14 文件/146 ID/0 错）/check_i18n（995 新 UI 键）/check_lang/gen_tokens 全过；便携版 zip 重新打包并解压复测。工作树另有用户/其他工具生成的未跟踪文件（`.opencode/skills/`、`docs/design/proposals/`、`docs/design/redesign/`、`docs/design/ui-gap-and-redesign-plan.md`、`.security/`），未纳入本轮提交，不要删除。
 
 **146 ID 核对**：**136 已实现（待验收）/ 8 部分 / 0 未实现 / 2 暂缓 / 0 已验收**（第六轮 103/41/0/2/0）。本轮补齐 33 个部分实现 ID：FILE-02/04/06/13/15、EDIT-01/02/03/06/08/13/18、SIM-05/07/08/09、COMP-02/04/05/06/08/09、PERIPH-06/08、ANALYSE-09、FSM-03、EXT-03、GUI-02/15、I18N-05、PLAT-04/05/07；保留 8 个部分实现：FILE-14（`dialog_positions` API 已有但各对话框未写入位置）、SIM-10（`BacktrackException` 未单列）、ANALYSE-04（JK 方程库已具备但 UI 入口未接线）、GUI-01（6 菜单 ~84 命令 vs 原版 ~110 项）、GUI-03（元件树缺键盘导航）、GUI-04（缺进度对话框）、GUI-06（缺 `menu_newSub`）、GUI-07（缺 SingleValue/ShowString/ProgressDialog）。
 
